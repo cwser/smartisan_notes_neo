@@ -609,7 +609,7 @@ class _NoteListTile extends StatelessWidget {
                             children: [
                               Row(
                                 children: [
-                                  if (note.isPinned) const SizedBox(width: 16),
+                                  if (note.isPinned) const SizedBox(width: 22),
                                   if (note.isLocked) ...[
                                     Icon(
                                       Icons.lock_rounded,
@@ -704,9 +704,9 @@ class _NoteListTile extends StatelessWidget {
                   ),
                   if (note.isPinned)
                     Positioned(
-                      left: 14,
-                      top: -2,
-                      child: PaperclipPinBadge(isDark: p.isDark, size: 24),
+                      left: 15,
+                      top: -1,
+                      child: PaperclipPinBadge(isDark: p.isDark, size: 25),
                     ),
                 ],
               ),

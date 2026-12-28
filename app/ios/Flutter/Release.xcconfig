@@ -1,3 +1,4 @@
 #include "Generated.xcconfig"
+EXCLUDED_ARCHS[sdk=iphonesimulator*] = i386 x86_64
 OTHER_LDFLAGS[sdk=iphoneos*] = $(inherited) -L$(SRCROOT)/RustCore/device -lsmartisan_ffi -framework Security -framework CoreFoundation -Wl,-u,_sn_init -Wl,-u,_sn_call -Wl,-u,_sn_stream_start -Wl,-u,_sn_stream_cancel -Wl,-u,_sn_free_string
 OTHER_LDFLAGS[sdk=iphonesimulator*] = $(inherited) -L$(SRCROOT)/RustCore/sim -lsmartisan_ffi -framework Security -framework CoreFoundation -Wl,-u,_sn_init -Wl,-u,_sn_call -Wl,-u,_sn_stream_start -Wl,-u,_sn_stream_cancel -Wl,-u,_sn_free_string

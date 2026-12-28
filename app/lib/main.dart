@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import 'animations/smartisan_transitions.dart';
 import 'features/ai_assistant/rag_chat_page.dart';
+import 'features/command_palette/command_palette_dialog.dart';
 import 'features/editor/note_editor_page.dart';
 import 'features/notes_list/notes_list_page.dart';
 import 'features/settings/settings_page.dart';
@@ -200,6 +201,25 @@ class _ResponsiveWorkspaceShellState extends State<_ResponsiveWorkspaceShell> {
     );
   }
 
+  void _openCommandPalette({required bool isWide}) {
+    showDialog<void>(
+      context: context,
+      builder: (_) => CommandPaletteDialog(
+        controller: widget.controller,
+        onSelectNote: (id) {
+          if (isWide) {
+            setState(() => widget.controller.selectedNoteId = id);
+          } else {
+            _openNoteMobile(id);
+          }
+        },
+        onCreateNote: () => _createAndOpen(isWide: isWide),
+        onOpenRag: () => _openRagChat(isWide: isWide),
+        onOpenSettings: _openSettings,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
@@ -212,6 +232,10 @@ class _ResponsiveWorkspaceShellState extends State<_ResponsiveWorkspaceShell> {
         const SingleActivator(LogicalKeyboardKey.keyN, control: true): () =>
             _createAndOpen(isWide: isWide),
         const SingleActivator(LogicalKeyboardKey.keyK, meta: true): () =>
+            _openCommandPalette(isWide: isWide),
+        const SingleActivator(LogicalKeyboardKey.keyK, control: true): () =>
+            _openCommandPalette(isWide: isWide),
+        const SingleActivator(LogicalKeyboardKey.keyA, meta: true, shift: true): () =>
             _openRagChat(isWide: isWide),
       },
       child: Focus(

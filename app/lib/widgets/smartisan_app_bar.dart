@@ -65,78 +65,80 @@ class SmartisanTitleBar extends StatelessWidget {
                 height: SmartisanMetrics.titleBarHeight,
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 10),
-                  child: Row(
+                  child: Stack(
+                    alignment: Alignment.center,
                     children: [
-                      if (leading != null) leading! else const SizedBox(width: 44),
-                      Expanded(
-                        child: Center(
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: onTitleTap == null
-                                ? null
-                                : () {
-                                    HapticFeedback.selectionClick();
-                                    onTitleTap!();
-                                  },
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Flexible(
-                                        child: Text(
-                                          title,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            color: palette.titleBarText,
-                                            fontSize: 17.5,
-                                            fontWeight: FontWeight.w600,
-                                            letterSpacing: 0.4,
-                                            shadows: [
-                                              Shadow(
-                                                color: palette.titleBarShadow.withValues(alpha: 0.7),
-                                                offset: const Offset(0, -0.8),
-                                                blurRadius: 1.0,
-                                              ),
-                                            ],
-                                          ),
+                      if (leading != null)
+                        Align(alignment: Alignment.centerLeft, child: leading!),
+                      if (trailing != null)
+                        Align(alignment: Alignment.centerRight, child: trailing!),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 92),
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: onTitleTap == null
+                              ? null
+                              : () {
+                                  HapticFeedback.selectionClick();
+                                  onTitleTap!();
+                                },
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        title,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: palette.titleBarText,
+                                          fontSize: 17.5,
+                                          fontWeight: FontWeight.w600,
+                                          letterSpacing: 0.4,
+                                          shadows: [
+                                            Shadow(
+                                              color: palette.titleBarShadow.withValues(alpha: 0.7),
+                                              offset: const Offset(0, -0.8),
+                                              blurRadius: 1.0,
+                                            ),
+                                          ],
                                         ),
-                                      ),
-                                      if (showDropdownArrow) ...[
-                                        const SizedBox(width: 4),
-                                        AnimatedRotation(
-                                          turns: dropdownExpanded ? 0.5 : 0.0,
-                                          duration: SmartisanMotion.navTransit,
-                                          curve: SmartisanMotion.decelerateExpo,
-                                          child: Icon(
-                                            Icons.keyboard_arrow_down_rounded,
-                                            size: 20,
-                                            color: palette.titleBarText.withValues(alpha: 0.9),
-                                          ),
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                  if (subtitle != null && subtitle!.isNotEmpty)
-                                    Text(
-                                      subtitle!,
-                                      style: TextStyle(
-                                        color: palette.titleBarText.withValues(alpha: 0.65),
-                                        fontSize: 10,
-                                        height: 1.1,
                                       ),
                                     ),
-                                ],
-                              ),
+                                    if (showDropdownArrow) ...[
+                                      const SizedBox(width: 4),
+                                      AnimatedRotation(
+                                        turns: dropdownExpanded ? 0.5 : 0.0,
+                                        duration: SmartisanMotion.navTransit,
+                                        curve: SmartisanMotion.decelerateExpo,
+                                        child: Icon(
+                                          Icons.keyboard_arrow_down_rounded,
+                                          size: 20,
+                                          color: palette.titleBarText.withValues(alpha: 0.9),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                                if (subtitle != null && subtitle!.isNotEmpty)
+                                  Text(
+                                    subtitle!,
+                                    style: TextStyle(
+                                      color: palette.titleBarText.withValues(alpha: 0.65),
+                                      fontSize: 10,
+                                      height: 1.1,
+                                    ),
+                                  ),
+                              ],
                             ),
                           ),
                         ),
                       ),
-                      if (trailing != null) trailing! else const SizedBox(width: 44),
                     ],
                   ),
                 ),
