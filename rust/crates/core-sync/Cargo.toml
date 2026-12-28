@@ -1,0 +1,27 @@
+[package]
+name = "core-sync"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+core-domain = { path = "../core-domain" }
+core-crypto = { path = "../core-crypto" }
+core-storage = { path = "../core-storage" }
+anyhow.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+tokio.workspace = true
+async-trait.workspace = true
+reqwest.workspace = true
+quick-xml.workspace = true
+url.workspace = true
+similar.workspace = true
+sha2.workspace = true
+hex.workspace = true
+uuid.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

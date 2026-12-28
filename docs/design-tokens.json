@@ -1,0 +1,174 @@
+{
+  "source_apk": "锤子便签 - v4.3.2.apk",
+  "palette": {
+    "light": {
+      "window_bg": "#FFF9F5EC",
+      "paper_classic": "#FFF9F5EC",
+      "paper_light": "#FFFCFBF7",
+      "paper_warm": "#FFF3EBD9",
+      "paper_rag": "#FFFAF7EF",
+      "titlebar_bg": "#FF786353",
+      "titlebar_text_shadow": "#FF453D3B",
+      "titlebar_text": "#FFFFFFFF",
+      "delete_wood_bg": "#FF613B24",
+      "list_title": "#FF5C3C2A",
+      "body_text": "#FF66523D",
+      "quote_text": "#FF9E836C",
+      "time_text": "#705C3C2A",
+      "folder_text": "#A85C3C2A",
+      "cursor": "#FFAB8A72",
+      "selection_bg": "#335C3C2A",
+      "divider": "#14000000",
+      "markdown_accent": "#FF95AC3E",
+      "markdown_accent_pressed": "#FF7D9812",
+      "search_match": "#FFE65C53",
+      "fav_star": "#FFFFDD33",
+      "pull_refresh_text": "#FF9A7F6B",
+      "link_blue": "#FF5C89F2",
+      "warning_red": "#FFCC3E39",
+      "success_green": "#FF79AD31"
+    },
+    "dark": {
+      "window_bg": "#FF1C1A1C",
+      "paper_dark": "#FF1C1A1C",
+      "paper_obsidian": "#FF121112",
+      "surface_elevated": "#FF272527",
+      "titlebar_bg": "#FF201E20",
+      "titlebar_text_shadow": "#FF453D3B",
+      "titlebar_text": "#FFCFCFCF",
+      "delete_wood_bg": "#FF4A2C1A",
+      "list_title": "#FFCFCFCF",
+      "body_text": "#FFCFCFCF",
+      "quote_text": "#FFACACAC",
+      "time_text": "#FF696969",
+      "folder_text": "#FF828282",
+      "cursor": "#FFEDEDED",
+      "selection_bg": "#FF272527",
+      "divider": "#FF3D3D3D",
+      "markdown_accent": "#FF98BF6F",
+      "markdown_accent_pressed": "#FF7FA854",
+      "search_match": "#FFE65C53",
+      "fav_star": "#FFFFDD33",
+      "pull_refresh_text": "#FFCFCFCF",
+      "link_blue": "#FF4274D6",
+      "warning_red": "#FFFF5D52",
+      "success_green": "#FF79AD31"
+    }
+  },
+  "dimensions": {
+    "titlebar_height": "48.0dp",
+    "detail_padding_left": "39.0dp",
+    "detail_padding_right": "18.0dp",
+    "detail_text_size": "16.0sp",
+    "detail_title_size": "18.0sp",
+    "detail_quote_size": "14.0sp",
+    "detail_image_caption_size": "15.0sp",
+    "list_title_size": "16.5sp",
+    "detail_time_size": "10.0dp",
+    "folder_item_min_height": "44.0dp",
+    "folder_item_text_size": "15.0sp"
+  },
+  "animations_ms": {
+    "list_adjust_item": 200,
+    "page_transit_3d": 300,
+    "bottom_sheet_slide": 150,
+    "nav_transition": 150,
+    "long_press_drag": 300,
+    "password_show": 200,
+    "password_hide": 320
+  },
+  "extracted_assets": {
+    "header_tile.png": {
+      "source": "res/oA.png",
+      "bytes": 102,
+      "width": 21,
+      "height": 153,
+      "bit_depth": 8,
+      "color_type": 0
+    },
+    "header_shadow.png": {
+      "source": "res/4m.png",
+      "bytes": 99,
+      "width": 10,
+      "height": 9,
+      "bit_depth": 8,
+      "color_type": 4
+    },
+    "clip_normal.png": {
+      "source": "res/h-1.png",
+      "bytes": 2927,
+      "width": 86,
+      "height": 226,
+      "bit_depth": 8,
+      "color_type": 6
+    },
+    "clip_up.png": {
+      "source": "res/0M.png",
+      "bytes": 4487,
+      "width": 86,
+      "height": 226,
+      "bit_depth": 8,
+      "color_type": 6
+    },
+    "clip_up_dark.png": {
+      "source": "res/Sg.png",
+      "bytes": 2444,
+      "width": 86,
+      "height": 226,
+      "bit_depth": 8,
+      "color_type": 6
+    },
+    "star_fav.png": {
+      "source": "res/Tq.png",
+      "bytes": 1349,
+      "width": 117,
+      "height": 141,
+      "bit_depth": 8,
+      "color_type": 3
+    },
+    "star_normal.png": {
+      "source": "res/m-.png",
+      "bytes": 1848,
+      "width": 117,
+      "height": 141,
+      "bit_depth": 8,
+      "color_type": 6
+    },
+    "paper_light.png": {
+      "source": "res/Fz.9.png",
+      "bytes": 5035,
+      "width": 167,
+      "height": 133,
+      "bit_depth": 8,
+      "color_type": 6
+    },
+    "paper_classic.png": {
+      "source": "res/tq.9.png",
+      "bytes": 1240,
+      "width": 315,
+      "height": 151,
+      "bit_depth": 8,
+      "color_type": 6
+    },
+    "paper_warm_dark.png": {
+      "source": "res/811.9.png",
+      "bytes": 42679,
+      "width": 712,
+      "height": 133,
+      "bit_depth": 8,
+      "color_type": 6
+    },
+    "paper_darkest.png": {
+      "source": "res/7h.9.png",
+      "bytes": 89315,
+      "width": 712,
+      "height": 133,
+      "bit_depth": 8,
+      "color_type": 6
+    },
+    "sfx_tick.ogg": {
+      "source": "res/xm.ogg",
+      "bytes": 9196
+    }
+  }
+}

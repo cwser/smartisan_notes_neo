@@ -1,0 +1,471 @@
+import '../theme/smartisan_theme.dart';
+
+class FolderModel {
+  const FolderModel({
+    required this.id,
+    required this.name,
+    required this.icon,
+    required this.kind,
+    required this.sortOrder,
+    required this.noteCount,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  final String id;
+  final String name;
+  final String icon;
+  final String kind;
+  final int sortOrder;
+  final int noteCount;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+
+  factory FolderModel.fromJson(Map<String, dynamic> j) => FolderModel(
+        id: j['id'] as String,
+        name: j['name'] as String,
+        icon: (j['icon'] as String?) ?? 'folder',
+        kind: (j['kind'] as String?) ?? 'user',
+        sortOrder: (j['sort_order'] as num?)?.toInt() ?? 0,
+        noteCount: (j['note_count'] as num?)?.toInt() ?? 0,
+        createdAt: DateTime.tryParse(j['created_at'] as String? ?? '') ?? DateTime.now(),
+        updatedAt: DateTime.tryParse(j['updated_at'] as String? ?? '') ?? DateTime.now(),
+      );
+}
+
+class NoteSummaryModel {
+  const NoteSummaryModel({
+    required this.id,
+    required this.folderId,
+    required this.title,
+    required this.excerpt,
+    required this.paperStyle,
+    required this.isPinned,
+    required this.isStarred,
+    required this.isLocked,
+    required this.sortOrder,
+    required this.wordCount,
+    required this.hasImages,
+    required this.firstImageHash,
+    required this.checklistDone,
+    required this.checklistTotal,
+    required this.tags,
+    required this.createdAt,
+    required this.updatedAt,
+    required this.deletedAt,
+  });
+
+  final String id;
+  final String? folderId;
+  final String title;
+  final String excerpt;
+  final PaperStyle paperStyle;
+  final bool isPinned;
+  final bool isStarred;
+  final bool isLocked;
+  final double sortOrder;
+  final int wordCount;
+  final bool hasImages;
+  final String? firstImageHash;
+  final int checklistDone;
+  final int checklistTotal;
+  final List<String> tags;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+  final DateTime? deletedAt;
+
+  factory NoteSummaryModel.fromJson(Map<String, dynamic> j) => NoteSummaryModel(
+        id: j['id'] as String,
+        folderId: j['folder_id'] as String?,
+        title: (j['title'] as String?) ?? '无标题便签',
+        excerpt: (j['excerpt'] as String?) ?? '',
+        paperStyle: PaperStyle.fromApi(j['paper_style'] as String?),
+        isPinned: (j['is_pinned'] as bool?) ?? false,
+        isStarred: (j['is_starred'] as bool?) ?? false,
+        isLocked: (j['is_locked'] as bool?) ?? false,
+        sortOrder: (j['sort_order'] as num?)?.toDouble() ?? 0,
+        wordCount: (j['word_count'] as num?)?.toInt() ?? 0,
+        hasImages: (j['has_images'] as bool?) ?? false,
+        firstImageHash: j['first_image_hash'] as String?,
+        checklistDone: (j['checklist_done'] as num?)?.toInt() ?? 0,
+        checklistTotal: (j['checklist_total'] as num?)?.toInt() ?? 0,
+        tags: ((j['tags'] as List?) ?? const []).cast<String>(),
+        createdAt: DateTime.tryParse(j['created_at'] as String? ?? '') ?? DateTime.now(),
+        updatedAt: DateTime.tryParse(j['updated_at'] as String? ?? '') ?? DateTime.now(),
+        deletedAt: j['deleted_at'] != null ? DateTime.tryParse(j['deleted_at'] as String) : null,
+      );
+}
+
+class NoteDetailModel {
+  const NoteDetailModel({
+    required this.id,
+    required this.folderId,
+    required this.title,
+    required this.content,
+    required this.excerpt,
+    required this.paperStyle,
+    required this.isPinned,
+    required this.isStarred,
+    required this.isLocked,
+    required this.sortOrder,
+    required this.wordCount,
+    required this.charCount,
+    required this.hasImages,
+    required this.checklistDone,
+    required this.checklistTotal,
+    required this.tags,
+    required this.wikiLinks,
+    required this.attachmentHashes,
+    required this.rev,
+    required this.createdAt,
+    required this.updatedAt,
+    required this.deletedAt,
+  });
+
+  final String id;
+  final String? folderId;
+  final String title;
+  final String content;
+  final String excerpt;
+  final PaperStyle paperStyle;
+  final bool isPinned;
+  final bool isStarred;
+  final bool isLocked;
+  final double sortOrder;
+  final int wordCount;
+  final int charCount;
+  final bool hasImages;
+  final int checklistDone;
+  final int checklistTotal;
+  final List<String> tags;
+  final List<String> wikiLinks;
+  final List<String> attachmentHashes;
+  final int rev;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+  final DateTime? deletedAt;
+
+  NoteDetailModel copyWith({
+    String? folderId,
+    bool clearFolder = false,
+    String? content,
+    PaperStyle? paperStyle,
+    bool? isPinned,
+    bool? isStarred,
+    bool? isLocked,
+  }) {
+    return NoteDetailModel(
+      id: id,
+      folderId: clearFolder ? null : (folderId ?? this.folderId),
+      title: title,
+      content: content ?? this.content,
+      excerpt: excerpt,
+      paperStyle: paperStyle ?? this.paperStyle,
+      isPinned: isPinned ?? this.isPinned,
+      isStarred: isStarred ?? this.isStarred,
+      isLocked: isLocked ?? this.isLocked,
+      sortOrder: sortOrder,
+      wordCount: wordCount,
+      charCount: charCount,
+      hasImages: hasImages,
+      checklistDone: checklistDone,
+      checklistTotal: checklistTotal,
+      tags: tags,
+      wikiLinks: wikiLinks,
+      attachmentHashes: attachmentHashes,
+      rev: rev,
+      createdAt: createdAt,
+      updatedAt: updatedAt,
+      deletedAt: deletedAt,
+    );
+  }
+
+  factory NoteDetailModel.fromJson(Map<String, dynamic> j) => NoteDetailModel(
+        id: j['id'] as String,
+        folderId: j['folder_id'] as String?,
+        title: (j['title'] as String?) ?? '无标题便签',
+        content: (j['content'] as String?) ?? '',
+        excerpt: (j['excerpt'] as String?) ?? '',
+        paperStyle: PaperStyle.fromApi(j['paper_style'] as String?),
+        isPinned: (j['is_pinned'] as bool?) ?? false,
+        isStarred: (j['is_starred'] as bool?) ?? false,
+        isLocked: (j['is_locked'] as bool?) ?? false,
+        sortOrder: (j['sort_order'] as num?)?.toDouble() ?? 0,
+        wordCount: (j['word_count'] as num?)?.toInt() ?? 0,
+        charCount: (j['char_count'] as num?)?.toInt() ?? 0,
+        hasImages: (j['has_images'] as bool?) ?? false,
+        checklistDone: (j['checklist_done'] as num?)?.toInt() ?? 0,
+        checklistTotal: (j['checklist_total'] as num?)?.toInt() ?? 0,
+        tags: ((j['tags'] as List?) ?? const []).cast<String>(),
+        wikiLinks: ((j['wiki_links'] as List?) ?? const []).cast<String>(),
+        attachmentHashes: ((j['attachment_hashes'] as List?) ?? const []).cast<String>(),
+        rev: (j['rev'] as num?)?.toInt() ?? 1,
+        createdAt: DateTime.tryParse(j['created_at'] as String? ?? '') ?? DateTime.now(),
+        updatedAt: DateTime.tryParse(j['updated_at'] as String? ?? '') ?? DateTime.now(),
+        deletedAt: j['deleted_at'] != null ? DateTime.tryParse(j['deleted_at'] as String) : null,
+      );
+}
+
+class NoteVersionModel {
+  const NoteVersionModel({
+    required this.id,
+    required this.noteId,
+    required this.content,
+    required this.wordCount,
+    required this.createdAt,
+  });
+
+  final String id;
+  final String noteId;
+  final String content;
+  final int wordCount;
+  final DateTime createdAt;
+
+  factory NoteVersionModel.fromJson(Map<String, dynamic> j) => NoteVersionModel(
+        id: j['id'] as String,
+        noteId: j['note_id'] as String,
+        content: j['content'] as String,
+        wordCount: (j['word_count'] as num?)?.toInt() ?? 0,
+        createdAt: DateTime.tryParse(j['created_at'] as String? ?? '') ?? DateTime.now(),
+      );
+}
+
+class SearchHitModel {
+  const SearchHitModel({
+    required this.note,
+    required this.snippet,
+    required this.score,
+  });
+
+  final NoteSummaryModel note;
+  final String snippet;
+  final double score;
+
+  factory SearchHitModel.fromJson(Map<String, dynamic> j) => SearchHitModel(
+        note: NoteSummaryModel.fromJson(j['note'] as Map<String, dynamic>),
+        snippet: (j['snippet'] as String?) ?? '',
+        score: (j['score'] as num?)?.toDouble() ?? 0,
+      );
+}
+
+class TagCountModel {
+  const TagCountModel({required this.tag, required this.count});
+
+  final String tag;
+  final int count;
+
+  factory TagCountModel.fromJson(Map<String, dynamic> j) => TagCountModel(
+        tag: j['tag'] as String,
+        count: (j['count'] as num?)?.toInt() ?? 0,
+      );
+}
+
+class StatsCounts {
+  const StatsCounts({
+    required this.all,
+    required this.starred,
+    required this.locked,
+    required this.trash,
+  });
+
+  final int all;
+  final int starred;
+  final int locked;
+  final int trash;
+
+  factory StatsCounts.fromJson(Map<String, dynamic> j) => StatsCounts(
+        all: (j['all'] as num?)?.toInt() ?? 0,
+        starred: (j['starred'] as num?)?.toInt() ?? 0,
+        locked: (j['locked'] as num?)?.toInt() ?? 0,
+        trash: (j['trash'] as num?)?.toInt() ?? 0,
+      );
+}
+
+class SyncConfigModel {
+  const SyncConfigModel({
+    required this.enabled,
+    required this.serverUrl,
+    required this.username,
+    required this.password,
+    required this.autoSyncIntervalSecs,
+  });
+
+  final bool enabled;
+  final String serverUrl;
+  final String username;
+  final String password;
+  final int autoSyncIntervalSecs;
+
+  Map<String, dynamic> toJson() => {
+        'enabled': enabled,
+        'server_url': serverUrl,
+        'username': username,
+        'password': password,
+        'auto_sync_interval_secs': autoSyncIntervalSecs,
+      };
+
+  factory SyncConfigModel.fromJson(Map<String, dynamic> j) => SyncConfigModel(
+        enabled: (j['enabled'] as bool?) ?? false,
+        serverUrl: (j['server_url'] as String?) ?? 'https://dav.jianguoyun.com/dav/SmartisanNotes/',
+        username: (j['username'] as String?) ?? '',
+        password: (j['password'] as String?) ?? '',
+        autoSyncIntervalSecs: (j['auto_sync_interval_secs'] as num?)?.toInt() ?? 60,
+      );
+}
+
+class SyncReportModel {
+  const SyncReportModel({
+    required this.pulled,
+    required this.pushed,
+    required this.merged,
+    required this.conflicts,
+    required this.attachmentsUploaded,
+    required this.attachmentsDownloaded,
+    required this.skippedNoChange,
+    required this.syncedAt,
+  });
+
+  final int pulled;
+  final int pushed;
+  final int merged;
+  final int conflicts;
+  final int attachmentsUploaded;
+  final int attachmentsDownloaded;
+  final bool skippedNoChange;
+  final DateTime syncedAt;
+
+  factory SyncReportModel.fromJson(Map<String, dynamic> j) => SyncReportModel(
+        pulled: (j['pulled'] as num?)?.toInt() ?? 0,
+        pushed: (j['pushed'] as num?)?.toInt() ?? 0,
+        merged: (j['merged'] as num?)?.toInt() ?? 0,
+        conflicts: (j['conflicts'] as num?)?.toInt() ?? 0,
+        attachmentsUploaded: (j['attachments_uploaded'] as num?)?.toInt() ?? 0,
+        attachmentsDownloaded: (j['attachments_downloaded'] as num?)?.toInt() ?? 0,
+        skippedNoChange: (j['skipped_no_change'] as bool?) ?? false,
+        syncedAt: DateTime.tryParse(j['synced_at'] as String? ?? '') ?? DateTime.now(),
+      );
+}
+
+class SyncStatusModel {
+  const SyncStatusModel({
+    required this.lastSyncedAt,
+    required this.pendingChanges,
+    required this.remoteNoteCount,
+  });
+
+  final DateTime? lastSyncedAt;
+  final int pendingChanges;
+  final int remoteNoteCount;
+
+  factory SyncStatusModel.fromJson(Map<String, dynamic> j) => SyncStatusModel(
+        lastSyncedAt: j['last_synced_at'] != null
+            ? DateTime.tryParse(j['last_synced_at'] as String)
+            : null,
+        pendingChanges: (j['pending_changes'] as num?)?.toInt() ?? 0,
+        remoteNoteCount: (j['remote_note_count'] as num?)?.toInt() ?? 0,
+      );
+}
+
+class AiProfileModel {
+  const AiProfileModel({
+    required this.id,
+    required this.name,
+    required this.kind,
+    required this.baseUrl,
+    required this.apiKey,
+    required this.chatModel,
+    required this.embeddingModel,
+    required this.temperature,
+    required this.maxTokens,
+  });
+
+  final String id;
+  final String name;
+  final String kind;
+  final String baseUrl;
+  final String apiKey;
+  final String chatModel;
+  final String embeddingModel;
+  final double temperature;
+  final int maxTokens;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'kind': kind,
+        'base_url': baseUrl,
+        'api_key': apiKey,
+        'chat_model': chatModel,
+        'embedding_model': embeddingModel,
+        'temperature': temperature,
+        'max_tokens': maxTokens,
+      };
+
+  factory AiProfileModel.fromJson(Map<String, dynamic> j) => AiProfileModel(
+        id: (j['id'] as String?) ?? 'default',
+        name: (j['name'] as String?) ?? 'DeepSeek / OpenAI 兼容',
+        kind: (j['kind'] as String?) ?? 'open_ai_compatible',
+        baseUrl: (j['base_url'] as String?) ?? 'https://api.deepseek.com/v1',
+        apiKey: (j['api_key'] as String?) ?? '',
+        chatModel: (j['chat_model'] as String?) ?? 'deepseek-chat',
+        embeddingModel: (j['embedding_model'] as String?) ?? '',
+        temperature: (j['temperature'] as num?)?.toDouble() ?? 0.7,
+        maxTokens: (j['max_tokens'] as num?)?.toInt() ?? 2048,
+      );
+}
+
+class RagCitationModel {
+  const RagCitationModel({
+    required this.index,
+    required this.noteId,
+    required this.noteTitle,
+    required this.snippet,
+    required this.score,
+  });
+
+  final int index;
+  final String noteId;
+  final String noteTitle;
+  final String snippet;
+  final double score;
+
+  factory RagCitationModel.fromJson(Map<String, dynamic> j) => RagCitationModel(
+        index: (j['index'] as num?)?.toInt() ?? 1,
+        noteId: j['note_id'] as String,
+        noteTitle: (j['note_title'] as String?) ?? '无标题便签',
+        snippet: (j['snippet'] as String?) ?? '',
+        score: (j['score'] as num?)?.toDouble() ?? 0,
+      );
+}
+
+class DiffLineModel {
+  const DiffLineModel({required this.tag, required this.content});
+
+  final String tag;
+  final String content;
+
+  factory DiffLineModel.fromJson(Map<String, dynamic> j) => DiffLineModel(
+        tag: (j['tag'] as String?) ?? 'equal',
+        content: (j['content'] as String?) ?? '',
+      );
+}
+
+class DiffHunkModel {
+  const DiffHunkModel({
+    required this.lines,
+    required this.added,
+    required this.removed,
+  });
+
+  final List<DiffLineModel> lines;
+  final int added;
+  final int removed;
+
+  factory DiffHunkModel.fromJson(Map<String, dynamic> j) => DiffHunkModel(
+        lines: ((j['lines'] as List?) ?? const [])
+            .map((e) => DiffLineModel.fromJson(e as Map<String, dynamic>))
+            .toList(),
+        added: (j['added'] as num?)?.toInt() ?? 0,
+        removed: (j['removed'] as num?)?.toInt() ?? 0,
+      );
+}

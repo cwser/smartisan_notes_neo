@@ -1,0 +1,24 @@
+[package]
+name = "smartisan-ffi"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "smartisan_ffi"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+core-domain = { path = "../core-domain" }
+core-crypto = { path = "../core-crypto" }
+core-storage = { path = "../core-storage" }
+core-sync = { path = "../core-sync" }
+core-ai = { path = "../core-ai" }
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+base64.workspace = true
+chrono.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
