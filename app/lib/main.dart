@@ -598,7 +598,7 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
                             onTap: _closeNoteMobile,
                           ),
                           if (ed.editing) ...[
-                            const SizedBox(width: 4),
+                            const SizedBox(width: 6),
                             SmartisanUndoRedoButton(
                               isDark: isDark,
                               isRedo: false,
@@ -606,7 +606,7 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
                               tooltip: '撤销',
                               onTap: _editorHandle.undo,
                             ),
-                            const SizedBox(width: 4),
+                            const SizedBox(width: 6),
                             SmartisanUndoRedoButton(
                               isDark: isDark,
                               isRedo: true,
@@ -661,14 +661,14 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
                                         tooltip: 'AI 写作助手',
                                         onTap: _editorHandle.openAi,
                                       ),
-                                      const SizedBox(width: 4),
+                                      const SizedBox(width: 6),
                                       SmartisanTitleBarIconButton(
                                         isDark: isDark,
                                         assetKey: 'btn_pic',
                                         tooltip: '插入图片',
                                         onTap: _editorHandle.pickImage,
                                       ),
-                                      const SizedBox(width: 4),
+                                      const SizedBox(width: 6),
                                       SmartisanTitleBarIconButton(
                                         isDark: isDark,
                                         assetKey: 'btn_save',
@@ -687,13 +687,13 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
                                         tooltip: 'AI 写作助手',
                                         onTap: _editorHandle.openAi,
                                       ),
-                                      const SizedBox(width: 4),
+                                      const SizedBox(width: 6),
                                       SmartisanTrashAnimButton(
                                         isDark: isDark,
                                         onDeleteStart: _editorHandle.startDeleteAnim,
                                         onDeleteConfirmed: _editorHandle.softDelete,
                                       ),
-                                      const SizedBox(width: 4),
+                                      const SizedBox(width: 6),
                                       SmartisanTitleBarIconButton(
                                         isDark: isDark,
                                         assetKey: 'btn_share',
@@ -727,7 +727,7 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
                                   showSmartisanToast(ctx, '已切换：${c.sortOrderLabel}');
                                 },
                               ),
-                              const SizedBox(width: 4),
+                              const SizedBox(width: 6),
                               SmartisanTitleBarIconButton(
                                 isDark: isDark,
                                 assetKey: 'btn_create',

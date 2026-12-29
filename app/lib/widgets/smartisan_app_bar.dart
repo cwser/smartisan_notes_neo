@@ -121,7 +121,7 @@ class SmartisanTitleBar extends StatelessWidget {
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
                                     color: palette.titleBarText,
-                                    fontSize: 18.5,
+                                    fontSize: 19.5,
                                     fontWeight: FontWeight.w600,
                                     letterSpacing: 0.3,
                                     shadows: [
@@ -166,16 +166,18 @@ class SmartisanTitleBar extends StatelessWidget {
             Positioned(
               left: 0,
               right: 0,
-              bottom: -6,
-              height: 6,
+              bottom: -10,
+              height: 10,
               child: IgnorePointer(
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
+                      stops: const [0.0, 0.45, 1.0],
                       colors: [
-                        Colors.black.withValues(alpha: isDark ? 0.42 : 0.20),
+                        Colors.black.withValues(alpha: isDark ? 0.46 : 0.24),
+                        Colors.black.withValues(alpha: isDark ? 0.16 : 0.08),
                         Colors.transparent,
                       ],
                     ),
@@ -229,7 +231,7 @@ class _SmartisanTitleBarIconButtonState extends State<SmartisanTitleBarIconButto
             }
           : null,
       child: SizedBox(
-        width: 40,
+        width: 44,
         height: 48,
         child: Center(
           child: Opacity(
@@ -287,7 +289,7 @@ class _SmartisanUndoRedoButtonState extends State<SmartisanUndoRedoButton> {
             }
           : null,
       child: SizedBox(
-        width: 40,
+        width: 44,
         height: 48,
         child: Center(
           child: Opacity(
@@ -413,7 +415,7 @@ class _SmartisanTrashAnimButtonState extends State<SmartisanTrashAnimButton>
         behavior: HitTestBehavior.opaque,
         onTap: _trigger,
         child: SizedBox(
-          width: 40,
+          width: 44,
           height: 48,
           child: Center(
             child: _playing && frames.isNotEmpty

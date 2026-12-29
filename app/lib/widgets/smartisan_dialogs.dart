@@ -937,7 +937,7 @@ Future<T?> showSmartisanMenuDialog<T>({
           ),
           Container(
             width: double.infinity,
-            height: 54,
+            height: 48,
             decoration: BoxDecoration(
               color: isDark ? const Color(0xFF262426) : const Color(0xFFFCFCFC),
               image: DecorationImage(
@@ -945,7 +945,7 @@ Future<T?> showSmartisanMenuDialog<T>({
                 fit: BoxFit.fill,
               ),
             ),
-            padding: const EdgeInsets.symmetric(horizontal: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 10),
             child: Stack(
               alignment: Alignment.center,
               children: [
@@ -957,7 +957,7 @@ Future<T?> showSmartisanMenuDialog<T>({
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       color: titleColor,
-                      fontSize: 15.5,
+                      fontSize: 14.0,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
@@ -984,12 +984,12 @@ Future<T?> showSmartisanMenuDialog<T>({
           Container(
             width: double.infinity,
             color: bodyBg,
-            padding: EdgeInsets.fromLTRB(18, 22, 18, 22 + bottomInset),
+            padding: EdgeInsets.fromLTRB(18, 24, 18, 24 + bottomInset),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 for (var i = 0; i < options.length; i++) ...[
-                  if (i > 0) const SizedBox(height: 15),
+                  if (i > 0) const SizedBox(height: 18),
                   _SmartisanMenuShadowButton(
                     isDark: isDark,
                     label: options[i].label,
@@ -1046,7 +1046,7 @@ class _SmartisanSmallCancelBtnState extends State<_SmartisanSmallCancelBtn> {
       },
       child: Container(
         width: 58,
-        height: 34,
+        height: 32,
         alignment: Alignment.center,
         decoration: BoxDecoration(
           gradient: LinearGradient(
@@ -1114,8 +1114,8 @@ class _SmartisanMenuShadowButtonState extends State<_SmartisanMenuShadowButton> 
     } else {
       grad = _down
           ? const [Color(0xFFA6A8AC), Color(0xFF9C9EA2)]
-          : const [Color(0xFFC2C4C8), Color(0xFFB3B5B9)];
-      border = const Color(0xFFA1A3A7);
+          : const [Color(0xFFC1C2C6), Color(0xFFB3B4B8)];
+      border = const Color(0xFFA0A2A6);
     }
 
     return GestureDetector(
@@ -1153,8 +1153,8 @@ class _SmartisanMenuShadowButtonState extends State<_SmartisanMenuShadowButton> 
           softWrap: false,
           style: const TextStyle(
             color: Colors.white,
-            fontSize: 17.5,
-            fontWeight: FontWeight.w600,
+            fontSize: 18.0,
+            fontWeight: FontWeight.w500,
             shadows: [
               Shadow(
                 color: Color(0x2B000000),

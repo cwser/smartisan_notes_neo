@@ -160,6 +160,7 @@ class SmartisanPalette {
     required this.bodyText,
     required this.quoteText,
     required this.timeText,
+    required this.detailTimeText,
     required this.folderText,
     required this.cursorColor,
     required this.selectionBg,
@@ -191,6 +192,7 @@ class SmartisanPalette {
   final Color bodyText;
   final Color quoteText;
   final Color timeText;
+  final Color detailTimeText;
   final Color folderText;
   final Color cursorColor;
   final Color selectionBg;
@@ -227,6 +229,7 @@ class SmartisanPalette {
         bodyText: Color(0xFFCFCFCF),
         quoteText: Color(0xFFACACAC),
         timeText: Color(0xFF696969),
+        detailTimeText: Color(0xFF696969),
         folderText: Color(0xFF828282),
         cursorColor: Color(0xFFEDEDED),
         selectionBg: Color(0xFF2E2B2E),
@@ -264,11 +267,12 @@ class SmartisanPalette {
       titleBarShadow: const Color(0xFF453D3B),
       deleteWoodBg: const Color(0xFF613B24),
       listTitle: const Color(0xFF5C3C2A),
-      bodyText: const Color(0xFF66523D),
+      bodyText: const Color(0xD15C3C2A),
       quoteText: const Color(0xFF9E836C),
       timeText: const Color(0x705C3C2A),
+      detailTimeText: const Color(0x545C3C2A),
       folderText: const Color(0xA85C3C2A),
-      cursorColor: const Color(0xFFAB8A72),
+      cursorColor: const Color(0xFF8B6952),
       selectionBg: const Color(0x335C3C2A),
       dividerDark: const Color(0x185C3C2A),
       dividerLight: const Color(0x88FFFFFF),
@@ -317,10 +321,11 @@ class SmartisanMotion {
 
 class SmartisanMetrics {
   static const double titleBarHeight = 48.0;
-  static const double detailHeaderHeight = 50.5;
+  static const double detailHeaderHeight = 50.3;
   static const double quickInputBarHeight = 42.66;
+  static const double rtfInputBarHeight = 45.0;
   static const double pullSyncHeaderHeight = 80.0;
-  static const double detailPaddingLeft = 42.0;
+  static const double detailPaddingLeft = 39.0;
   static const double detailPaddingRight = 18.0;
   static const double listTitleSize = 16.5;
   static const double detailBodySize = 16.0;

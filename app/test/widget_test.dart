@@ -8,7 +8,7 @@ import 'package:smartisan_notes_neo/widgets/smartisan_app_bar.dart';
 import 'package:smartisan_notes_neo/widgets/smartisan_icons.dart';
 
 void main() {
-  test('Smartisan v6 extracted assets and display labels match APK parity specs', () {
+  test('Smartisan v7 extracted assets and display labels match APK parity specs', () {
     expect(SmartisanAssets.pullSyncKeys.length, 70);
     expect(SmartisanAssets.trashAnimFrames.length, 15);
     for (var d = 0; d <= 9; d++) {
@@ -27,6 +27,14 @@ void main() {
     );
     expect(SmartisanAssets.path('img_btn_edit', isDark: false), contains('img_btn_edit.png'));
     expect(SmartisanAssets.path('dslv_item_shadow', isDark: false), contains('dslv_item_shadow.png'));
+    expect(
+      SmartisanAssets.path('detail_img_indicator', isDark: false),
+      contains('detail_img_indicator.png'),
+    );
+    expect(
+      SmartisanAssets.path('detail_img_indicator', isDark: true),
+      contains('detail_img_indicator.png'),
+    );
 
     expect(EditorFormatMode.plain.displayName, '无');
     expect(EditorFormatMode.richText.displayName, '富文本模式');
@@ -36,8 +44,9 @@ void main() {
     expect(PaperStyle.warm.displayName, '深');
     expect(PaperStyle.vintage.displayName, '最深');
     expect(SmartisanMetrics.titleBarHeight, 48.0);
-    expect(SmartisanMetrics.detailHeaderHeight, 50.5);
+    expect(SmartisanMetrics.detailHeaderHeight, 50.3);
     expect(SmartisanMetrics.quickInputBarHeight, 42.66);
+    expect(SmartisanMetrics.rtfInputBarHeight, 45.0);
     expect(SmartisanMotion.bottomSheet, const Duration(milliseconds: 300));
   });
 

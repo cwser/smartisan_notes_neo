@@ -156,6 +156,8 @@ class _NoteEditorPageState extends State<NoteEditorPage>
 
   bool _loading = true;
   bool _editing = false;
+  bool _hasTextFocus = false;
+  bool _keyboardWasVisible = false;
   bool _unlockedForSession = false;
   String? _activePassphrase;
   Timer? _saveDebounce;
@@ -276,6 +278,8 @@ class _NoteEditorPageState extends State<NoteEditorPage>
       b.captionFocusNode?.unfocus();
     }
     FocusManager.instance.primaryFocus?.unfocus();
+    _hasTextFocus = false;
+    _keyboardWasVisible = false;
     if (mounted && _editing) {
       setState(() => _editing = false);
       _syncHandleBarState();
@@ -401,13 +405,16 @@ class _NoteEditorPageState extends State<NoteEditorPage>
   void _onMdFocusChanged() {
     if (_formatMode == EditorFormatMode.richText || !mounted) return;
     final hasFocus = _mdFocusNode.hasFocus;
-    if (_editing != hasFocus) {
-      final lostFocus = _editing && !hasFocus;
-      setState(() => _editing = hasFocus);
+    final lostFocus = _hasTextFocus && !hasFocus;
+    if (_hasTextFocus != hasFocus || (hasFocus && !_editing)) {
+      setState(() {
+        _hasTextFocus = hasFocus;
+        if (hasFocus) _editing = true;
+      });
       _syncHandleBarState();
-      if (lostFocus) {
-        unawaited(_flushSave(awaitListRefresh: true));
-      }
+    }
+    if (lostFocus) {
+      unawaited(_flushSave(awaitListRefresh: true));
     }
   }
 
@@ -416,13 +423,16 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     final anyFocused = _blocks.any(
       (b) => (b.focusNode?.hasFocus ?? false) || (b.captionFocusNode?.hasFocus ?? false),
     );
-    if (_editing != anyFocused) {
-      final lostFocus = _editing && !anyFocused;
-      setState(() => _editing = anyFocused);
+    final lostFocus = _hasTextFocus && !anyFocused;
+    if (_hasTextFocus != anyFocused || (anyFocused && !_editing)) {
+      setState(() {
+        _hasTextFocus = anyFocused;
+        if (anyFocused) _editing = true;
+      });
       _syncHandleBarState();
-      if (lostFocus) {
-        unawaited(_flushSave(awaitListRefresh: true));
-      }
+    }
+    if (lostFocus) {
+      unawaited(_flushSave(awaitListRefresh: true));
     }
   }
 
@@ -956,13 +966,18 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     _lastPersistedContent = content;
     _updateWordCount();
 
+    final startEditing = widget.isNewNote && content.isEmpty && !note.isLocked;
     setState(() {
       _note = note;
       _loading = false;
+      if (startEditing) {
+        _editing = true;
+        _hasTextFocus = true;
+      }
     });
     _syncHandleBarState();
 
-    if (widget.isNewNote && content.isEmpty && !note.isLocked) {
+    if (startEditing) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _focusEndOfDocument();
       });
@@ -971,6 +986,13 @@ class _NoteEditorPageState extends State<NoteEditorPage>
 
   void _focusEndOfDocument() {
     if (_note == null || _note!.deletedAt != null) return;
+    if (!_editing || !_hasTextFocus) {
+      setState(() {
+        _editing = true;
+        _hasTextFocus = true;
+      });
+      _syncHandleBarState();
+    }
     if (_formatMode == EditorFormatMode.richText) {
       RichBlockNode? target;
       if (_blocks.isNotEmpty && _blocks.last.isTextBlock) {
@@ -1928,6 +1950,16 @@ class _NoteEditorPageState extends State<NoteEditorPage>
   Widget _buildBodyColumn(SmartisanPalette p) {
     final isDark = p.isDark;
     final note = _note;
+    final viewInsetsBottom = MediaQuery.viewInsetsOf(context).bottom;
+    if (viewInsetsBottom > 40 && !_keyboardWasVisible) {
+      _keyboardWasVisible = true;
+    }
+    final showQuickBar = note != null &&
+        (!note.isLocked || _unlockedForSession) &&
+        _editing &&
+        !_aiPanelActive &&
+        _formatMode != EditorFormatMode.plain &&
+        (viewInsetsBottom > 40 || (!_keyboardWasVisible && _hasTextFocus));
 
     return Column(
       children: [
@@ -1949,7 +1981,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
                     },
                   ),
                 if (_editing) ...[
-                  const SizedBox(width: 4),
+                  const SizedBox(width: 6),
                   SmartisanUndoRedoButton(
                     isDark: isDark,
                     isRedo: false,
@@ -1957,7 +1989,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
                     tooltip: '撤销',
                     onTap: _undo,
                   ),
-                  const SizedBox(width: 4),
+                  const SizedBox(width: 6),
                   SmartisanUndoRedoButton(
                     isDark: isDark,
                     isRedo: true,
@@ -1987,7 +2019,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
                                   _closeSelf();
                                 },
                               ),
-                              const SizedBox(width: 4),
+                              const SizedBox(width: 6),
                               SmartisanTitleBarIconButton(
                                 isDark: isDark,
                                 assetKey: 'btn_restore',
@@ -2011,14 +2043,14 @@ class _NoteEditorPageState extends State<NoteEditorPage>
                                     tooltip: 'AI 写作助手',
                                     onTap: _openAiAssistant,
                                   ),
-                                  const SizedBox(width: 4),
+                                  const SizedBox(width: 6),
                                   SmartisanTitleBarIconButton(
                                     isDark: isDark,
                                     assetKey: 'btn_pic',
                                     tooltip: '插入图片',
                                     onTap: _pickAndInsertImage,
                                   ),
-                                  const SizedBox(width: 4),
+                                  const SizedBox(width: 6),
                                   SmartisanTitleBarIconButton(
                                     isDark: isDark,
                                     assetKey: 'btn_save',
@@ -2037,7 +2069,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
                                     tooltip: 'AI 写作助手',
                                     onTap: _openAiAssistant,
                                   ),
-                                  const SizedBox(width: 4),
+                                  const SizedBox(width: 6),
                                   SmartisanTrashAnimButton(
                                     isDark: isDark,
                                     onDeleteStart: _startDeletePaperAnim,
@@ -2047,7 +2079,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
                                       _closeSelf();
                                     },
                                   ),
-                                  const SizedBox(width: 4),
+                                  const SizedBox(width: 6),
                                   SmartisanTitleBarIconButton(
                                     isDark: isDark,
                                     assetKey: 'btn_share',
@@ -2111,11 +2143,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
               _startInlineAiGeneration();
             },
           )
-        else if (note != null &&
-            (!note.isLocked || _unlockedForSession) &&
-            _editing &&
-            !_aiPanelActive &&
-            _formatMode != EditorFormatMode.plain)
+        else if (showQuickBar)
           _SmartisanQuickInputBar(
             isDark: isDark,
             mode: _formatMode,
@@ -2216,26 +2244,39 @@ class _NoteEditorPageState extends State<NoteEditorPage>
 
   Widget _buildEmptyPaperPlaceholder(SmartisanPalette p) {
     final isDark = p.isDark;
-    return Column(
-      children: [
-        Container(
-          height: SmartisanMetrics.detailHeaderHeight,
-          decoration: BoxDecoration(
-            image: SmartisanAssets.ninePatchDecoration(
-              _effectivePaper.headerAssetKey,
-              isDark: isDark,
-              scale: 3.0,
+    return ClipRect(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Positioned(
+            left: -3,
+            right: -3,
+            top: -1,
+            bottom: 0,
+            child: Column(
+              children: [
+                Container(
+                  height: SmartisanMetrics.detailHeaderHeight,
+                  decoration: BoxDecoration(
+                    image: SmartisanAssets.ninePatchDecoration(
+                      _effectivePaper.headerAssetKey,
+                      isDark: isDark,
+                      scale: 3.0,
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: _SmartisanRuledPaperBackground(
+                    itemAssetKey: _effectivePaper.itemAssetKey,
+                    isDark: isDark,
+                    lineHeight: _ruledLineHeight,
+                  ),
+                ),
+              ],
             ),
           ),
-        ),
-        Expanded(
-          child: _SmartisanRuledPaperBackground(
-            itemAssetKey: _effectivePaper.itemAssetKey,
-            isDark: isDark,
-            lineHeight: _ruledLineHeight,
-          ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -2266,256 +2307,308 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     final showTopicAction =
         (_aiFeature?.needsTopicAlways ?? false) || (_aiTopic?.isNotEmpty ?? false);
 
-    return Column(
-      children: [
-        Container(
-          height: SmartisanMetrics.detailHeaderHeight,
-          decoration: BoxDecoration(
-            image: SmartisanAssets.ninePatchDecoration(
-              _effectivePaper.headerAssetKey,
-              isDark: isDark,
-              scale: 3.0,
-            ),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(36, 7, 10, 2),
-            child: Row(
+    return ClipRect(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Positioned(
+            left: -3,
+            right: -3,
+            top: -1,
+            bottom: 0,
+            child: Column(
               children: [
-                _DetailFolderPillButton(
-                  assetPrefix: folderAssetPrefix,
-                  label: folderName,
-                  isDark: isDark,
-                  textColor: p.folderText,
-                  onTap: _showMoveFolderSheet,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Tooltip(
-                    message: '更多操作（时光机 / 私密加密 / 置顶）',
-                    child: GestureDetector(
-                      key: const ValueKey('editor_meta_more_btn'),
-                      behavior: HitTestBehavior.opaque,
-                      onTap: _showNoteMoreActionsSheet,
-                      child: SizedBox(
-                        height: 36,
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          child: ValueListenableBuilder<int>(
-                            valueListenable: _wordCountNotifier,
-                            builder: (ctx, count, _) {
-                              return Row(
-                                mainAxisSize: MainAxisSize.min,
+                Container(
+                  height: SmartisanMetrics.detailHeaderHeight,
+                  decoration: BoxDecoration(
+                    image: SmartisanAssets.ninePatchDecoration(
+                      _effectivePaper.headerAssetKey,
+                      isDark: isDark,
+                      scale: 3.0,
+                    ),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(38.3, 1.0, 14.3, 0.0),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        _DetailFolderPillButton(
+                          assetPrefix: folderAssetPrefix,
+                          label: folderName,
+                          isDark: isDark,
+                          textColor: p.folderText,
+                          onTap: _showMoveFolderSheet,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: GestureDetector(
+                            key: const ValueKey('editor_meta_more_btn'),
+                            behavior: HitTestBehavior.opaque,
+                            onTap: _showNoteMoreActionsSheet,
+                            child: SizedBox(
+                              height: 36,
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: ValueListenableBuilder<int>(
+                                  valueListenable: _wordCountNotifier,
+                                  builder: (ctx, count, _) {
+                                    return Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        if (note.isLocked) ...[
+                                          Icon(
+                                            Icons.lock_outline_rounded,
+                                            size: 11.0,
+                                            color: p.folderText,
+                                          ),
+                                          const SizedBox(width: 3),
+                                        ],
+                                        Flexible(
+                                          child: Text(
+                                            '$timeStr  |  $count',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 10.0,
+                                              color: p.detailTimeText,
+                                              fontFeatures: const [FontFeature.tabularFigures()],
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    );
+                                  },
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        Tooltip(
+                          message: '更多操作（时光机 / 私密加密 / 置顶）',
+                          child: GestureDetector(
+                            key: const ValueKey('editor_more_actions_btn'),
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              _showNoteMoreActionsSheet();
+                            },
+                            child: SizedBox(
+                              width: 26,
+                              height: 30,
+                              child: Stack(
+                                alignment: Alignment.center,
                                 children: [
-                                  if (note.isLocked) ...[
-                                    Icon(
-                                      Icons.lock_outline_rounded,
-                                      size: 11.5,
-                                      color: p.folderText,
-                                    ),
-                                    const SizedBox(width: 3),
-                                  ],
-                                  Flexible(
-                                    child: Text(
-                                      '$timeStr  |  $count',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 10.5,
-                                        color: p.timeText,
-                                        fontFeatures: const [FontFeature.tabularFigures()],
+                                  Icon(
+                                    Icons.more_horiz_rounded,
+                                    size: 18,
+                                    color: p.folderText,
+                                  ),
+                                  if (note.isLocked || note.isPinned)
+                                    Positioned(
+                                      top: 5,
+                                      right: 2,
+                                      child: Container(
+                                        width: 4.5,
+                                        height: 4.5,
+                                        decoration: BoxDecoration(
+                                          color: note.isLocked ? p.warningRed : p.favStar,
+                                          shape: BoxShape.circle,
+                                        ),
                                       ),
                                     ),
-                                  ),
                                 ],
-                              );
-                            },
+                              ),
+                            ),
                           ),
                         ),
-                      ),
-                    ),
-                  ),
-                ),
-                StarBounceButton(
-                  starred: note.isStarred,
-                  isDark: isDark,
-                  useDetailIcon: true,
-                  size: 28,
-                  onTap: () async {
-                    await _flushSave(awaitListRefresh: false);
-                    final updated =
-                        await _core.updateNote(note.id, isStarred: !note.isStarred);
-                    if (mounted) setState(() => _note = updated);
-                    await widget.controller.refreshAll();
-                  },
-                ),
-                const SizedBox(width: 4),
-                GestureDetector(
-                  key: _modeBtnKey,
-                  behavior: HitTestBehavior.opaque,
-                  onTap: _showAnchoredFormatPopover,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (_formatMode == EditorFormatMode.plain)
-                          Image(
-                            image: SmartisanAssets.imageProvider(
-                              'icon_mode_normal',
-                              isDark: isDark,
-                              scale: 3.0,
-                            ),
-                            width: 22,
-                            height: 22,
-                          )
-                        else
-                          Image(
-                            image: SmartisanAssets.imageProvider(
-                              _formatMode == EditorFormatMode.markdown
-                                  ? 'icon_detail_mode_md'
-                                  : 'icon_detail_mode_rtf',
-                              isDark: isDark,
-                              scale: 3.0,
-                            ),
-                            width: 26,
-                            height: 14,
-                            fit: BoxFit.contain,
-                          ),
                         const SizedBox(width: 5),
-                        Image(
-                          image: SmartisanAssets.imageProvider(
-                            'mode_arrow',
-                            isDark: isDark,
-                            scale: 3.0,
-                          ),
-                          width: 14,
-                          height: 14,
-                          color: p.folderText,
+                        StarBounceButton(
+                          starred: note.isStarred,
+                          isDark: isDark,
+                          useDetailIcon: true,
+                          size: 26,
+                          onTap: () async {
+                            await _flushSave(awaitListRefresh: false);
+                            final updated =
+                                await _core.updateNote(note.id, isStarred: !note.isStarred);
+                            if (mounted) setState(() => _note = updated);
+                            await widget.controller.refreshAll();
+                          },
                         ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        if (_aiPanelActive && _aiError != null)
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
-            decoration: BoxDecoration(
-              color: isDark ? const Color(0xFF2B1C1C) : const Color(0xFFFDF0EE),
-              border: Border(
-                bottom: BorderSide(
-                  color: isDark ? const Color(0xFF472828) : const Color(0x26CC3E39),
-                  width: 0.7,
-                ),
-              ),
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    _aiError!,
-                    style: TextStyle(color: p.warningRed, fontSize: 12.5, height: 1.4),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: _aiNeedsConfig ? _openAiConfigFromInline : _startInlineAiGeneration,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: p.warningRed.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(5),
-                    ),
-                    child: Text(
-                      _aiNeedsConfig ? '去配置' : '重试',
-                      style: TextStyle(
-                        color: p.warningRed,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        Expanded(
-          child: Stack(
-            children: [
-              LayoutBuilder(
-                builder: (ctx, box) {
-                  final minH = box.maxHeight.clamp(220.0, 4000.0);
-                  return SingleChildScrollView(
-                    controller: _editorScrollCtrl,
-                    physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
-                    child: Stack(
-                      children: [
-                        Positioned.fill(
-                          child: IgnorePointer(
-                            child: _SmartisanRuledPaperBackground(
-                              itemAssetKey: _effectivePaper.itemAssetKey,
-                              isDark: isDark,
-                              lineHeight: lineH,
+                        const SizedBox(width: 7),
+                        GestureDetector(
+                          key: _modeBtnKey,
+                          behavior: HitTestBehavior.opaque,
+                          onTap: _showAnchoredFormatPopover,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 1),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (_formatMode == EditorFormatMode.plain)
+                                  Image(
+                                    image: SmartisanAssets.imageProvider(
+                                      'icon_mode_normal',
+                                      isDark: isDark,
+                                      scale: 3.0,
+                                    ),
+                                    width: 22,
+                                    height: 22,
+                                  )
+                                else
+                                  Image(
+                                    image: SmartisanAssets.imageProvider(
+                                      _formatMode == EditorFormatMode.markdown
+                                          ? 'icon_detail_mode_md'
+                                          : 'icon_detail_mode_rtf',
+                                      isDark: isDark,
+                                      scale: 3.0,
+                                    ),
+                                    width: 25,
+                                    height: 14,
+                                    fit: BoxFit.contain,
+                                  ),
+                                const SizedBox(width: 7),
+                                Image(
+                                  image: SmartisanAssets.imageProvider(
+                                    'mode_arrow',
+                                    isDark: isDark,
+                                    scale: 3.0,
+                                  ),
+                                  width: 13,
+                                  height: 13,
+                                  color: p.folderText,
+                                ),
+                              ],
                             ),
                           ),
                         ),
-                        Positioned.fill(
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: _aiPanelActive ? null : _focusEndOfDocument,
+                      ],
+                    ),
+                  ),
+                ),
+                if (_aiPanelActive && _aiError != null)
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(horizontal: 19, vertical: 9),
+                    decoration: BoxDecoration(
+                      color: isDark ? const Color(0xFF2B1C1C) : const Color(0xFFFDF0EE),
+                      border: Border(
+                        bottom: BorderSide(
+                          color: isDark ? const Color(0xFF472828) : const Color(0x26CC3E39),
+                          width: 0.7,
+                        ),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            _aiError!,
+                            style: TextStyle(color: p.warningRed, fontSize: 12.5, height: 1.4),
                           ),
                         ),
-                        ConstrainedBox(
-                          constraints: BoxConstraints(minHeight: minH),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              _formatMode == EditorFormatMode.richText
-                                  ? _buildWysiwygBlocks(
-                                      p,
-                                      note.deletedAt != null || _aiPanelActive,
-                                      lineH,
-                                    )
-                                  : _buildMarkdownOrPlainEditor(p, note, lineH),
-                              if (_aiPanelActive) _buildInlineAiSection(p, aiTextColor),
-                              SizedBox(height: _aiPanelActive ? 92 + bottomInset : lineH * 2),
-                            ],
+                        const SizedBox(width: 10),
+                        GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: _aiNeedsConfig ? _openAiConfigFromInline : _startInlineAiGeneration,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: p.warningRed.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(5),
+                            ),
+                            child: Text(
+                              _aiNeedsConfig ? '去配置' : '重试',
+                              style: TextStyle(
+                                color: p.warningRed,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
                           ),
                         ),
                       ],
                     ),
-                  );
-                },
-              ),
-              if (_aiPanelActive)
-                Positioned(
-                  left: 10,
-                  right: 10,
-                  bottom: 8 + bottomInset,
-                  child: SmartisanAiFloatingBar(
-                    isDark: isDark,
-                    streaming: _aiStreaming,
-                    needsConfig: _aiNeedsConfig,
-                    hasOutput: _aiOutput.trim().isNotEmpty,
-                    showTopicAction: showTopicAction,
-                    onStop: _stopInlineAi,
-                    onApply: _applyInlineAiResult,
-                    onRefresh: _startInlineAiGeneration,
-                    onEditTopic: () => setState(() => _aiTopicInputOpen = true),
-                    onPickTone: _pickInlineAiTone,
-                    onOpenConfig: _openAiConfigFromInline,
-                    onCancel: _dismissInlineAi,
+                  ),
+                Expanded(
+                  child: Stack(
+                    children: [
+                      LayoutBuilder(
+                        builder: (ctx, box) {
+                          final minH = box.maxHeight.clamp(220.0, 4000.0);
+                          return SingleChildScrollView(
+                            controller: _editorScrollCtrl,
+                            physics: const BouncingScrollPhysics(
+                              parent: AlwaysScrollableScrollPhysics(),
+                            ),
+                            child: Stack(
+                              children: [
+                                Positioned.fill(
+                                  child: IgnorePointer(
+                                    child: _SmartisanRuledPaperBackground(
+                                      itemAssetKey: _effectivePaper.itemAssetKey,
+                                      isDark: isDark,
+                                      lineHeight: lineH,
+                                    ),
+                                  ),
+                                ),
+                                Positioned.fill(
+                                  child: GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
+                                    onTap: _aiPanelActive ? null : _focusEndOfDocument,
+                                  ),
+                                ),
+                                ConstrainedBox(
+                                  constraints: BoxConstraints(minHeight: minH),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                                    children: [
+                                      _formatMode == EditorFormatMode.richText
+                                          ? _buildWysiwygBlocks(
+                                              p,
+                                              note.deletedAt != null || _aiPanelActive,
+                                              lineH,
+                                            )
+                                          : _buildMarkdownOrPlainEditor(p, note, lineH),
+                                      if (_aiPanelActive) _buildInlineAiSection(p, aiTextColor),
+                                      SizedBox(height: _aiPanelActive ? 92 + bottomInset : lineH * 2),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                      if (_aiPanelActive)
+                        Positioned(
+                          left: 13,
+                          right: 13,
+                          bottom: 8 + bottomInset,
+                          child: SmartisanAiFloatingBar(
+                            isDark: isDark,
+                            streaming: _aiStreaming,
+                            needsConfig: _aiNeedsConfig,
+                            hasOutput: _aiOutput.trim().isNotEmpty,
+                            showTopicAction: showTopicAction,
+                            onStop: _stopInlineAi,
+                            onApply: _applyInlineAiResult,
+                            onRefresh: _startInlineAiGeneration,
+                            onEditTopic: () => setState(() => _aiTopicInputOpen = true),
+                            onPickTone: _pickInlineAiTone,
+                            onOpenConfig: _openAiConfigFromInline,
+                            onCancel: _dismissInlineAi,
+                          ),
+                        ),
+                    ],
                   ),
                 ),
-            ],
+              ],
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -2526,7 +2619,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
         : feat.label;
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(38, 12, 18, 6),
+      padding: const EdgeInsets.fromLTRB(39, 12, 18, 6),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -2615,6 +2708,24 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     return (_mdCtrl?.text ?? '').replaceAll(RegExp(r'\s+'), '').length;
   }
 
+  Widget _buildImageDropIndicator(bool isDark) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(39, 2, 18, 2),
+      child: Center(
+        child: Image(
+          image: SmartisanAssets.imageProvider(
+            'detail_img_indicator',
+            isDark: isDark,
+            scale: 3.0,
+          ),
+          width: 71,
+          height: 19,
+          fit: BoxFit.contain,
+        ),
+      ),
+    );
+  }
+
   Widget _buildWysiwygBlocks(SmartisanPalette p, bool readOnly, double lineH) {
     final fontScale = widget.controller.fontScale;
 
@@ -2622,15 +2733,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (var i = 0; i < _blocks.length; i++) ...[
-          if (_imageDropIndex == i)
-            Container(
-              height: 2.5,
-              margin: const EdgeInsets.fromLTRB(36, 2, 16, 2),
-              decoration: BoxDecoration(
-                color: const Color(0xFFC27B2B),
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
+          if (_imageDropIndex == i) _buildImageDropIndicator(p.isDark),
           _buildSingleWysiwygBlock(
             _blocks[i],
             index: i,
@@ -2640,15 +2743,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
             lineH: lineH,
           ),
         ],
-        if (_imageDropIndex == _blocks.length)
-          Container(
-            height: 2.5,
-            margin: const EdgeInsets.fromLTRB(36, 2, 16, 2),
-            decoration: BoxDecoration(
-              color: const Color(0xFFC27B2B),
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
+        if (_imageDropIndex == _blocks.length) _buildImageDropIndicator(p.isDark),
       ],
     );
   }
@@ -2757,11 +2852,15 @@ class _NoteEditorPageState extends State<NoteEditorPage>
       style: baseStyle,
       strutStyle: strut,
       cursorColor: palette.cursorColor,
-      cursorWidth: 1.8,
+      cursorWidth: 2.0,
       cursorHeight: (baseStyle.fontSize ?? 16.0) * 1.28,
       onChanged: (v) => _onBlockTextChanged(block, v),
       onTap: () {
         _activeBlockId = block.id;
+        if (!_editing) {
+          setState(() => _editing = true);
+          _syncHandleBarState();
+        }
         _syncRichBarState();
       },
       decoration: const InputDecoration(
@@ -2775,12 +2874,12 @@ class _NoteEditorPageState extends State<NoteEditorPage>
       case RichBlockKind.todo:
         return Padding(
           key: ValueKey(block.id),
-          padding: const EdgeInsets.fromLTRB(34, 0, 18, 0),
+          padding: const EdgeInsets.fromLTRB(33.5, 0, 18, 0),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Padding(
-                padding: EdgeInsets.only(top: ((lineH - 28.0) / 2.0).clamp(2.0, 14.0)),
+                padding: EdgeInsets.only(top: ((lineH - 28.67) / 2.0).clamp(2.0, 14.0)),
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
                   onTap: readOnly ? null : () => _toggleRichTodoChecked(block),
@@ -2790,8 +2889,8 @@ class _NoteEditorPageState extends State<NoteEditorPage>
                       isDark: false,
                       scale: 3.0,
                     ),
-                    width: 28,
-                    height: 28,
+                    width: 28.67,
+                    height: 28.67,
                     color: (!block.checked && palette.isDark) ? const Color(0xFF7B7670) : null,
                   ),
                 ),
@@ -2804,18 +2903,18 @@ class _NoteEditorPageState extends State<NoteEditorPage>
       case RichBlockKind.bullet:
         return Padding(
           key: ValueKey(block.id),
-          padding: const EdgeInsets.fromLTRB(40, 0, 18, 0),
+          padding: const EdgeInsets.fromLTRB(41, 0, 18, 0),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Padding(
                 padding: EdgeInsets.only(
-                  top: ((lineH - 5.0) / 2.0).clamp(10.0, 26.0),
+                  top: ((lineH - 4.7) / 2.0).clamp(10.0, 26.0),
                   right: 11,
                 ),
                 child: Container(
-                  width: 5.0,
-                  height: 5.0,
+                  width: 4.7,
+                  height: 4.7,
                   decoration: BoxDecoration(
                     color: palette.isDark ? const Color(0xFF8A827A) : const Color(0x4C724F2D),
                     shape: BoxShape.circle,
@@ -2829,7 +2928,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
       case RichBlockKind.quote:
         return Padding(
           key: ValueKey(block.id),
-          padding: const EdgeInsets.fromLTRB(38, 0, 18, 0),
+          padding: const EdgeInsets.fromLTRB(39, 0, 18, 0),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -2856,13 +2955,13 @@ class _NoteEditorPageState extends State<NoteEditorPage>
       case RichBlockKind.heading:
         return Padding(
           key: ValueKey(block.id),
-          padding: const EdgeInsets.fromLTRB(38, 0, 18, 0),
+          padding: const EdgeInsets.fromLTRB(39, 0, 18, 0),
           child: textField,
         );
       default:
         return Padding(
           key: ValueKey(block.id),
-          padding: const EdgeInsets.fromLTRB(38, 0, 18, 0),
+          padding: const EdgeInsets.fromLTRB(39, 0, 18, 0),
           child: textField,
         );
     }
@@ -2875,7 +2974,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     final lineRatio = lineH / bodySize;
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(38, 0, 18, 0),
+      padding: const EdgeInsets.fromLTRB(39, 0, 18, 0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -2886,8 +2985,14 @@ class _NoteEditorPageState extends State<NoteEditorPage>
             maxLines: null,
             keyboardType: TextInputType.multiline,
             cursorColor: p.cursorColor,
-            cursorWidth: 1.8,
+            cursorWidth: 2.0,
             cursorHeight: bodySize * 1.28,
+            onTap: () {
+              if (!_editing) {
+                setState(() => _editing = true);
+                _syncHandleBarState();
+              }
+            },
             strutStyle: StrutStyle(
               fontSize: bodySize,
               height: lineRatio,
@@ -3007,11 +3112,11 @@ class _DetailFolderPillButtonState extends State<_DetailFolderPillButton> {
         widget.onTap();
       },
       child: ConstrainedBox(
-        constraints: const BoxConstraints(minWidth: 52, maxWidth: 112),
+        constraints: const BoxConstraints(minWidth: 64, maxWidth: 102),
         child: Container(
-          height: 22,
-          padding: const EdgeInsets.fromLTRB(21, 0, 17, 0),
-          alignment: Alignment.center,
+          height: 20,
+          padding: const EdgeInsets.fromLTRB(19.5, 0, 14.5, 0),
+          alignment: Alignment.centerLeft,
           decoration: BoxDecoration(
             image: SmartisanAssets.ninePatchDecoration(
               key,
@@ -3024,8 +3129,8 @@ class _DetailFolderPillButtonState extends State<_DetailFolderPillButton> {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              fontSize: 10.5,
-              height: 1.1,
+              fontSize: 10.0,
+              height: 1.05,
               color: widget.textColor,
               fontWeight: FontWeight.w500,
             ),
@@ -3541,7 +3646,8 @@ class _SmartisanQuickInputBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bottom = MediaQuery.paddingOf(context).bottom;
+    final bottom =
+        MediaQuery.viewInsetsOf(context).bottom > 0 ? 0.0 : MediaQuery.paddingOf(context).bottom;
     if (mode == EditorFormatMode.markdown) {
       return Container(
         color: isDark ? const Color(0xFF1F1D1F) : const Color(0xFFF6EBD5),
@@ -3564,17 +3670,17 @@ class _SmartisanQuickInputBar extends StatelessWidget {
 
     return Container(
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF37322A) : const Color(0xFFFCF1D9),
+        color: isDark ? const Color(0xFF3E392F) : const Color(0xFFFAEDCE),
         border: Border(
           top: BorderSide(
-            color: isDark ? const Color(0xFF524637) : const Color(0xFFE7CE9F),
-            width: 0.9,
+            color: isDark ? const Color(0xFF5F503C) : const Color(0xA3E6B972),
+            width: 0.85,
           ),
         ),
       ),
       padding: EdgeInsets.only(bottom: bottom),
       child: SizedBox(
-        height: SmartisanMetrics.quickInputBarHeight,
+        height: SmartisanMetrics.rtfInputBarHeight,
         child: Row(
           children: [
             _RtfBarBtn(
@@ -3655,9 +3761,9 @@ class _RtfBarBtnState extends State<_RtfBarBtn> {
   Widget build(BuildContext context) {
     final highlighted = _down || widget.active;
     final bgColor = widget.isDark
-        ? (highlighted ? const Color(0xFF2B261F) : const Color(0xFF37322A))
-        : (highlighted ? const Color(0xFFF6E3BC) : const Color(0xFFFCF1D9));
-    final dividerColor = widget.isDark ? const Color(0xFF544736) : const Color(0xFFE9CF9E);
+        ? (highlighted ? const Color(0xFF2D281E) : const Color(0xFF3E392F))
+        : (highlighted ? const Color(0xFFF7DEA9) : const Color(0xFFFAEDCE));
+    final dividerColor = widget.isDark ? const Color(0x4DE0AB6E) : const Color(0xFFEFCE93);
 
     return Expanded(
       child: GestureDetector(
@@ -3669,32 +3775,42 @@ class _RtfBarBtnState extends State<_RtfBarBtn> {
           widget.onTap();
         },
         child: Container(
-          height: SmartisanMetrics.quickInputBarHeight,
+          height: SmartisanMetrics.rtfInputBarHeight,
           color: bgColor,
           child: Stack(
             alignment: Alignment.center,
             children: [
               Positioned(
-                top: 0,
-                child: ClipRect(
-                  child: Align(
-                    alignment: Alignment.center,
-                    widthFactor: 0.84,
-                    heightFactor: 0.86,
-                    child: Image(
-                      image: SmartisanAssets.imageProvider(
-                        highlighted ? '${widget.assetKey}_active' : widget.assetKey,
-                        isDark: widget.isDark,
-                        scale: 3.0,
+                top: 6.5,
+                child: SizedBox(
+                  width: 17,
+                  height: 16,
+                  child: ClipRect(
+                    child: OverflowBox(
+                      alignment: Alignment.topCenter,
+                      minWidth: 18.6,
+                      maxWidth: 18.6,
+                      minHeight: 42.66,
+                      maxHeight: 42.66,
+                      child: Transform.translate(
+                        offset: const Offset(0, -7.2),
+                        child: Image(
+                          image: SmartisanAssets.imageProvider(
+                            highlighted ? '${widget.assetKey}_active' : widget.assetKey,
+                            isDark: widget.isDark,
+                            scale: 3.0,
+                          ),
+                          width: 18.6,
+                          height: 42.66,
+                          fit: BoxFit.contain,
+                        ),
                       ),
-                      height: 38,
-                      fit: BoxFit.contain,
                     ),
                   ),
                 ),
               ),
               Positioned(
-                bottom: 3.0,
+                bottom: 4.5,
                 child: Text(
                   widget.label,
                   maxLines: 1,
@@ -3704,17 +3820,17 @@ class _RtfBarBtnState extends State<_RtfBarBtn> {
                     height: 1.0,
                     fontWeight: highlighted ? FontWeight.w600 : FontWeight.w400,
                     color: highlighted
-                        ? (widget.isDark ? const Color(0xFFE3AE71) : const Color(0xFFC27E35))
-                        : (widget.isDark ? const Color(0xFFC69F72) : const Color(0xFFD0A26D)),
+                        ? (widget.isDark ? const Color(0xFFE5AF72) : const Color(0xFFCC8739))
+                        : (widget.isDark ? const Color(0xFFC49E72) : const Color(0xB3CC8739)),
                   ),
                 ),
               ),
               if (widget.showRightDivider)
                 Positioned(
                   right: 0,
-                  top: 11,
-                  bottom: 11,
-                  child: Container(width: 0.8, color: dividerColor),
+                  top: 12,
+                  bottom: 12,
+                  child: Container(width: 0.7, color: dividerColor),
                 ),
             ],
           ),
