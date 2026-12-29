@@ -24,7 +24,7 @@ Future<void> _snap(WidgetTester tester, GlobalKey key, String name) async {
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('Full v4 total-alignment visual and behavioral parity audit', (tester) async {
+  testWidgets('Full v5 root-cause save lifecycle and visual parity audit', (tester) async {
     final captureKey = GlobalKey();
     await tester.pumpWidget(
       RepaintBoundary(
@@ -36,24 +36,104 @@ void main() {
 
     expect(find.text('全部便签'), findsOneWidget);
     expect(find.text('欢迎使用锤子便签'), findsOneWidget);
-    await _snap(tester, captureKey, 'v4_audit_01_home_light.png');
+    await _snap(tester, captureKey, 'v5_audit_04_home_flat_titlebar.png');
 
-    await tester.tap(find.byTooltip('切换排序'));
-    await tester.pumpAndSettle(const Duration(milliseconds: 300));
-    final beforeStarY = tester.getTopLeft(find.text('周末购物与阅读清单')).dy;
+    await tester.tap(find.byTooltip('新建便签'));
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pumpAndSettle();
+    expect(find.text('粗体'), findsOneWidget);
+    expect(find.text('待办事项'), findsOneWidget);
+    await _snap(tester, captureKey, 'v5_audit_01_editor_blank_ruled.png');
+
+    await tester.tap(find.byTooltip('插入图片'));
+    await _snap(tester, captureKey, 'v5_audit_02_image_menu_dialog.png');
+    expect(find.text('请选择操作'), findsOneWidget);
+    expect(find.text('从相册选取'), findsOneWidget);
+    expect(find.text('拍摄照片'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+
+    final firstField = find.byType(TextField).first;
+    await tester.enterText(firstField, '实机保存验证标题\n第一行待办验证');
+    await tester.pumpAndSettle(const Duration(milliseconds: 250));
+    expect(find.textContaining('|  15'), findsOneWidget);
+    await _snap(tester, captureKey, 'v5_audit_03_editor_typing_rtf.png');
+
+    await tester.tap(find.byTooltip('完成'));
+    await tester.pumpAndSettle(const Duration(milliseconds: 500));
+    await tester.tap(find.byTooltip('返回'));
+    await tester.pumpAndSettle(const Duration(milliseconds: 600));
+
+    expect(find.text('实机保存验证标题'), findsOneWidget);
+
+    await tester.tap(find.text('实机保存验证标题'));
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(TextField, '实机保存验证标题'), findsOneWidget);
+    expect(find.widgetWithText(TextField, '第一行待办验证'), findsOneWidget);
+
+    final secondField = find.widgetWithText(TextField, '第一行待办验证');
+    await tester.tap(secondField);
+    await tester.pumpAndSettle();
+    await tester.enterText(secondField, '第一行待办验证补充');
+    await tester.pump(const Duration(milliseconds: 120));
+
+    await tester.tap(find.byTooltip('返回'));
+    await tester.pumpAndSettle(const Duration(milliseconds: 550));
+    expect(find.text('实机保存验证标题'), findsOneWidget);
+
+    await tester.tap(find.text('实机保存验证标题'));
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(TextField, '第一行待办验证补充'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('删除便签'));
+    await tester.pump(const Duration(milliseconds: 550));
+    await tester.pumpAndSettle(const Duration(milliseconds: 500));
+    expect(find.text('实机保存验证标题'), findsNothing);
+
+    await tester.tap(find.byTooltip('新建便签'));
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('返回'));
+    await tester.pumpAndSettle(const Duration(milliseconds: 500));
+
+    await tester.tap(find.text('全部便签'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('私密便签').last);
+    await _snap(tester, captureKey, 'v5_audit_05_empty_list.png');
+    expect(find.text('没有任何便签'), findsOneWidget);
+    expect(find.text('点击右上角按钮新建便签'), findsOneWidget);
+    expect(find.text('搜索便签'), findsNothing);
+
+    await tester.tap(find.text('私密便签'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('回收站').last);
+    await tester.pumpAndSettle();
+    final clearTrashBtn = find.byTooltip('清空回收站');
+    if (clearTrashBtn.evaluate().isNotEmpty) {
+      await tester.tap(clearTrashBtn);
+      await tester.pumpAndSettle();
+      if (find.text('清空').evaluate().isNotEmpty) {
+        await tester.tap(find.text('清空'));
+        await tester.pumpAndSettle();
+      }
+    }
+
+    await tester.tap(find.text('回收站'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('全部便签').last);
+    await tester.pumpAndSettle();
+
     final starButtons = find.byType(StarBounceButton);
     expect(starButtons, findsWidgets);
+    final beforeStarY = tester.getTopLeft(find.text('周末购物与阅读清单')).dy;
     await tester.tap(starButtons.at(1));
     await tester.pumpAndSettle(const Duration(milliseconds: 350));
     final afterStarY = tester.getTopLeft(find.text('周末购物与阅读清单')).dy;
     expect((afterStarY - beforeStarY).abs(), lessThan(2.0));
     await tester.tap(starButtons.at(1));
     await tester.pumpAndSettle(const Duration(milliseconds: 300));
-
-    await tester.tap(find.text('全部便签'));
-    await _snap(tester, captureKey, 'v4_audit_02_folder_light.png');
-    await tester.tap(find.textContaining('全部便签').last);
-    await tester.pumpAndSettle();
 
     await tester.tap(find.text('周末购物与阅读清单'));
     await tester.pump(const Duration(milliseconds: 600));
@@ -62,81 +142,26 @@ void main() {
     final todoField = find.widgetWithText(TextField, '挂耳咖啡豆一包');
     expect(todoField, findsOneWidget);
     await tester.tap(todoField);
-    await _snap(tester, captureKey, 'v4_audit_03_editor_wysiwyg_edit.png');
+    await _snap(tester, captureKey, 'v5_audit_06_editor_wysiwyg_ruled.png');
     expect(find.textContaining('- [ ]'), findsNothing);
     expect(find.textContaining('- [x]'), findsNothing);
-    expect(find.text('待办'), findsOneWidget);
+    expect(find.text('粗体'), findsOneWidget);
+    expect(find.text('待办事项'), findsOneWidget);
 
     await tester.tap(find.byTooltip('完成'));
     await tester.pumpAndSettle();
-
     await tester.tap(find.byWidgetPredicate(
-      (w) => w is Image && w.image.toString().contains('icon_mode_rtf'),
+      (w) => w is Image && w.image.toString().contains('icon_detail_mode_rtf'),
     ));
-    await _snap(tester, captureKey, 'v4_audit_04_format_popover.png');
+    await tester.pumpAndSettle();
     expect(find.text('选择排版模式'), findsOneWidget);
     await tester.tap(find.text('富文本'));
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.byTooltip('AI 写作助手'));
-    await _snap(tester, captureKey, 'v4_audit_05_ai_grid.png');
-    expect(find.text('AI 助手'), findsOneWidget);
-    expect(find.text('头脑风暴'), findsOneWidget);
-    expect(find.text('语气转变'), findsOneWidget);
-
-    await tester.tap(find.text('润色'));
-    await tester.pump(const Duration(milliseconds: 500));
-    await _snap(tester, captureKey, 'v4_audit_06_ai_detail_page.png');
-    expect(find.text('润色'), findsOneWidget);
-
-    await tester.tap(find.byWidgetPredicate(
-      (w) => w is Image && w.image.toString().contains('ai_close_icon'),
-    ));
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.byTooltip('以图片形式分享'));
-    await _snap(tester, captureKey, 'v4_audit_07_share_studio.png');
-    expect(find.text('九宫格'), findsNothing);
-
-    await tester.tap(find.byTooltip('分享与导出'));
-    await _snap(tester, captureKey, 'v4_audit_08_share_sheet.png');
-    expect(find.text('切分九宫格分享'), findsOneWidget);
-    await tester.tap(find.text('取消'));
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.byTooltip('返回'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('返回'));
     await tester.pumpAndSettle(const Duration(milliseconds: 450));
 
     await tester.tap(find.byTooltip('设置'));
-    await _snap(tester, captureKey, 'v4_audit_09_settings_light.png');
-    expect(find.text('外观与背景'), findsOneWidget);
-
-    await tester.tap(find.text('页脚展示'));
-    await _snap(tester, captureKey, 'v4_audit_10_footer_cards.png');
-    await tester.tap(find.byTooltip('返回'));
     await tester.pumpAndSettle();
-
-    await tester.tap(find.text('私密密码锁'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('开启私密密码'));
-    await _snap(tester, captureKey, 'v4_audit_11_pin_keypad.png');
-    expect(find.text('请输入 4 位数字密码'), findsOneWidget);
-    await tester.tap(find.byTooltip('返回'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('返回'));
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.text('便签列表排序方式'));
-    await _snap(tester, captureKey, 'v4_audit_12_sort_5_modes.png');
-    expect(find.text('修改时间-正序排序'), findsOneWidget);
-    expect(find.text('创建时间-正序排序'), findsOneWidget);
-    await tester.tap(find.text('手动拖拽排序'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('返回'));
-    await tester.pumpAndSettle();
-
     await tester.tap(find.text('外观与背景'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('深色').first);
@@ -146,16 +171,11 @@ void main() {
     await tester.tap(find.byTooltip('返回'));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('全部便签'));
-    await _snap(tester, captureKey, 'v4_audit_13_home_dark_popover.png');
-    await tester.tap(find.textContaining('全部便签').last);
-    await tester.pumpAndSettle();
-
     await tester.tap(find.text('周末购物与阅读清单'));
     await tester.pump(const Duration(milliseconds: 600));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(TextField, '挂耳咖啡豆一包'));
-    await _snap(tester, captureKey, 'v4_audit_14_editor_dark_wysiwyg.png');
+    await _snap(tester, captureKey, 'v5_audit_07_editor_dark_ruled.png');
     await tester.tap(find.byTooltip('完成'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('返回'));

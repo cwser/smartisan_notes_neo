@@ -110,6 +110,36 @@ void main() {
                         ),
                       ),
                       Container(
+                        width: 100,
+                        height: 22,
+                        decoration: BoxDecoration(
+                          image: SmartisanAssets.ninePatchDecoration(
+                            'detail_folder_all',
+                            isDark: isDark,
+                          ),
+                        ),
+                      ),
+                      Container(
+                        width: 72,
+                        height: 48,
+                        decoration: BoxDecoration(
+                          image: SmartisanAssets.ninePatchDecoration(
+                            'small_btn_normal',
+                            isDark: isDark,
+                          ),
+                        ),
+                      ),
+                      Container(
+                        width: 280,
+                        height: 48,
+                        decoration: BoxDecoration(
+                          image: SmartisanAssets.ninePatchDecoration(
+                            'long_btn_gray',
+                            isDark: isDark,
+                          ),
+                        ),
+                      ),
+                      Container(
                         width: 72,
                         height: 44,
                         decoration: BoxDecoration(
@@ -224,6 +254,11 @@ void main() {
         .toList();
 
     expect(serializeBlocksToMarkdown(nodes), sample);
+    expect(nodes.first.textCtrl!.ruledLineHeight, 42.0);
+    nodes.first.textCtrl!.fontScale = 0.85;
+    expect(nodes.first.textCtrl!.ruledLineHeight, 42.0);
+    nodes.first.textCtrl!.fontScale = 1.25;
+    expect(nodes.first.textCtrl!.ruledLineHeight, 52.5);
     for (final n in nodes) {
       n.dispose();
     }

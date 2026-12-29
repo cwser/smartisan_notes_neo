@@ -2,8 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../../theme/smartisan_theme.dart';
 
-const String kEmptySentinel = '\u200B';
-
 enum RichBlockKind {
   paragraph,
   heading,
@@ -42,46 +40,55 @@ class RichTextBlockController extends TextEditingController {
   int headingLevel;
   List<BoldSpanRange> boldSpans;
 
-  String get cleanText => text.replaceAll(kEmptySentinel, '');
+  String get cleanText => text;
 
-  bool get hasSentinel => text.startsWith(kEmptySentinel);
+  int cleanOffset(int rawOffset) => rawOffset.clamp(0, text.length);
 
-  int cleanOffset(int rawOffset) {
-    final shift = hasSentinel ? 1 : 0;
-    return (rawOffset - shift).clamp(0, cleanText.length);
-  }
+  double get ruledLineHeight => fontScale <= 1.0 ? 42.0 : 42.0 * fontScale;
 
   TextStyle resolveBaseStyle() {
     switch (kind) {
       case RichBlockKind.heading:
-        final size = (headingLevel == 1 ? 18.5 : (headingLevel == 2 ? 17.5 : 16.5)) * fontScale;
+        final size = (headingLevel == 1 ? 18.0 : (headingLevel == 2 ? 17.0 : 16.5)) * fontScale;
         return TextStyle(
           color: palette.listTitle,
           fontSize: size,
           fontWeight: FontWeight.w700,
-          height: 1.5,
+          height: ruledLineHeight / size,
         );
       case RichBlockKind.quote:
+        final size = SmartisanMetrics.detailQuoteSize * fontScale;
         return TextStyle(
           color: palette.quoteText,
-          fontSize: SmartisanMetrics.detailQuoteSize * fontScale,
-          height: 1.7,
+          fontSize: size,
+          height: ruledLineHeight / size,
         );
       case RichBlockKind.todo:
+        final size = SmartisanMetrics.detailBodySize * fontScale;
         return TextStyle(
           color: checked ? palette.timeText : palette.bodyText,
-          fontSize: SmartisanMetrics.detailBodySize * fontScale,
-          height: 1.65,
+          fontSize: size,
+          height: ruledLineHeight / size,
           decoration: checked ? TextDecoration.lineThrough : null,
           decorationColor: palette.timeText,
         );
       default:
+        final size = SmartisanMetrics.detailBodySize * fontScale;
         return TextStyle(
           color: palette.bodyText,
-          fontSize: SmartisanMetrics.detailBodySize * fontScale,
-          height: 1.72,
+          fontSize: size,
+          height: ruledLineHeight / size,
         );
     }
+  }
+
+  StrutStyle resolveStrutStyle() {
+    final style = resolveBaseStyle();
+    return StrutStyle(
+      fontSize: style.fontSize,
+      height: style.height,
+      forceStrutHeight: true,
+    );
   }
 
   @override
@@ -101,14 +108,13 @@ class RichTextBlockController extends TextEditingController {
       );
     }
 
-    final shift = hasSentinel ? 1 : 0;
-    final normalized = normalizeBoldSpans(boldSpans, cleanText.length);
+    final normalized = normalizeBoldSpans(boldSpans, raw.length);
     final children = <InlineSpan>[];
     var cursor = 0;
 
     for (final span in normalized) {
-      final s = (span.start + shift).clamp(0, raw.length);
-      final e = (span.end + shift).clamp(0, raw.length);
+      final s = span.start.clamp(0, raw.length);
+      final e = span.end.clamp(0, raw.length);
       if (s > cursor) {
         children.add(TextSpan(text: raw.substring(cursor, s), style: base));
       }
@@ -169,8 +175,7 @@ class RichBlockNode {
   String lastCleanText;
   bool pendingBold;
 
-  bool get isTextBlock =>
-      kind != RichBlockKind.image && kind != RichBlockKind.divider;
+  bool get isTextBlock => kind != RichBlockKind.image && kind != RichBlockKind.divider;
 
   void dispose() {
     textCtrl?.dispose();
@@ -522,7 +527,7 @@ String serializeBlocksToMarkdown(List<RichBlockNode> blocks) {
       continue;
     }
 
-    final clean = b.textCtrl?.cleanText ?? '';
+    final clean = b.textCtrl?.text ?? '';
     final spans = b.textCtrl?.boldSpans ?? const <BoldSpanRange>[];
     final body = serializeInlineBold(clean, spans);
     final centerPrefix = b.centered ? '[居中] ' : '';

@@ -835,6 +835,280 @@ class SmartisanSwitch extends StatelessWidget {
   }
 }
 
+class SmartisanMenuOption<T> {
+  const SmartisanMenuOption({
+    required this.label,
+    required this.value,
+    this.destructive = false,
+  });
+
+  final String label;
+  final T value;
+  final bool destructive;
+}
+
+Future<T?> showSmartisanMenuDialog<T>({
+  required BuildContext context,
+  required bool isDark,
+  required String title,
+  required List<SmartisanMenuOption<T>> options,
+}) {
+  return showModalBottomSheet<T>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.transparent,
+    barrierColor: Colors.black.withValues(alpha: isDark ? 0.56 : 0.42),
+    builder: (ctx) {
+      final bodyBg = isDark ? const Color(0xFF1F1D1F) : const Color(0xFFF5F5F5);
+      final titleColor = isDark ? const Color(0xFFD0D0D0) : const Color(0x9A000000);
+
+      final bottomInset = MediaQuery.paddingOf(ctx).bottom;
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(
+            width: double.infinity,
+            height: 4,
+            child: Image(
+              image: AssetImage(SmartisanAssets.path('sheet_title_shadow', isDark: isDark)),
+              fit: BoxFit.fill,
+            ),
+          ),
+          Container(
+            width: double.infinity,
+            height: 54,
+            decoration: BoxDecoration(
+              color: isDark ? const Color(0xFF262426) : const Color(0xFFFCFCFC),
+              image: DecorationImage(
+                image: AssetImage(SmartisanAssets.path('sheet_title_bg', isDark: isDark)),
+                fit: BoxFit.fill,
+              ),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 74),
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: titleColor,
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: _SmartisanSmallCancelBtn(
+                    isDark: isDark,
+                    label: '取消',
+                    onTap: () => Navigator.of(ctx).pop(),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          SizedBox(
+            width: double.infinity,
+            height: 1,
+            child: Image(
+              image: AssetImage(SmartisanAssets.path('sheet_title_line', isDark: isDark)),
+              fit: BoxFit.fill,
+            ),
+          ),
+          Container(
+            width: double.infinity,
+            color: bodyBg,
+            padding: EdgeInsets.fromLTRB(18, 22, 18, 22 + bottomInset),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (var i = 0; i < options.length; i++) ...[
+                  if (i > 0) const SizedBox(height: 15),
+                  _SmartisanMenuShadowButton(
+                    isDark: isDark,
+                    label: options[i].label,
+                    destructive: options[i].destructive,
+                    onTap: () => Navigator.of(ctx).pop(options[i].value),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      );
+    },
+  );
+}
+
+class _SmartisanSmallCancelBtn extends StatefulWidget {
+  const _SmartisanSmallCancelBtn({
+    required this.isDark,
+    required this.label,
+    required this.onTap,
+  });
+
+  final bool isDark;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  State<_SmartisanSmallCancelBtn> createState() => _SmartisanSmallCancelBtnState();
+}
+
+class _SmartisanSmallCancelBtnState extends State<_SmartisanSmallCancelBtn> {
+  bool _down = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final grad = widget.isDark
+        ? (_down
+            ? const [Color(0xFF2B292B), Color(0xFF232123)]
+            : const [Color(0xFF333133), Color(0xFF2A282A)])
+        : (_down
+            ? const [Color(0xFFEBEBEB), Color(0xFFE2E2E2)]
+            : const [Color(0xFFFEFEFE), Color(0xFFF3F3F3)]);
+    final borderColor = widget.isDark ? const Color(0xFF454245) : const Color(0xFFD8D8D8);
+
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapDown: (_) => setState(() => _down = true),
+      onTapCancel: () => setState(() => _down = false),
+      onTapUp: (_) {
+        setState(() => _down = false);
+        HapticFeedback.lightImpact();
+        widget.onTap();
+      },
+      child: Container(
+        width: 58,
+        height: 34,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: grad,
+          ),
+          borderRadius: BorderRadius.circular(5),
+          border: Border.all(color: borderColor, width: 0.8),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: widget.isDark ? 0.25 : 0.05),
+              blurRadius: 2,
+              offset: const Offset(0, 1),
+            ),
+          ],
+        ),
+        child: Text(
+          widget.label,
+          style: TextStyle(
+            color: widget.isDark ? const Color(0xFFD2D2D2) : const Color(0xFF555555),
+            fontSize: 13.5,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SmartisanMenuShadowButton extends StatefulWidget {
+  const _SmartisanMenuShadowButton({
+    required this.isDark,
+    required this.label,
+    required this.destructive,
+    required this.onTap,
+  });
+
+  final bool isDark;
+  final String label;
+  final bool destructive;
+  final VoidCallback onTap;
+
+  @override
+  State<_SmartisanMenuShadowButton> createState() => _SmartisanMenuShadowButtonState();
+}
+
+class _SmartisanMenuShadowButtonState extends State<_SmartisanMenuShadowButton> {
+  bool _down = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final List<Color> grad;
+    final Color border;
+    if (widget.destructive) {
+      grad = _down
+          ? const [Color(0xFFC43934), Color(0xFFB3312C)]
+          : const [Color(0xFFDE4B45), Color(0xFFCB3B35)];
+      border = const Color(0xFFA82C28);
+    } else if (widget.isDark) {
+      grad = _down
+          ? const [Color(0xFF3E3C3E), Color(0xFF353335)]
+          : const [Color(0xFF4B494B), Color(0xFF403E40)];
+      border = const Color(0xFF575557);
+    } else {
+      grad = _down
+          ? const [Color(0xFFA6A8AC), Color(0xFF9C9EA2)]
+          : const [Color(0xFFC2C4C8), Color(0xFFB3B5B9)];
+      border = const Color(0xFFA1A3A7);
+    }
+
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapDown: (_) => setState(() => _down = true),
+      onTapCancel: () => setState(() => _down = false),
+      onTapUp: (_) {
+        setState(() => _down = false);
+        HapticFeedback.lightImpact();
+        widget.onTap();
+      },
+      child: Container(
+        width: double.infinity,
+        height: 48,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: grad,
+          ),
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: border, width: 0.8),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: widget.isDark ? 0.32 : 0.12),
+              blurRadius: 5,
+              offset: const Offset(0, 2),
+            ),
+          ],
+        ),
+        child: Text(
+          widget.label,
+          maxLines: 1,
+          softWrap: false,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 17.5,
+            fontWeight: FontWeight.w600,
+            shadows: [
+              Shadow(
+                color: Color(0x2B000000),
+                offset: Offset(0, -0.6),
+                blurRadius: 0.5,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class SmartisanLongButton extends StatefulWidget {
   const SmartisanLongButton({
     super.key,

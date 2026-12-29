@@ -278,10 +278,19 @@ class AppController {
   }
 
   Future<NoteDetailModel> createNewNote({String initialContent = ''}) async {
+    if (scopeKind == ActiveScopeKind.locked || scopeKind == ActiveScopeKind.trash) {
+      scopeKind = ActiveScopeKind.all;
+      activeFolderId = null;
+    }
     final folderId = scopeKind == ActiveScopeKind.folder ? activeFolderId : null;
-    final note = await _core.createNote(folderId: folderId, content: initialContent);
-    if (lightPaperStyle != PaperStyle.classic) {
-      await _core.updateNote(note.id, paperStyle: lightPaperStyle);
+    var note = await _core.createNote(folderId: folderId, content: initialContent);
+    final autoStar = scopeKind == ActiveScopeKind.starred;
+    if (lightPaperStyle != PaperStyle.classic || autoStar) {
+      note = await _core.updateNote(
+        note.id,
+        paperStyle: lightPaperStyle != PaperStyle.classic ? lightPaperStyle : null,
+        isStarred: autoStar ? true : null,
+      );
     }
     selectedNoteIdNotifier.value = note.id;
     await refreshAll();

@@ -148,7 +148,9 @@ class SmartisanTitleBar extends StatelessWidget {
                                     ),
                                     width: 22,
                                     height: 22,
-                                    color: palette.titleBarText.withValues(alpha: 0.92),
+                                    color: isDark
+                                        ? const Color(0xFF9C9C9C)
+                                        : const Color(0xFF3E2D22),
                                   ),
                                 ),
                               ],
@@ -226,24 +228,18 @@ class _SmartisanTitleBarIconButtonState extends State<SmartisanTitleBarIconButto
               widget.onTap();
             }
           : null,
-      child: Container(
-        width: 44,
-        height: 50,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          image: SmartisanAssets.ninePatchDecoration(
-            _pressed ? 'header_btn_press' : 'header_btn',
-            isDark: false,
-            scale: 3.0,
-          ),
-        ),
-        child: Opacity(
-          opacity: widget.enabled ? 1.0 : 0.35,
-          child: Image(
-            image: SmartisanAssets.imageProvider(widget.assetKey, isDark: widget.isDark, scale: 3.0),
-            width: widget.iconSize,
-            height: widget.iconSize,
-            fit: BoxFit.contain,
+      child: SizedBox(
+        width: 40,
+        height: 48,
+        child: Center(
+          child: Opacity(
+            opacity: !widget.enabled ? 0.35 : (_pressed ? 0.58 : 1.0),
+            child: Image(
+              image: SmartisanAssets.imageProvider(widget.assetKey, isDark: widget.isDark, scale: 3.0),
+              width: widget.iconSize,
+              height: widget.iconSize,
+              fit: BoxFit.contain,
+            ),
           ),
         ),
       ),
@@ -290,20 +286,17 @@ class _SmartisanUndoRedoButtonState extends State<SmartisanUndoRedoButton> {
               widget.onTap();
             }
           : null,
-      child: Container(
-        width: 44,
-        height: 50,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          image: SmartisanAssets.ninePatchDecoration(
-            _pressed ? 'header_btn_press' : 'header_btn',
-            isDark: false,
-            scale: 3.0,
+      child: SizedBox(
+        width: 40,
+        height: 48,
+        child: Center(
+          child: Opacity(
+            opacity: _pressed ? 0.58 : 1.0,
+            child: CustomPaint(
+              size: const Size(36, 36),
+              painter: _SmartisanUndoRedoPainter(color: color, isRedo: widget.isRedo),
+            ),
           ),
-        ),
-        child: CustomPaint(
-          size: const Size(36, 36),
-          painter: _SmartisanUndoRedoPainter(color: color, isRedo: widget.isRedo),
         ),
       ),
     );
@@ -411,46 +404,43 @@ class _SmartisanTrashAnimButtonState extends State<SmartisanTrashAnimButton>
   @override
   Widget build(BuildContext context) {
     final frames = SmartisanAssets.trashAnimFrames;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: _trigger,
-      child: Container(
-        width: 44,
-        height: 50,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          image: SmartisanAssets.ninePatchDecoration(
-            _playing ? 'header_btn_press' : 'header_btn',
-            isDark: false,
-            scale: 3.0,
-          ),
-        ),
-        child: _playing && frames.isNotEmpty
-            ? AnimatedBuilder(
-                animation: _ctrl,
-                builder: (ctx, _) {
-                  final idx = (_ctrl.value * (frames.length - 1))
-                      .round()
-                      .clamp(0, frames.length - 1);
-                  return Image.asset(
-                    frames[idx],
+    return Tooltip(
+      message: '删除便签',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _trigger,
+        child: SizedBox(
+          width: 40,
+          height: 48,
+          child: Center(
+            child: _playing && frames.isNotEmpty
+                ? AnimatedBuilder(
+                    animation: _ctrl,
+                    builder: (ctx, _) {
+                      final idx = (_ctrl.value * (frames.length - 1))
+                          .round()
+                          .clamp(0, frames.length - 1);
+                      return Image.asset(
+                        frames[idx],
+                        width: 36,
+                        height: 36,
+                        gaplessPlayback: true,
+                        fit: BoxFit.contain,
+                      );
+                    },
+                  )
+                : Image(
+                    image: SmartisanAssets.imageProvider(
+                      'btn_delete',
+                      isDark: widget.isDark,
+                      scale: 3.0,
+                    ),
                     width: 36,
                     height: 36,
-                    gaplessPlayback: true,
                     fit: BoxFit.contain,
-                  );
-                },
-              )
-            : Image(
-                image: SmartisanAssets.imageProvider(
-                  'btn_delete',
-                  isDark: widget.isDark,
-                  scale: 3.0,
-                ),
-                width: 36,
-                height: 36,
-                fit: BoxFit.contain,
-              ),
+                  ),
+          ),
+        ),
       ),
     );
   }

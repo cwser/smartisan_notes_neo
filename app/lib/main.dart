@@ -163,6 +163,8 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
   Future<NoteDetailModel?>? _activeDetailPrefetch;
   bool _activeDetailIsNew = false;
   bool _detailOpen = false;
+  bool _closingDetail = false;
+  bool _creatingNote = false;
   bool _draggingDetailBack = false;
   bool _folderPopoverOpen = false;
 
@@ -189,7 +191,11 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
     super.dispose();
   }
 
-  void _openNoteMobile(String noteId, {bool isNewNote = false}) {
+  void _openNoteMobile(
+    String noteId, {
+    bool isNewNote = false,
+    NoteDetailModel? preloadedNote,
+  }) {
     FocusScope.of(context).unfocus();
     widget.controller.selectedNoteIdNotifier.value = noteId;
     _editorHandle.barState.value = const NoteEditorBarState();
@@ -199,7 +205,8 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
     }
     setState(() {
       _activeDetailNoteId = noteId;
-      _activeDetailPrefetch = RustCore.instance.getNote(noteId);
+      _activeDetailPrefetch =
+          preloadedNote != null ? Future.value(preloadedNote) : RustCore.instance.getNote(noteId);
       _activeDetailIsNew = isNewNote;
       _detailOpen = true;
     });
@@ -207,27 +214,38 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
   }
 
   Future<void> _closeNoteMobile() async {
-    if (!_detailOpen) return;
-    await _editorHandle.prepareClose();
-    if (!mounted) return;
-    setState(() => _detailOpen = false);
-    await _detailTransitCtrl.reverse();
-    if (mounted && !_detailOpen) {
-      setState(() {
-        _activeDetailNoteId = null;
-        _activeDetailPrefetch = null;
-        _activeDetailIsNew = false;
-      });
+    if (!_detailOpen || _closingDetail) return;
+    _closingDetail = true;
+    try {
+      await _editorHandle.prepareClose();
+      if (!mounted) return;
+      setState(() => _detailOpen = false);
+      await _detailTransitCtrl.reverse();
+      if (mounted && !_detailOpen) {
+        setState(() {
+          _activeDetailNoteId = null;
+          _activeDetailPrefetch = null;
+          _activeDetailIsNew = false;
+        });
+      }
+    } finally {
+      _closingDetail = false;
     }
   }
 
   Future<void> _createAndOpen({required bool isWide}) async {
-    final created = await widget.controller.createNewNote();
-    if (!mounted) return;
-    if (isWide) {
-      widget.controller.selectedNoteIdNotifier.value = created.id;
-    } else {
-      _openNoteMobile(created.id, isNewNote: true);
+    if (_creatingNote) return;
+    _creatingNote = true;
+    try {
+      final created = await widget.controller.createNewNote();
+      if (!mounted) return;
+      if (isWide) {
+        widget.controller.selectedNoteIdNotifier.value = created.id;
+      } else {
+        _openNoteMobile(created.id, isNewNote: true, preloadedNote: created);
+      }
+    } finally {
+      _creatingNote = false;
     }
   }
 
@@ -390,8 +408,10 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
                             return Stack(
                               clipBehavior: Clip.hardEdge,
                               children: [
-                                if (showList)
-                                  Transform.translate(
+                                Offstage(
+                                  key: const ValueKey('mobile_list_pane'),
+                                  offstage: !showList,
+                                  child: Transform.translate(
                                     offset: Offset(-slideT * w, 0),
                                     child: IgnorePointer(
                                       ignoring: _detailOpen,
@@ -405,8 +425,10 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
                                       ),
                                     ),
                                   ),
+                                ),
                                 if (showDetail)
                                   Transform.translate(
+                                    key: ValueKey('mobile_detail_pane_$_activeDetailNoteId'),
                                     offset: Offset((1.0 - slideT) * w, 0),
                                     child: Transform.scale(
                                       scale: detailScale,
@@ -426,6 +448,7 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
                                   ),
                                 if (_detailOpen)
                                   Positioned(
+                                    key: const ValueKey('mobile_edge_back_gesture'),
                                     left: 0,
                                     top: 0,
                                     bottom: 0,
@@ -514,7 +537,7 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
                             onTap: _closeNoteMobile,
                           ),
                           if (ed.editing) ...[
-                            const SizedBox(width: 8),
+                            const SizedBox(width: 4),
                             SmartisanUndoRedoButton(
                               isDark: isDark,
                               isRedo: false,
@@ -522,7 +545,7 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
                               tooltip: '撤销',
                               onTap: _editorHandle.undo,
                             ),
-                            const SizedBox(width: 8),
+                            const SizedBox(width: 4),
                             SmartisanUndoRedoButton(
                               isDark: isDark,
                               isRedo: true,
@@ -577,14 +600,14 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
                                         tooltip: 'AI 写作助手',
                                         onTap: _editorHandle.openAi,
                                       ),
-                                      const SizedBox(width: 8),
+                                      const SizedBox(width: 4),
                                       SmartisanTitleBarIconButton(
                                         isDark: isDark,
                                         assetKey: 'btn_pic',
                                         tooltip: '插入图片',
                                         onTap: _editorHandle.pickImage,
                                       ),
-                                      const SizedBox(width: 8),
+                                      const SizedBox(width: 4),
                                       SmartisanTitleBarIconButton(
                                         isDark: isDark,
                                         assetKey: 'btn_save',
@@ -603,12 +626,12 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
                                         tooltip: 'AI 写作助手',
                                         onTap: _editorHandle.openAi,
                                       ),
-                                      const SizedBox(width: 8),
+                                      const SizedBox(width: 4),
                                       SmartisanTrashAnimButton(
                                         isDark: isDark,
                                         onDeleteConfirmed: _editorHandle.softDelete,
                                       ),
-                                      const SizedBox(width: 8),
+                                      const SizedBox(width: 4),
                                       SmartisanTitleBarIconButton(
                                         isDark: isDark,
                                         assetKey: 'btn_share',
@@ -642,7 +665,7 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
                                   showSmartisanToast(ctx, '已切换：${c.sortOrderLabel}');
                                 },
                               ),
-                              const SizedBox(width: 8),
+                              const SizedBox(width: 4),
                               SmartisanTitleBarIconButton(
                                 isDark: isDark,
                                 assetKey: 'btn_create',

@@ -318,7 +318,7 @@ class SmartisanMotion {
 class SmartisanMetrics {
   static const double titleBarHeight = 50.0;
   static const double detailHeaderHeight = 51.0;
-  static const double quickInputBarHeight = 42.7;
+  static const double quickInputBarHeight = 48.0;
   static const double detailPaddingLeft = 42.0;
   static const double detailPaddingRight = 18.0;
   static const double listTitleSize = 16.5;

@@ -266,7 +266,7 @@ class _NotesListViewState extends State<NotesListView> with TickerProviderStateM
                               showSmartisanToast(ctx, '已切换：${c.sortOrderLabel}');
                             },
                           ),
-                          const SizedBox(width: 8),
+                          const SizedBox(width: 4),
                           SmartisanTitleBarIconButton(
                             isDark: isDark,
                             assetKey: 'btn_create',
@@ -438,31 +438,60 @@ class _NotesListViewState extends State<NotesListView> with TickerProviderStateM
 
   Widget _buildNotesList(AppController c, SmartisanPalette p, Widget searchHeader) {
     if (c.notes.isEmpty) {
-      return ListView(
-        physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
-        children: [
-          searchHeader,
-          const SizedBox(height: 110),
-          Center(
-            child: Column(
-              children: [
-                Opacity(
-                  opacity: p.isDark ? 0.35 : 0.72,
-                  child: Image(
-                    image: SmartisanAssets.imageProvider('note_empty', isDark: false, scale: 3.0),
-                    width: 152,
-                    height: 160,
+      final isTrash = c.scopeKind == ActiveScopeKind.trash;
+      final emptyColor = p.isDark ? const Color(0x52FFFFFF) : const Color(0x36000000);
+      final subColor = p.isDark ? const Color(0x40FFFFFF) : const Color(0x2E000000);
+      return LayoutBuilder(
+        builder: (ctx, box) {
+          return SingleChildScrollView(
+            physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: box.maxHeight),
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 48),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Image(
+                        image: SmartisanAssets.imageProvider(
+                          'note_empty',
+                          isDark: p.isDark,
+                          scale: 3.0,
+                        ),
+                        width: 118,
+                        height: 122,
+                        color: p.isDark ? const Color(0x40FFFFFF) : const Color(0x385C3C2A),
+                        colorBlendMode: BlendMode.srcIn,
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        isTrash ? '回收站没有任何便签' : '没有任何便签',
+                        style: TextStyle(
+                          color: emptyColor,
+                          fontSize: 20,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 0.4,
+                        ),
+                      ),
+                      if (!isTrash) ...[
+                        const SizedBox(height: 10),
+                        Text(
+                          '点击右上角按钮新建便签',
+                          style: TextStyle(
+                            color: subColor,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w400,
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
-                const SizedBox(height: 14),
-                Text(
-                  c.scopeKind == ActiveScopeKind.trash ? '回收站中没有便签' : '暂无便签',
-                  style: TextStyle(color: p.pullRefreshText, fontSize: 14.5),
-                ),
-              ],
+              ),
             ),
-          ),
-        ],
+          );
+        },
       );
     }
 

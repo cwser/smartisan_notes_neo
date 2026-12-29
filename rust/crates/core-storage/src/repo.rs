@@ -369,7 +369,7 @@ impl NoteStore {
 
         conn.execute(
             r#"
-            INSERT OR REPLACE INTO notes (
+            INSERT INTO notes (
                 id, folder_id, title, content, excerpt, paper_style, is_pinned, is_starred,
                 is_locked, encrypted_payload, sort_order, word_count, char_count, has_images,
                 first_image_hash, checklist_done, checklist_total, tags_json, wiki_links_json,
@@ -380,6 +380,30 @@ impl NoteStore {
                 ?15, ?16, ?17, ?18, ?19,
                 ?20, ?21, ?22, ?23, ?24, ?25
             )
+            ON CONFLICT(id) DO UPDATE SET
+                folder_id = excluded.folder_id,
+                title = excluded.title,
+                content = excluded.content,
+                excerpt = excluded.excerpt,
+                paper_style = excluded.paper_style,
+                is_pinned = excluded.is_pinned,
+                is_starred = excluded.is_starred,
+                is_locked = excluded.is_locked,
+                encrypted_payload = excluded.encrypted_payload,
+                sort_order = excluded.sort_order,
+                word_count = excluded.word_count,
+                char_count = excluded.char_count,
+                has_images = excluded.has_images,
+                first_image_hash = excluded.first_image_hash,
+                checklist_done = excluded.checklist_done,
+                checklist_total = excluded.checklist_total,
+                tags_json = excluded.tags_json,
+                wiki_links_json = excluded.wiki_links_json,
+                attachments_json = excluded.attachments_json,
+                rev = excluded.rev,
+                content_hash = excluded.content_hash,
+                updated_at = excluded.updated_at,
+                deleted_at = excluded.deleted_at
             "#,
             params![
                 note.id,

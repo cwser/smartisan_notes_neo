@@ -22,10 +22,12 @@ class SmartisanMarkdownController extends TextEditingController {
     TextStyle? style,
     required bool withComposing,
   }) {
+    final ruledH = fontScale <= 1.0 ? 42.0 : 42.0 * fontScale;
+    final bodySize = SmartisanMetrics.detailBodySize * fontScale;
     final baseStyle = (style ?? const TextStyle()).copyWith(
       color: palette.bodyText,
-      fontSize: SmartisanMetrics.detailBodySize * fontScale,
-      height: 1.72,
+      fontSize: bodySize,
+      height: ruledH / bodySize,
     );
 
     final composing = value.composing;
