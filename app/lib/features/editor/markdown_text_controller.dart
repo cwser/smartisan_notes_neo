@@ -130,6 +130,21 @@ class SmartisanMarkdownController extends TextEditingController {
         ..._styleInline(line.substring(6), base, syntaxMuted),
       ];
     }
+    if (line.startsWith('- ')) {
+      return [
+        TextSpan(
+          text: '- ',
+          style: base.copyWith(color: palette.cursorColor, fontWeight: FontWeight.w700),
+        ),
+        ..._styleInline(line.substring(2), base, syntaxMuted),
+      ];
+    }
+    if (line.startsWith('[居中] ')) {
+      return [
+        TextSpan(text: '[居中] ', style: syntaxMuted.copyWith(fontSize: 12 * fontScale)),
+        ..._styleInline(line.substring(5), base, syntaxMuted),
+      ];
+    }
     if (line.startsWith('```')) {
       return [
         TextSpan(

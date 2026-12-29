@@ -456,7 +456,7 @@ class _SmartisanTrashAnimButtonState extends State<SmartisanTrashAnimButton>
   }
 }
 
-class SmartisanSettingsTitleBar extends StatelessWidget {
+class SmartisanSettingsTitleBar extends StatefulWidget {
   const SmartisanSettingsTitleBar({
     super.key,
     required this.palette,
@@ -471,70 +471,102 @@ class SmartisanSettingsTitleBar extends StatelessWidget {
   final Widget? trailing;
 
   @override
+  State<SmartisanSettingsTitleBar> createState() => _SmartisanSettingsTitleBarState();
+}
+
+class _SmartisanSettingsTitleBarState extends State<SmartisanSettingsTitleBar> {
+  bool _backPressed = false;
+
+  @override
   Widget build(BuildContext context) {
     final topInset = MediaQuery.paddingOf(context).top;
-    final isDark = palette.isDark;
+    final isDark = widget.palette.isDark;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: (isDark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark).copyWith(
         statusBarColor: Colors.transparent,
       ),
-      child: Container(
-        padding: EdgeInsets.only(top: topInset),
-        decoration: BoxDecoration(
-          color: palette.settingsBarBg,
-          image: isDark
-              ? null
-              : DecorationImage(
-                  image: AssetImage(SmartisanAssets.path('setting_titlebar', isDark: false)),
-                  fit: BoxFit.fill,
-                ),
-          border: isDark
-              ? const Border(bottom: BorderSide(color: Color(0xFF2B292B), width: 0.8))
-              : null,
-        ),
-        child: SizedBox(
-          height: 51,
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              if (onBack != null)
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton.icon(
-                    onPressed: onBack,
-                    icon: Icon(
-                      Icons.arrow_back_ios_new_rounded,
-                      size: 16,
-                      color: isDark ? const Color(0xFFCFCFCF) : const Color(0xFF555555),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            padding: EdgeInsets.only(top: topInset),
+            color: isDark ? const Color(0xFF1C1A1C) : Colors.white,
+            child: SizedBox(
+              height: 51,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  if (widget.onBack != null)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Padding(
+                        padding: const EdgeInsets.only(left: 6),
+                        child: Tooltip(
+                          message: '返回',
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTapDown: (_) => setState(() => _backPressed = true),
+                            onTapCancel: () => setState(() => _backPressed = false),
+                            onTapUp: (_) {
+                              setState(() => _backPressed = false);
+                              if (ModalRoute.of(context)?.isCurrent != true) return;
+                              HapticFeedback.lightImpact();
+                              widget.onBack!();
+                            },
+                            child: Opacity(
+                              opacity: _backPressed ? 0.55 : 1.0,
+                              child: SizedBox(
+                                width: 44,
+                                height: 48,
+                                child: Center(
+                                  child: Image(
+                                    image: SmartisanAssets.imageProvider(
+                                      'setting_btn_back',
+                                      isDark: isDark,
+                                      scale: 3.0,
+                                    ),
+                                    width: 36,
+                                    height: 36,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
-                    label: Text(
-                      '返回',
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 64),
+                    child: Text(
+                      widget.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 14.5,
-                        color: isDark ? const Color(0xFFCFCFCF) : const Color(0xFF555555),
+                        fontSize: 18,
+                        fontWeight: FontWeight.w600,
+                        color: isDark ? const Color(0xFFE0E0E0) : const Color(0xFF454A5C),
                       ),
                     ),
                   ),
-                ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 84),
-                child: Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 17.5,
-                    fontWeight: FontWeight.w600,
-                    color: isDark ? const Color(0xFFE0E0E0) : const Color(0xFF333333),
-                  ),
-                ),
+                  if (widget.trailing != null)
+                    Align(alignment: Alignment.centerRight, child: widget.trailing!),
+                ],
               ),
-              if (trailing != null)
-                Align(alignment: Alignment.centerRight, child: trailing!),
-            ],
+            ),
           ),
-        ),
+          if (isDark)
+            Container(height: 0.7, color: const Color(0xFF2B292B))
+          else
+            SizedBox(
+              width: double.infinity,
+              height: 4,
+              child: Image(
+                image: AssetImage(SmartisanAssets.path('setting_titlebar_shadow', isDark: false)),
+                fit: BoxFit.fill,
+              ),
+            ),
+        ],
       ),
     );
   }

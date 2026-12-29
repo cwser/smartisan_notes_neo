@@ -22,6 +22,7 @@ class NotesListView extends StatefulWidget {
     required this.onCreateNote,
     required this.onOpenSettings,
     this.isSplitPane = false,
+    this.externalTitleBar = false,
   });
 
   final AppController controller;
@@ -30,19 +31,24 @@ class NotesListView extends StatefulWidget {
   final VoidCallback onCreateNote;
   final VoidCallback onOpenSettings;
   final bool isSplitPane;
+  final bool externalTitleBar;
 
   @override
   State<NotesListView> createState() => _NotesListViewState();
 }
 
-class _NotesListViewState extends State<NotesListView>
-    with SingleTickerProviderStateMixin {
+class _NotesListViewState extends State<NotesListView> with TickerProviderStateMixin {
   final TextEditingController _searchCtrl = TextEditingController();
   late final AnimationController _popoverAnim;
+  late final AnimationController _syncAnim;
   bool _folderPopoverOpen = false;
   String? _slidOpenNoteId;
   int? _draggingIndex;
   final Set<String> _collapsingIds = {};
+
+  double _pullExtent = 0;
+  bool _pullArmed = false;
+  bool _pullRefreshing = false;
 
   @override
   void initState() {
@@ -52,12 +58,17 @@ class _NotesListViewState extends State<NotesListView>
       duration: SmartisanMotion.popupEnter,
       reverseDuration: SmartisanMotion.popupExit,
     );
+    _syncAnim = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 700),
+    );
   }
 
   @override
   void dispose() {
     _searchCtrl.dispose();
     _popoverAnim.dispose();
+    _syncAnim.dispose();
     super.dispose();
   }
 
@@ -191,142 +202,224 @@ class _NotesListViewState extends State<NotesListView>
     }
   }
 
+  bool _onScrollNotification(ScrollNotification n) {
+    if (n.metrics.axis != Axis.vertical) return false;
+    if (n is ScrollUpdateNotification) {
+      final over = -n.metrics.pixels;
+      if (!_pullRefreshing) {
+        if (n.dragDetails != null) {
+          if (over > 0) {
+            final next = over.clamp(0.0, 96.0);
+            if (next >= 62) {
+              _pullArmed = true;
+            } else if (next < 48) {
+              _pullArmed = false;
+            }
+            if ((next - _pullExtent).abs() > 1.5) {
+              setState(() => _pullExtent = next);
+            }
+          } else if (_pullExtent > 0) {
+            _pullArmed = false;
+            setState(() => _pullExtent = 0);
+          }
+        } else if (_pullArmed) {
+          _pullArmed = false;
+          _runPullSync();
+        } else if (over <= 0 && _pullExtent > 0) {
+          setState(() => _pullExtent = 0);
+        }
+      }
+    } else if (n is ScrollEndNotification) {
+      if (_pullArmed && !_pullRefreshing) {
+        _pullArmed = false;
+        _runPullSync();
+      } else if (!_pullRefreshing && _pullExtent > 0) {
+        _pullArmed = false;
+        setState(() => _pullExtent = 0);
+      }
+    }
+    return false;
+  }
+
+  Future<void> _runPullSync() async {
+    HapticFeedback.lightImpact();
+    _syncAnim.repeat();
+    setState(() {
+      _pullRefreshing = true;
+      _pullExtent = 56;
+    });
+    try {
+      await widget.controller.triggerSync(silent: false);
+    } finally {
+      _syncAnim.stop();
+      if (mounted) {
+        setState(() {
+          _pullRefreshing = false;
+          _pullExtent = 0;
+        });
+      }
+    }
+  }
+
+  Widget _buildContentColumn(AppController c, SmartisanPalette p) {
+    final isDark = p.isDark;
+    return Column(
+      children: [
+        if (!widget.externalTitleBar)
+          ValueListenableBuilder<int>(
+            valueListenable: c.listRevision,
+            builder: (ctx, _, __) {
+              return SmartisanTitleBar(
+                palette: p,
+                title: c.currentScopeTitle,
+                showDropdownArrow: !widget.isSplitPane,
+                dropdownExpanded: _folderPopoverOpen,
+                onTitleTap: widget.isSplitPane ? null : _toggleFolderPopover,
+                leading: SmartisanTitleBarIconButton(
+                  isDark: isDark,
+                  assetKey: 'btn_settings',
+                  tooltip: '设置',
+                  onTap: () {
+                    FocusScope.of(context).unfocus();
+                    widget.onOpenSettings();
+                  },
+                ),
+                trailing: c.scopeKind == ActiveScopeKind.trash
+                    ? SmartisanTitleBarIconButton(
+                        isDark: isDark,
+                        assetKey: 'btn_delete',
+                        enabled: c.notes.isNotEmpty,
+                        tooltip: '清空回收站',
+                        onTap: _confirmEmptyTrash,
+                      )
+                    : Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SmartisanTitleBarIconButton(
+                            isDark: isDark,
+                            assetKey: c.sortBy == 'manual' ? 'btn_sort_down' : 'btn_sort_up',
+                            tooltip: '切换排序',
+                            onTap: () async {
+                              await c.toggleSortOrder();
+                              if (!ctx.mounted) return;
+                              final label = switch (c.sortBy) {
+                                'updated_desc' => '已按修改时间排序',
+                                'created_desc' => '已按创建时间排序',
+                                _ => '已切换为手动排序（长按拖拽）',
+                              };
+                              ScaffoldMessenger.of(ctx).clearSnackBars();
+                              ScaffoldMessenger.of(ctx).showSnackBar(
+                                SnackBar(
+                                  content: Text(label),
+                                  duration: const Duration(seconds: 1),
+                                ),
+                              );
+                            },
+                          ),
+                          const SizedBox(width: 8),
+                          SmartisanTitleBarIconButton(
+                            isDark: isDark,
+                            assetKey: 'btn_create',
+                            tooltip: '新建便签',
+                            onTap: widget.onCreateNote,
+                          ),
+                        ],
+                      ),
+              );
+            },
+          ),
+        ValueListenableBuilder<String?>(
+          valueListenable: c.syncBannerNotifier,
+          builder: (ctx, banner, _) {
+            if (banner == null) return const SizedBox.shrink();
+            return Container(
+              margin: const EdgeInsets.fromLTRB(12, 6, 12, 2),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+              decoration: BoxDecoration(
+                color: isDark ? const Color(0xFF282628) : const Color(0xFFF6ECDA),
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: p.dividerDark),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      banner,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, color: p.pullRefreshText),
+                    ),
+                  ),
+                  GestureDetector(
+                    onTap: () => c.syncBannerNotifier.value = null,
+                    child: Icon(Icons.close_rounded, size: 14, color: p.timeText),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+        Expanded(
+          child: Stack(
+            children: [
+              if (_pullExtent > 6 || _pullRefreshing)
+                Positioned(
+                  top: 6,
+                  left: 0,
+                  right: 0,
+                  child: _SmartisanPullSyncHeader(
+                    isDark: isDark,
+                    palette: p,
+                    progress: (_pullExtent / 64.0).clamp(0.0, 1.0),
+                    refreshing: _pullRefreshing,
+                    syncAnim: _syncAnim,
+                  ),
+                ),
+              NotificationListener<ScrollNotification>(
+                onNotification: _onScrollNotification,
+                child: ValueListenableBuilder<int>(
+                  valueListenable: c.listRevision,
+                  builder: (ctx, _, __) {
+                    final isSearching = c.searchQuery.trim().isNotEmpty;
+                    final searchHeader = _SmartisanSearchField(
+                      isDark: isDark,
+                      palette: p,
+                      controller: _searchCtrl,
+                      onChanged: c.updateSearchQuery,
+                      onClear: () {
+                        _searchCtrl.clear();
+                        c.updateSearchQuery('');
+                        FocusScope.of(context).unfocus();
+                      },
+                    );
+                    return isSearching
+                        ? _buildSearchList(c, p, searchHeader)
+                        : _buildNotesList(c, p, searchHeader);
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = widget.controller;
     final p = widget.palette;
     final isDark = p.isDark;
 
+    if (widget.externalTitleBar) {
+      return _buildContentColumn(c, p);
+    }
+
     return Stack(
       children: [
         SmartisanWoodBackground(
           isDark: isDark,
-          child: Column(
-            children: [
-              ValueListenableBuilder<int>(
-                valueListenable: c.listRevision,
-                builder: (ctx, _, __) {
-                  return SmartisanTitleBar(
-                    palette: p,
-                    title: c.currentScopeTitle,
-                    showDropdownArrow: !widget.isSplitPane,
-                    dropdownExpanded: _folderPopoverOpen,
-                    onTitleTap: widget.isSplitPane ? null : _toggleFolderPopover,
-                    leading: SmartisanTitleBarIconButton(
-                      isDark: isDark,
-                      assetKey: 'btn_settings',
-                      tooltip: '设置',
-                      onTap: () {
-                        FocusScope.of(context).unfocus();
-                        widget.onOpenSettings();
-                      },
-                    ),
-                    trailing: c.scopeKind == ActiveScopeKind.trash
-                        ? SmartisanTitleBarIconButton(
-                            isDark: isDark,
-                            assetKey: 'btn_delete',
-                            enabled: c.notes.isNotEmpty,
-                            tooltip: '清空回收站',
-                            onTap: _confirmEmptyTrash,
-                          )
-                        : Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              SmartisanTitleBarIconButton(
-                                isDark: isDark,
-                                assetKey: c.sortBy == 'manual' ? 'btn_sort_down' : 'btn_sort_up',
-                                tooltip: '切换排序',
-                                onTap: () async {
-                                  await c.toggleSortOrder();
-                                  if (!ctx.mounted) return;
-                                  final label = switch (c.sortBy) {
-                                    'updated_desc' => '已按修改时间排序',
-                                    'created_desc' => '已按创建时间排序',
-                                    _ => '已切换为手动排序（长按拖拽）',
-                                  };
-                                  ScaffoldMessenger.of(ctx).clearSnackBars();
-                                  ScaffoldMessenger.of(ctx).showSnackBar(
-                                    SnackBar(
-                                      content: Text(label),
-                                      duration: const Duration(seconds: 1),
-                                    ),
-                                  );
-                                },
-                              ),
-                              const SizedBox(width: 8),
-                              SmartisanTitleBarIconButton(
-                                isDark: isDark,
-                                assetKey: 'btn_create',
-                                tooltip: '新建便签',
-                                onTap: widget.onCreateNote,
-                              ),
-                            ],
-                          ),
-                  );
-                },
-              ),
-              _SmartisanSearchField(
-                isDark: isDark,
-                palette: p,
-                controller: _searchCtrl,
-                onChanged: c.updateSearchQuery,
-                onClear: () {
-                  _searchCtrl.clear();
-                  c.updateSearchQuery('');
-                  FocusScope.of(context).unfocus();
-                },
-              ),
-              ValueListenableBuilder<String?>(
-                valueListenable: c.syncBannerNotifier,
-                builder: (ctx, banner, _) {
-                  if (banner == null) return const SizedBox.shrink();
-                  return Container(
-                    margin: const EdgeInsets.fromLTRB(12, 0, 12, 4),
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                    decoration: BoxDecoration(
-                      color: isDark ? const Color(0xFF282628) : const Color(0xFFF6ECDA),
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(color: p.dividerDark),
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            banner,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 12, color: p.pullRefreshText),
-                          ),
-                        ),
-                        GestureDetector(
-                          onTap: () => c.syncBannerNotifier.value = null,
-                          child: Icon(Icons.close_rounded, size: 14, color: p.timeText),
-                        ),
-                      ],
-                    ),
-                  );
-                },
-              ),
-              Expanded(
-                child: ValueListenableBuilder<int>(
-                  valueListenable: c.listRevision,
-                  builder: (ctx, _, __) {
-                    final isSearching = c.searchQuery.trim().isNotEmpty;
-                    return RefreshIndicator(
-                      color: p.pullRefreshText,
-                      backgroundColor: p.cardBg,
-                      onRefresh: () async {
-                        await c.triggerSync(silent: false);
-                      },
-                      child: isSearching
-                          ? _buildSearchList(c, p)
-                          : _buildNotesList(c, p),
-                    );
-                  },
-                ),
-              ),
-            ],
-          ),
+          child: _buildContentColumn(c, p),
         ),
         if (_folderPopoverOpen)
           FolderPopoverPanel(
@@ -342,11 +435,12 @@ class _NotesListViewState extends State<NotesListView>
     );
   }
 
-  Widget _buildSearchList(AppController c, SmartisanPalette p) {
+  Widget _buildSearchList(AppController c, SmartisanPalette p, Widget searchHeader) {
     if (c.searchHits.isEmpty) {
       return ListView(
-        physics: const AlwaysScrollableScrollPhysics(),
+        physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
         children: [
+          searchHeader,
           const SizedBox(height: 110),
           Center(
             child: Text(
@@ -359,12 +453,13 @@ class _NotesListViewState extends State<NotesListView>
     }
 
     return ListView.builder(
-      physics: const AlwaysScrollableScrollPhysics(),
+      physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
       cacheExtent: 600,
-      padding: const EdgeInsets.fromLTRB(0, 2, 0, 36),
-      itemCount: c.searchHits.length,
+      padding: const EdgeInsets.fromLTRB(0, 0, 0, 36),
+      itemCount: c.searchHits.length + 1,
       itemBuilder: (ctx, i) {
-        final hit = c.searchHits[i];
+        if (i == 0) return searchHeader;
+        final hit = c.searchHits[i - 1];
         return RepaintBoundary(
           child: _SmartisanNoteCard(
             key: ValueKey('search_${hit.note.id}'),
@@ -375,6 +470,7 @@ class _NotesListViewState extends State<NotesListView>
             highlightSnippet: hit.snippet,
             onSlideChanged: (open) => setState(() => _slidOpenNoteId = open ? hit.note.id : null),
             onTap: () {
+              FocusScope.of(context).unfocus();
               if (_slidOpenNoteId != null) {
                 setState(() => _slidOpenNoteId = null);
               } else {
@@ -390,12 +486,13 @@ class _NotesListViewState extends State<NotesListView>
     );
   }
 
-  Widget _buildNotesList(AppController c, SmartisanPalette p) {
+  Widget _buildNotesList(AppController c, SmartisanPalette p, Widget searchHeader) {
     if (c.notes.isEmpty) {
       return ListView(
-        physics: const AlwaysScrollableScrollPhysics(),
+        physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
         children: [
-          const SizedBox(height: 120),
+          searchHeader,
+          const SizedBox(height: 110),
           Center(
             child: Column(
               children: [
@@ -422,12 +519,13 @@ class _NotesListViewState extends State<NotesListView>
     final isTrash = c.scopeKind == ActiveScopeKind.trash;
     if (isTrash) {
       return ListView.builder(
-        physics: const AlwaysScrollableScrollPhysics(),
+        physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
         cacheExtent: 600,
-        padding: const EdgeInsets.fromLTRB(0, 2, 0, 36),
-        itemCount: c.notes.length,
+        padding: const EdgeInsets.fromLTRB(0, 0, 0, 36),
+        itemCount: c.notes.length + 1,
         itemBuilder: (ctx, idx) {
-          final note = c.notes[idx];
+          if (idx == 0) return searchHeader;
+          final note = c.notes[idx - 1];
           return RepaintBoundary(
             child: _SmartisanNoteCard(
               key: ValueKey('trash_${note.id}'),
@@ -454,9 +552,10 @@ class _NotesListViewState extends State<NotesListView>
     }
 
     return ReorderableListView.builder(
-      physics: const AlwaysScrollableScrollPhysics(),
+      header: searchHeader,
+      physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
       cacheExtent: 600,
-      padding: const EdgeInsets.fromLTRB(0, 2, 0, 44),
+      padding: const EdgeInsets.fromLTRB(0, 0, 0, 44),
       buildDefaultDragHandles: false,
       onReorderStart: (index) {
         HapticFeedback.mediumImpact();
@@ -524,6 +623,7 @@ class _NotesListViewState extends State<NotesListView>
                       onSlideChanged: (open) =>
                           setState(() => _slidOpenNoteId = open ? note.id : null),
                       onTap: () {
+                        FocusScope.of(context).unfocus();
                         if (_slidOpenNoteId != null) {
                           setState(() => _slidOpenNoteId = null);
                         } else {
@@ -535,6 +635,65 @@ class _NotesListViewState extends State<NotesListView>
                       onDelete: () => _handleDelete(note),
                     ),
                   ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _SmartisanPullSyncHeader extends StatelessWidget {
+  const _SmartisanPullSyncHeader({
+    required this.isDark,
+    required this.palette,
+    required this.progress,
+    required this.refreshing,
+    required this.syncAnim,
+  });
+
+  final bool isDark;
+  final SmartisanPalette palette;
+  final double progress;
+  final bool refreshing;
+  final Animation<double> syncAnim;
+
+  static const _frames = [
+    'pull_sync_01',
+    'pull_sync_10',
+    'pull_sync_20',
+    'pull_sync_30',
+    'pull_sync_40',
+    'pull_sync_50',
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final label = refreshing ? '正在同步…' : (progress >= 0.95 ? '松开立即同步' : '下拉同步');
+
+    return AnimatedBuilder(
+      animation: syncAnim,
+      builder: (ctx, _) {
+        final idx = refreshing
+            ? (syncAnim.value * (_frames.length - 1)).round().clamp(0, _frames.length - 1)
+            : (progress * (_frames.length - 1)).round().clamp(0, _frames.length - 1);
+        return Opacity(
+          opacity: refreshing ? 1.0 : progress.clamp(0.0, 1.0),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Image(
+                image: SmartisanAssets.imageProvider(_frames[idx], isDark: isDark, scale: 3.0),
+                width: 24,
+                height: 44,
+                gaplessPlayback: true,
+                fit: BoxFit.contain,
+              ),
+              const SizedBox(width: 8),
+              Text(
+                label,
+                style: TextStyle(fontSize: 14, color: palette.pullRefreshText),
+              ),
+            ],
           ),
         );
       },
@@ -561,7 +720,7 @@ class _SmartisanSearchField extends StatelessWidget {
   Widget build(BuildContext context) {
     return RepaintBoundary(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
+        padding: const EdgeInsets.fromLTRB(10, 8, 10, 5),
         child: Container(
           height: 36,
           padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -679,8 +838,10 @@ class _SmartisanNoteCardState extends State<_SmartisanNoteCard> {
     final isDark = p.isDark;
     final note = widget.note;
     final targetDx = _dragging ? _dragDx : (widget.slidOpen ? _revealWidth : 0.0);
-    final cachedThumbPath =
-        note.firstImageHash != null ? RustCore.instance.cachedAttachmentPath(note.firstImageHash!) : null;
+    final revealFrac = (targetDx / _revealWidth).clamp(0.0, 1.0);
+    final cachedThumbPath = note.firstImageHash != null
+        ? RustCore.instance.cachedAttachmentPath(note.firstImageHash!)
+        : null;
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 0.5),
@@ -690,77 +851,83 @@ class _SmartisanNoteCardState extends State<_SmartisanNoteCard> {
           if (targetDx > 0.5)
             Positioned(
               left: 22,
-              child: widget.isTrash
-                ? Container(
-                    width: 116,
-                    height: 36,
-                    decoration: BoxDecoration(
-                      image: DecorationImage(
-                        image: SmartisanAssets.imageProvider(
-                          'bg_slide_recycle',
-                          isDark: isDark,
-                          scale: 3.0,
-                        ),
-                        fit: BoxFit.fill,
-                      ),
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                      children: [
-                        GestureDetector(
-                          onTap: widget.onRestore,
+              child: Opacity(
+                opacity: revealFrac,
+                child: Transform.scale(
+                  scale: 0.82 + 0.18 * revealFrac,
+                  child: widget.isTrash
+                      ? Container(
+                          width: 116,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            image: DecorationImage(
+                              image: SmartisanAssets.imageProvider(
+                                'bg_slide_recycle',
+                                isDark: isDark,
+                                scale: 3.0,
+                              ),
+                              fit: BoxFit.fill,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                            children: [
+                              GestureDetector(
+                                onTap: widget.onRestore,
+                                child: Image(
+                                  image: SmartisanAssets.imageProvider(
+                                    'btn_slide_restore',
+                                    isDark: isDark,
+                                    scale: 3.0,
+                                  ),
+                                  width: 30,
+                                  height: 30,
+                                ),
+                              ),
+                              Image(
+                                image: SmartisanAssets.imageProvider(
+                                  'slide_sep',
+                                  isDark: false,
+                                  scale: 3.0,
+                                ),
+                                width: 1,
+                                height: 16,
+                              ),
+                              GestureDetector(
+                                onTap: widget.onDelete,
+                                child: Image(
+                                  image: SmartisanAssets.imageProvider(
+                                    'btn_slide_delete_complete',
+                                    isDark: isDark,
+                                    scale: 3.0,
+                                  ),
+                                  width: 30,
+                                  height: 30,
+                                ),
+                              ),
+                            ],
+                          ),
+                        )
+                      : GestureDetector(
+                          onTapDown: (_) => setState(() => _deletePressed = true),
+                          onTapCancel: () => setState(() => _deletePressed = false),
+                          onTapUp: (_) {
+                            setState(() => _deletePressed = false);
+                            widget.onDelete();
+                          },
                           child: Image(
                             image: SmartisanAssets.imageProvider(
-                              'btn_slide_restore',
+                              _deletePressed ? 'btn_slide_delete_press' : 'btn_slide_delete',
                               isDark: isDark,
                               scale: 3.0,
                             ),
-                            width: 30,
-                            height: 30,
+                            width: 74,
+                            height: 36,
                           ),
                         ),
-                        Image(
-                          image: SmartisanAssets.imageProvider(
-                            'slide_sep',
-                            isDark: false,
-                            scale: 3.0,
-                          ),
-                          width: 1,
-                          height: 16,
-                        ),
-                        GestureDetector(
-                          onTap: widget.onDelete,
-                          child: Image(
-                            image: SmartisanAssets.imageProvider(
-                              'btn_slide_delete_complete',
-                              isDark: isDark,
-                              scale: 3.0,
-                            ),
-                            width: 30,
-                            height: 30,
-                          ),
-                        ),
-                      ],
-                    ),
-                  )
-                : GestureDetector(
-                    onTapDown: (_) => setState(() => _deletePressed = true),
-                    onTapCancel: () => setState(() => _deletePressed = false),
-                    onTapUp: (_) {
-                      setState(() => _deletePressed = false);
-                      widget.onDelete();
-                    },
-                    child: Image(
-                      image: SmartisanAssets.imageProvider(
-                        _deletePressed ? 'btn_slide_delete_press' : 'btn_slide_delete',
-                        isDark: isDark,
-                        scale: 3.0,
-                      ),
-                      width: 74,
-                      height: 36,
-                    ),
-                  ),
-          ),
+                ),
+              ),
+            ),
           GestureDetector(
             onHorizontalDragStart: (_) {
               _dragging = true;
@@ -786,7 +953,7 @@ class _SmartisanNoteCardState extends State<_SmartisanNoteCard> {
             },
             child: AnimatedContainer(
               duration: _dragging ? Duration.zero : SmartisanMotion.slideReveal,
-              curve: SmartisanMotion.decelerateExpo,
+              curve: SmartisanMotion.decelerateQuint,
               transform: Matrix4.translationValues(targetDx, 0, 0),
               child: Stack(
                 clipBehavior: Clip.none,

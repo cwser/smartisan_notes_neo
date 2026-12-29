@@ -26,84 +26,89 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   Widget build(BuildContext context) {
     final c = widget.controller;
-    final p = c.paletteFor(context);
-    final isDark = p.isDark;
+    return ValueListenableBuilder<int>(
+      valueListenable: c.themeRevision,
+      builder: (ctx, _, __) {
+        final p = c.paletteFor(ctx);
+        final isDark = p.isDark;
 
-    return Scaffold(
-      backgroundColor: p.settingsBg,
-      body: _SmartisanSettingsBackdrop(
-        isDark: isDark,
-        fallbackColor: p.settingsBg,
-        child: Column(
-          children: [
-            SmartisanSettingsTitleBar(
-              palette: p,
-              title: '设置',
-              onBack: () => Navigator.pop(context),
-            ),
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(12, 16, 12, 36),
-                children: [
-                  _SmartisanSettingsGroup(
-                    isDark: isDark,
+        return Scaffold(
+          backgroundColor: p.settingsBg,
+          body: _SmartisanSettingsBackdrop(
+            isDark: isDark,
+            fallbackColor: p.settingsBg,
+            child: Column(
+              children: [
+                SmartisanSettingsTitleBar(
+                  palette: p,
+                  title: '设置',
+                  onBack: () => Navigator.of(ctx).maybePop(),
+                ),
+                Expanded(
+                  child: ListView(
+                    padding: const EdgeInsets.fromLTRB(12, 16, 12, 36),
                     children: [
-                      _SettingsNavRow(
-                        palette: p,
-                        title: '默认排版模式',
-                        onTap: () => _push(_FormatModeSettingsPage(controller: c)),
+                      _SmartisanSettingsGroup(
+                        isDark: isDark,
+                        children: [
+                          _SettingsNavRow(
+                            palette: p,
+                            title: '默认排版模式',
+                            onTap: () => _push(_FormatModeSettingsPage(controller: c)),
+                          ),
+                          _SettingsNavRow(
+                            palette: p,
+                            title: '字体大小',
+                            onTap: () => _push(_FontSizeSettingsPage(controller: c)),
+                          ),
+                          _SettingsNavRow(
+                            palette: p,
+                            title: '外观与背景色',
+                            onTap: () => _push(_AppearanceSettingsPage(controller: c)),
+                          ),
+                          _SettingsNavRow(
+                            palette: p,
+                            title: '便签列表排序方式',
+                            onTap: () => _push(_SortOrderSettingsPage(controller: c)),
+                          ),
+                          _SettingsNavRow(
+                            palette: p,
+                            title: '页脚展示',
+                            onTap: () => _push(_FooterSettingsPage(controller: c)),
+                          ),
+                          _SettingsNavRow(
+                            palette: p,
+                            title: '私密密码锁',
+                            showDivider: false,
+                            onTap: () => _push(_VaultPasswordPage(controller: c)),
+                          ),
+                        ],
                       ),
-                      _SettingsNavRow(
-                        palette: p,
-                        title: '字体大小',
-                        onTap: () => _push(_FontSizeSettingsPage(controller: c)),
-                      ),
-                      _SettingsNavRow(
-                        palette: p,
-                        title: '外观与背景色',
-                        onTap: () => _push(_AppearanceSettingsPage(controller: c)),
-                      ),
-                      _SettingsNavRow(
-                        palette: p,
-                        title: '便签列表排序方式',
-                        onTap: () => _push(_SortOrderSettingsPage(controller: c)),
-                      ),
-                      _SettingsNavRow(
-                        palette: p,
-                        title: '页脚展示',
-                        onTap: () => _push(_FooterSettingsPage(controller: c)),
-                      ),
-                      _SettingsNavRow(
-                        palette: p,
-                        title: '私密密码锁',
-                        showDivider: false,
-                        onTap: () => _push(_VaultPasswordPage(controller: c)),
+                      const SizedBox(height: 16),
+                      _SmartisanSettingsGroup(
+                        isDark: isDark,
+                        children: [
+                          _SettingsNavRow(
+                            palette: p,
+                            title: '坚果云同步',
+                            onTap: () => _push(_WebDavSyncConfigPage(controller: c)),
+                          ),
+                          _SettingsNavRow(
+                            palette: p,
+                            title: 'AI 写作接口',
+                            showDivider: false,
+                            onTap: () => _push(_AiConfigPage(controller: c)),
+                          ),
+                        ],
                       ),
                     ],
                   ),
-                  const SizedBox(height: 16),
-                  _SmartisanSettingsGroup(
-                    isDark: isDark,
-                    children: [
-                      _SettingsNavRow(
-                        palette: p,
-                        title: '坚果云同步',
-                        onTap: () => _push(_WebDavSyncConfigPage(controller: c)),
-                      ),
-                      _SettingsNavRow(
-                        palette: p,
-                        title: 'AI 写作接口',
-                        showDivider: false,
-                        onTap: () => _push(_AiConfigPage(controller: c)),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
+                ),
+              ],
             ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 }
@@ -121,47 +126,52 @@ class _FormatModeSettingsPageState extends State<_FormatModeSettingsPage> {
   @override
   Widget build(BuildContext context) {
     final c = widget.controller;
-    final p = c.paletteFor(context);
-    final isDark = p.isDark;
+    return ValueListenableBuilder<int>(
+      valueListenable: c.themeRevision,
+      builder: (ctx, _, __) {
+        final p = c.paletteFor(ctx);
+        final isDark = p.isDark;
 
-    return Scaffold(
-      backgroundColor: p.settingsBg,
-      body: _SmartisanSettingsBackdrop(
-        isDark: isDark,
-        fallbackColor: p.settingsBg,
-        child: Column(
-          children: [
-            SmartisanSettingsTitleBar(
-              palette: p,
-              title: '默认排版模式',
-              onBack: () => Navigator.pop(context),
-            ),
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
-                children: [
-                  _SmartisanSettingsGroup(
-                    isDark: isDark,
+        return Scaffold(
+          backgroundColor: p.settingsBg,
+          body: _SmartisanSettingsBackdrop(
+            isDark: isDark,
+            fallbackColor: p.settingsBg,
+            child: Column(
+              children: [
+                SmartisanSettingsTitleBar(
+                  palette: p,
+                  title: '默认排版模式',
+                  onBack: () => Navigator.of(ctx).maybePop(),
+                ),
+                Expanded(
+                  child: ListView(
+                    padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
                     children: [
-                      for (var i = 0; i < EditorFormatMode.values.length; i++)
-                        _SettingsCheckRow(
-                          palette: p,
-                          title: EditorFormatMode.values[i].displayName,
-                          checked: c.defaultFormatMode == EditorFormatMode.values[i],
-                          showDivider: i < EditorFormatMode.values.length - 1,
-                          onTap: () async {
-                            await c.setDefaultFormatMode(EditorFormatMode.values[i]);
-                            if (mounted) setState(() {});
-                          },
-                        ),
+                      _SmartisanSettingsGroup(
+                        isDark: isDark,
+                        children: [
+                          for (var i = 0; i < EditorFormatMode.values.length; i++)
+                            _SettingsCheckRow(
+                              palette: p,
+                              title: EditorFormatMode.values[i].displayName,
+                              checked: c.defaultFormatMode == EditorFormatMode.values[i],
+                              showDivider: i < EditorFormatMode.values.length - 1,
+                              onTap: () async {
+                                await c.setDefaultFormatMode(EditorFormatMode.values[i]);
+                                if (mounted) setState(() {});
+                              },
+                            ),
+                        ],
+                      ),
                     ],
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 }
@@ -186,47 +196,52 @@ class _FontSizeSettingsPageState extends State<_FontSizeSettingsPage> {
   @override
   Widget build(BuildContext context) {
     final c = widget.controller;
-    final p = c.paletteFor(context);
-    final isDark = p.isDark;
+    return ValueListenableBuilder<int>(
+      valueListenable: c.themeRevision,
+      builder: (ctx, _, __) {
+        final p = c.paletteFor(ctx);
+        final isDark = p.isDark;
 
-    return Scaffold(
-      backgroundColor: p.settingsBg,
-      body: _SmartisanSettingsBackdrop(
-        isDark: isDark,
-        fallbackColor: p.settingsBg,
-        child: Column(
-          children: [
-            SmartisanSettingsTitleBar(
-              palette: p,
-              title: '字体大小',
-              onBack: () => Navigator.pop(context),
-            ),
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
-                children: [
-                  _SmartisanSettingsGroup(
-                    isDark: isDark,
+        return Scaffold(
+          backgroundColor: p.settingsBg,
+          body: _SmartisanSettingsBackdrop(
+            isDark: isDark,
+            fallbackColor: p.settingsBg,
+            child: Column(
+              children: [
+                SmartisanSettingsTitleBar(
+                  palette: p,
+                  title: '字体大小',
+                  onBack: () => Navigator.of(ctx).maybePop(),
+                ),
+                Expanded(
+                  child: ListView(
+                    padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
                     children: [
-                      for (var i = 0; i < _options.length; i++)
-                        _SettingsCheckRow(
-                          palette: p,
-                          title: _options[i].$1,
-                          checked: (c.fontScale - _options[i].$2).abs() < 0.04,
-                          showDivider: i < _options.length - 1,
-                          onTap: () async {
-                            await c.setFontScale(_options[i].$2);
-                            if (mounted) setState(() {});
-                          },
-                        ),
+                      _SmartisanSettingsGroup(
+                        isDark: isDark,
+                        children: [
+                          for (var i = 0; i < _options.length; i++)
+                            _SettingsCheckRow(
+                              palette: p,
+                              title: _options[i].$1,
+                              checked: (c.fontScale - _options[i].$2).abs() < 0.04,
+                              showDivider: i < _options.length - 1,
+                              onTap: () async {
+                                await c.setFontScale(_options[i].$2);
+                                if (mounted) setState(() {});
+                              },
+                            ),
+                        ],
+                      ),
                     ],
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 }
@@ -250,47 +265,52 @@ class _SortOrderSettingsPageState extends State<_SortOrderSettingsPage> {
   @override
   Widget build(BuildContext context) {
     final c = widget.controller;
-    final p = c.paletteFor(context);
-    final isDark = p.isDark;
+    return ValueListenableBuilder<int>(
+      valueListenable: c.themeRevision,
+      builder: (ctx, _, __) {
+        final p = c.paletteFor(ctx);
+        final isDark = p.isDark;
 
-    return Scaffold(
-      backgroundColor: p.settingsBg,
-      body: _SmartisanSettingsBackdrop(
-        isDark: isDark,
-        fallbackColor: p.settingsBg,
-        child: Column(
-          children: [
-            SmartisanSettingsTitleBar(
-              palette: p,
-              title: '便签列表排序方式',
-              onBack: () => Navigator.pop(context),
-            ),
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
-                children: [
-                  _SmartisanSettingsGroup(
-                    isDark: isDark,
+        return Scaffold(
+          backgroundColor: p.settingsBg,
+          body: _SmartisanSettingsBackdrop(
+            isDark: isDark,
+            fallbackColor: p.settingsBg,
+            child: Column(
+              children: [
+                SmartisanSettingsTitleBar(
+                  palette: p,
+                  title: '便签列表排序方式',
+                  onBack: () => Navigator.of(ctx).maybePop(),
+                ),
+                Expanded(
+                  child: ListView(
+                    padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
                     children: [
-                      for (var i = 0; i < _options.length; i++)
-                        _SettingsCheckRow(
-                          palette: p,
-                          title: _options[i].$1,
-                          checked: c.sortBy == _options[i].$2,
-                          showDivider: i < _options.length - 1,
-                          onTap: () async {
-                            await c.setSortBy(_options[i].$2);
-                            if (mounted) setState(() {});
-                          },
-                        ),
+                      _SmartisanSettingsGroup(
+                        isDark: isDark,
+                        children: [
+                          for (var i = 0; i < _options.length; i++)
+                            _SettingsCheckRow(
+                              palette: p,
+                              title: _options[i].$1,
+                              checked: c.sortBy == _options[i].$2,
+                              showDivider: i < _options.length - 1,
+                              onTap: () async {
+                                await c.setSortBy(_options[i].$2);
+                                if (mounted) setState(() {});
+                              },
+                            ),
+                        ],
+                      ),
                     ],
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 }
@@ -324,94 +344,101 @@ class _FooterSettingsPageState extends State<_FooterSettingsPage> {
   @override
   Widget build(BuildContext context) {
     final c = widget.controller;
-    final p = c.paletteFor(context);
-    final isDark = p.isDark;
+    return ValueListenableBuilder<int>(
+      valueListenable: c.themeRevision,
+      builder: (ctx, _, __) {
+        final p = c.paletteFor(ctx);
+        final isDark = p.isDark;
 
-    return Scaffold(
-      backgroundColor: p.settingsBg,
-      body: _SmartisanSettingsBackdrop(
-        isDark: isDark,
-        fallbackColor: p.settingsBg,
-        child: Column(
-          children: [
-            SmartisanSettingsTitleBar(
-              palette: p,
-              title: '页脚展示',
-              onBack: () => Navigator.pop(context),
-            ),
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
-                children: [
-                  _SmartisanSettingsGroup(
-                    isDark: isDark,
+        return Scaffold(
+          backgroundColor: p.settingsBg,
+          body: _SmartisanSettingsBackdrop(
+            isDark: isDark,
+            fallbackColor: p.settingsBg,
+            child: Column(
+              children: [
+                SmartisanSettingsTitleBar(
+                  palette: p,
+                  title: '页脚展示',
+                  onBack: () => Navigator.of(ctx).maybePop(),
+                ),
+                Expanded(
+                  child: ListView(
+                    padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
                     children: [
-                      _SettingsCheckRow(
-                        palette: p,
-                        title: '显示页脚落款',
-                        checked: _show,
-                        onTap: () async {
-                          setState(() => _show = true);
-                          await c.setShareFooter(show: true);
-                        },
-                      ),
-                      _SettingsCheckRow(
-                        palette: p,
-                        title: '不显示页脚落款',
-                        checked: !_show,
-                        showDivider: false,
-                        onTap: () async {
-                          setState(() => _show = false);
-                          await c.setShareFooter(show: false);
-                        },
-                      ),
-                    ],
-                  ),
-                  if (_show) ...[
-                    const SizedBox(height: 16),
-                    _SmartisanSettingsGroup(
-                      isDark: isDark,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              TextField(
-                                controller: _ctrl,
-                                decoration: const InputDecoration(labelText: '自定义落款文字'),
-                              ),
-                              const SizedBox(height: 14),
-                              FilledButton(
-                                onPressed: () async {
-                                  await c.setShareFooter(
-                                    text: _ctrl.text.trim().isEmpty ? '由锤子便签发送' : _ctrl.text.trim(),
-                                    show: true,
-                                  );
-                                  if (context.mounted) {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      const SnackBar(content: Text('已保存落款文字')),
-                                    );
-                                  }
-                                },
-                                style: FilledButton.styleFrom(
-                                  backgroundColor: p.titleBarColor,
-                                  foregroundColor: Colors.white,
-                                ),
-                                child: const Text('保存'),
-                              ),
-                            ],
+                      _SmartisanSettingsGroup(
+                        isDark: isDark,
+                        children: [
+                          _SettingsCheckRow(
+                            palette: p,
+                            title: '显示页脚落款',
+                            checked: _show,
+                            onTap: () async {
+                              setState(() => _show = true);
+                              await c.setShareFooter(show: true);
+                            },
                           ),
+                          _SettingsCheckRow(
+                            palette: p,
+                            title: '不显示页脚落款',
+                            checked: !_show,
+                            showDivider: false,
+                            onTap: () async {
+                              setState(() => _show = false);
+                              await c.setShareFooter(show: false);
+                            },
+                          ),
+                        ],
+                      ),
+                      if (_show) ...[
+                        const SizedBox(height: 16),
+                        _SmartisanSettingsGroup(
+                          isDark: isDark,
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.all(16),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  TextField(
+                                    controller: _ctrl,
+                                    decoration: const InputDecoration(labelText: '自定义落款文字'),
+                                  ),
+                                  const SizedBox(height: 14),
+                                  FilledButton(
+                                    onPressed: () async {
+                                      await c.setShareFooter(
+                                        text: _ctrl.text.trim().isEmpty
+                                            ? '由锤子便签发送'
+                                            : _ctrl.text.trim(),
+                                        show: true,
+                                      );
+                                      if (ctx.mounted) {
+                                        ScaffoldMessenger.of(ctx).showSnackBar(
+                                          const SnackBar(content: Text('已保存落款文字')),
+                                        );
+                                      }
+                                    },
+                                    style: FilledButton.styleFrom(
+                                      backgroundColor: p.titleBarColor,
+                                      foregroundColor: Colors.white,
+                                    ),
+                                    child: const Text('保存'),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
                         ),
                       ],
-                    ),
-                  ],
-                ],
-              ),
+                    ],
+                  ),
+                ),
+              ],
             ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 }
@@ -440,78 +467,83 @@ class _VaultPasswordPageState extends State<_VaultPasswordPage> {
   @override
   Widget build(BuildContext context) {
     final c = widget.controller;
-    final p = c.paletteFor(context);
-    final isDark = p.isDark;
+    return ValueListenableBuilder<int>(
+      valueListenable: c.themeRevision,
+      builder: (ctx, _, __) {
+        final p = c.paletteFor(ctx);
+        final isDark = p.isDark;
 
-    return Scaffold(
-      backgroundColor: p.settingsBg,
-      body: _SmartisanSettingsBackdrop(
-        isDark: isDark,
-        fallbackColor: p.settingsBg,
-        child: Column(
-          children: [
-            SmartisanSettingsTitleBar(
-              palette: p,
-              title: '私密密码锁',
-              onBack: () => Navigator.pop(context),
-            ),
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
-                children: [
-                  _SmartisanSettingsGroup(
-                    isDark: isDark,
+        return Scaffold(
+          backgroundColor: p.settingsBg,
+          body: _SmartisanSettingsBackdrop(
+            isDark: isDark,
+            fallbackColor: p.settingsBg,
+            child: Column(
+              children: [
+                SmartisanSettingsTitleBar(
+                  palette: p,
+                  title: '私密密码锁',
+                  onBack: () => Navigator.of(ctx).maybePop(),
+                ),
+                Expanded(
+                  child: ListView(
+                    padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
                     children: [
-                      Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            TextField(
-                              controller: _c1,
-                              obscureText: true,
-                              decoration: const InputDecoration(labelText: '设置加密主密码'),
+                      _SmartisanSettingsGroup(
+                        isDark: isDark,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                TextField(
+                                  controller: _c1,
+                                  obscureText: true,
+                                  decoration: const InputDecoration(labelText: '设置加密主密码'),
+                                ),
+                                const SizedBox(height: 10),
+                                TextField(
+                                  controller: _c2,
+                                  obscureText: true,
+                                  decoration: const InputDecoration(labelText: '确认主密码'),
+                                ),
+                                if (_tip != null) ...[
+                                  const SizedBox(height: 12),
+                                  Text(_tip!, style: TextStyle(color: p.listTitle, fontSize: 13)),
+                                ],
+                                const SizedBox(height: 16),
+                                FilledButton(
+                                  onPressed: () async {
+                                    if (_c1.text.isEmpty || _c1.text != _c2.text) {
+                                      setState(() => _tip = '两次输入的密码不一致');
+                                      return;
+                                    }
+                                    await RustCore.instance.setVaultPassphrase(_c1.text);
+                                    c.setSessionVaultPassphrase(_c1.text);
+                                    _c1.clear();
+                                    _c2.clear();
+                                    if (mounted) setState(() => _tip = '私密密码锁已保存');
+                                  },
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: p.titleBarColor,
+                                    foregroundColor: Colors.white,
+                                  ),
+                                  child: const Text('保存密码'),
+                                ),
+                              ],
                             ),
-                            const SizedBox(height: 10),
-                            TextField(
-                              controller: _c2,
-                              obscureText: true,
-                              decoration: const InputDecoration(labelText: '确认主密码'),
-                            ),
-                            if (_tip != null) ...[
-                              const SizedBox(height: 12),
-                              Text(_tip!, style: TextStyle(color: p.listTitle, fontSize: 13)),
-                            ],
-                            const SizedBox(height: 16),
-                            FilledButton(
-                              onPressed: () async {
-                                if (_c1.text.isEmpty || _c1.text != _c2.text) {
-                                  setState(() => _tip = '两次输入的密码不一致');
-                                  return;
-                                }
-                                await RustCore.instance.setVaultPassphrase(_c1.text);
-                                c.setSessionVaultPassphrase(_c1.text);
-                                _c1.clear();
-                                _c2.clear();
-                                if (mounted) setState(() => _tip = '私密密码锁已保存');
-                              },
-                              style: FilledButton.styleFrom(
-                                backgroundColor: p.titleBarColor,
-                                foregroundColor: Colors.white,
-                              ),
-                              child: const Text('保存密码'),
-                            ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 }
@@ -536,88 +568,91 @@ class _AppearanceSettingsPageState extends State<_AppearanceSettingsPage> {
   @override
   Widget build(BuildContext context) {
     final c = widget.controller;
-    final p = c.paletteFor(context);
-    final isDark = p.isDark;
+    return ValueListenableBuilder<int>(
+      valueListenable: c.themeRevision,
+      builder: (ctx, _, __) {
+        final p = c.paletteFor(ctx);
+        final isDark = p.isDark;
 
-    return Scaffold(
-      backgroundColor: p.settingsBg,
-      body: _SmartisanSettingsBackdrop(
-        isDark: isDark,
-        fallbackColor: p.settingsBg,
-        child: Column(
-          children: [
-            SmartisanSettingsTitleBar(
-              palette: p,
-              title: '外观与背景色',
-              onBack: () => Navigator.pop(context),
-            ),
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.only(left: 6, bottom: 10),
-                    child: Text(
-                      '外观',
-                      style: TextStyle(
-                        fontSize: 14,
-                        color: isDark ? p.timeText : const Color(0xFF767A82),
-                      ),
-                    ),
-                  ),
-                  _SmartisanSettingsGroup(
-                    isDark: isDark,
+        return Scaffold(
+          backgroundColor: p.settingsBg,
+          body: _SmartisanSettingsBackdrop(
+            isDark: isDark,
+            fallbackColor: p.settingsBg,
+            child: Column(
+              children: [
+                SmartisanSettingsTitleBar(
+                  palette: p,
+                  title: '外观与背景色',
+                  onBack: () => Navigator.of(ctx).maybePop(),
+                ),
+                Expanded(
+                  child: ListView(
+                    padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
                     children: [
-                      for (var i = 0; i < AppThemePreference.values.length; i++)
-                        _SettingsCheckRow(
-                          palette: p,
-                          title: AppThemePreference.values[i].displayName,
-                          checked: c.themePref == AppThemePreference.values[i],
-                          showDivider: i < AppThemePreference.values.length - 1,
-                          onTap: () async {
-                            await c.setThemePreference(AppThemePreference.values[i]);
-                            if (mounted) setState(() {});
-                          },
+                      Padding(
+                        padding: const EdgeInsets.only(left: 6, bottom: 10),
+                        child: Text(
+                          '外观',
+                          style: TextStyle(
+                            fontSize: 14,
+                            color: isDark ? p.timeText : const Color(0xFF767A82),
+                          ),
                         ),
+                      ),
+                      _SmartisanSettingsGroup(
+                        isDark: isDark,
+                        children: [
+                          for (var i = 0; i < AppThemePreference.values.length; i++)
+                            _SettingsCheckRow(
+                              palette: p,
+                              title: AppThemePreference.values[i].displayName,
+                              checked: c.themePref == AppThemePreference.values[i],
+                              showDivider: i < AppThemePreference.values.length - 1,
+                              onTap: () async {
+                                await c.setThemePreference(AppThemePreference.values[i]);
+                              },
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 28),
+                      Padding(
+                        padding: const EdgeInsets.only(left: 6, bottom: 10),
+                        child: Text(
+                          '写作背景色（不同背景色设置仅在浅色外观生效）',
+                          style: TextStyle(
+                            fontSize: 14,
+                            color: isDark ? p.timeText : const Color(0xFF767A82),
+                          ),
+                        ),
+                      ),
+                      _SmartisanSettingsGroup(
+                        isDark: isDark,
+                        children: [
+                          for (var i = 0; i < _lightPapers.length; i++)
+                            _SettingsCheckRow(
+                              palette: p,
+                              title: _lightPapers[i].displayName,
+                              checked: c.lightPaperStyle == _lightPapers[i],
+                              showDivider: i < _lightPapers.length - 1,
+                              leadingSwatch: SmartisanPalette.resolve(
+                                isDark: false,
+                                paperStyle: _lightPapers[i],
+                              ).paperBg,
+                              onTap: () async {
+                                await c.setLightPaperStyle(_lightPapers[i]);
+                              },
+                            ),
+                        ],
+                      ),
                     ],
                   ),
-                  const SizedBox(height: 28),
-                  Padding(
-                    padding: const EdgeInsets.only(left: 6, bottom: 10),
-                    child: Text(
-                      '写作背景色（不同背景色设置仅在浅色外观生效）',
-                      style: TextStyle(
-                        fontSize: 14,
-                        color: isDark ? p.timeText : const Color(0xFF767A82),
-                      ),
-                    ),
-                  ),
-                  _SmartisanSettingsGroup(
-                    isDark: isDark,
-                    children: [
-                      for (var i = 0; i < _lightPapers.length; i++)
-                        _SettingsCheckRow(
-                          palette: p,
-                          title: _lightPapers[i].displayName,
-                          checked: c.lightPaperStyle == _lightPapers[i],
-                          showDivider: i < _lightPapers.length - 1,
-                          leadingSwatch: SmartisanPalette.resolve(
-                            isDark: false,
-                            paperStyle: _lightPapers[i],
-                          ).paperBg,
-                          onTap: () async {
-                            await c.setLightPaperStyle(_lightPapers[i]);
-                            if (mounted) setState(() {});
-                          },
-                        ),
-                    ],
-                  ),
-                ],
-              ),
+                ),
+              ],
             ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 }
@@ -668,132 +703,141 @@ class _WebDavSyncConfigPageState extends State<_WebDavSyncConfigPage> {
   @override
   Widget build(BuildContext context) {
     final c = widget.controller;
-    final p = c.paletteFor(context);
+    return ValueListenableBuilder<int>(
+      valueListenable: c.themeRevision,
+      builder: (ctx, _, __) {
+        final p = c.paletteFor(ctx);
 
-    return Scaffold(
-      backgroundColor: p.settingsBg,
-      body: _SmartisanSettingsBackdrop(
-        isDark: p.isDark,
-        fallbackColor: p.settingsBg,
-        child: Column(
-          children: [
-            SmartisanSettingsTitleBar(
-              palette: p,
-              title: '坚果云同步',
-              onBack: () => Navigator.pop(context),
-            ),
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.all(14),
-                children: [
-                  _SmartisanSettingsGroup(
-                    isDark: p.isDark,
+        return Scaffold(
+          backgroundColor: p.settingsBg,
+          body: _SmartisanSettingsBackdrop(
+            isDark: p.isDark,
+            fallbackColor: p.settingsBg,
+            child: Column(
+              children: [
+                SmartisanSettingsTitleBar(
+                  palette: p,
+                  title: '坚果云同步',
+                  onBack: () => Navigator.of(ctx).maybePop(),
+                ),
+                Expanded(
+                  child: ListView(
+                    padding: const EdgeInsets.all(14),
                     children: [
-                      Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            SwitchListTile(
-                              contentPadding: EdgeInsets.zero,
-                              title: const Text('启用坚果云 WebDAV 同步'),
-                              value: _enabled,
-                              onChanged: (v) => setState(() => _enabled = v),
-                            ),
-                            TextField(
-                              controller: _urlCtrl,
-                              decoration: const InputDecoration(
-                                labelText: 'WebDAV 地址',
-                                hintText: 'https://dav.jianguoyun.com/dav/SmartisanNotes/',
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-                            TextField(
-                              controller: _userCtrl,
-                              decoration: const InputDecoration(labelText: '坚果云账号'),
-                            ),
-                            const SizedBox(height: 10),
-                            TextField(
-                              controller: _passCtrl,
-                              obscureText: true,
-                              decoration: const InputDecoration(labelText: '应用专用密码'),
-                            ),
-                            if (_statusMsg != null) ...[
-                              const SizedBox(height: 12),
-                              Text(_statusMsg!, style: TextStyle(color: p.listTitle, fontSize: 13)),
-                            ],
-                            const SizedBox(height: 16),
-                            Row(
+                      _SmartisanSettingsGroup(
+                        isDark: p.isDark,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                Expanded(
-                                  child: OutlinedButton(
-                                    onPressed: _busy
-                                        ? null
-                                        : () async {
-                                            setState(() {
-                                              _busy = true;
-                                              _statusMsg = '正在测试连接…';
-                                            });
-                                            final cfg = _current();
-                                            await c.saveSyncConfig(cfg);
-                                            try {
-                                              final msg = await c.testSyncConnection(cfg);
-                                              if (mounted) setState(() => _statusMsg = msg);
-                                            } catch (e) {
-                                              if (mounted) setState(() => _statusMsg = '连接失败：$e');
-                                            } finally {
-                                              if (mounted) setState(() => _busy = false);
-                                            }
-                                          },
-                                    child: const Text('保存并测试'),
+                                SwitchListTile(
+                                  contentPadding: EdgeInsets.zero,
+                                  title: const Text('启用坚果云 WebDAV 同步'),
+                                  value: _enabled,
+                                  onChanged: (v) => setState(() => _enabled = v),
+                                ),
+                                TextField(
+                                  controller: _urlCtrl,
+                                  decoration: const InputDecoration(
+                                    labelText: 'WebDAV 地址',
+                                    hintText: 'https://dav.jianguoyun.com/dav/SmartisanNotes/',
                                   ),
                                 ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: FilledButton(
-                                    onPressed: _busy
-                                        ? null
-                                        : () async {
-                                            setState(() {
-                                              _busy = true;
-                                              _statusMsg = '正在同步…';
-                                            });
-                                            await c.saveSyncConfig(_current());
-                                            try {
-                                              final r = await c.triggerSync(silent: false);
-                                              if (mounted && r != null) {
+                                const SizedBox(height: 10),
+                                TextField(
+                                  controller: _userCtrl,
+                                  decoration: const InputDecoration(labelText: '坚果云账号'),
+                                ),
+                                const SizedBox(height: 10),
+                                TextField(
+                                  controller: _passCtrl,
+                                  obscureText: true,
+                                  decoration: const InputDecoration(labelText: '应用专用密码'),
+                                ),
+                                if (_statusMsg != null) ...[
+                                  const SizedBox(height: 12),
+                                  Text(_statusMsg!, style: TextStyle(color: p.listTitle, fontSize: 13)),
+                                ],
+                                const SizedBox(height: 16),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: OutlinedButton(
+                                        onPressed: _busy
+                                            ? null
+                                            : () async {
                                                 setState(() {
-                                                  _statusMsg = r.skippedNoChange
-                                                      ? '已是最新'
-                                                      : '同步完成：上传 ${r.pushed} · 拉取 ${r.pulled}';
+                                                  _busy = true;
+                                                  _statusMsg = '正在测试连接…';
                                                 });
-                                              }
-                                            } catch (e) {
-                                              if (mounted) setState(() => _statusMsg = '同步失败：$e');
-                                            } finally {
-                                              if (mounted) setState(() => _busy = false);
-                                            }
-                                          },
-                                    style: FilledButton.styleFrom(
-                                      backgroundColor: p.titleBarColor,
-                                      foregroundColor: Colors.white,
+                                                final cfg = _current();
+                                                await c.saveSyncConfig(cfg);
+                                                try {
+                                                  final msg = await c.testSyncConnection(cfg);
+                                                  if (mounted) setState(() => _statusMsg = msg);
+                                                } catch (e) {
+                                                  if (mounted) {
+                                                    setState(() => _statusMsg = '连接失败：$e');
+                                                  }
+                                                } finally {
+                                                  if (mounted) setState(() => _busy = false);
+                                                }
+                                              },
+                                        child: const Text('保存并测试'),
+                                      ),
                                     ),
-                                    child: const Text('立即同步'),
-                                  ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: FilledButton(
+                                        onPressed: _busy
+                                            ? null
+                                            : () async {
+                                                setState(() {
+                                                  _busy = true;
+                                                  _statusMsg = '正在同步…';
+                                                });
+                                                await c.saveSyncConfig(_current());
+                                                try {
+                                                  final r = await c.triggerSync(silent: false);
+                                                  if (mounted && r != null) {
+                                                    setState(() {
+                                                      _statusMsg = r.skippedNoChange
+                                                          ? '已是最新'
+                                                          : '同步完成：上传 ${r.pushed} · 拉取 ${r.pulled}';
+                                                    });
+                                                  }
+                                                } catch (e) {
+                                                  if (mounted) {
+                                                    setState(() => _statusMsg = '同步失败：$e');
+                                                  }
+                                                } finally {
+                                                  if (mounted) setState(() => _busy = false);
+                                                }
+                                              },
+                                        style: FilledButton.styleFrom(
+                                          backgroundColor: p.titleBarColor,
+                                          foregroundColor: Colors.white,
+                                        ),
+                                        child: const Text('立即同步'),
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ],
                             ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 }
@@ -875,112 +919,122 @@ class _AiConfigPageState extends State<_AiConfigPage> {
   @override
   Widget build(BuildContext context) {
     final c = widget.controller;
-    final p = c.paletteFor(context);
+    return ValueListenableBuilder<int>(
+      valueListenable: c.themeRevision,
+      builder: (ctx, _, __) {
+        final p = c.paletteFor(ctx);
 
-    return Scaffold(
-      backgroundColor: p.settingsBg,
-      body: _SmartisanSettingsBackdrop(
-        isDark: p.isDark,
-        fallbackColor: p.settingsBg,
-        child: Column(
-          children: [
-            SmartisanSettingsTitleBar(
-              palette: p,
-              title: 'AI 写作接口',
-              onBack: () => Navigator.pop(context),
-            ),
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.all(14),
-                children: [
-                  _SmartisanSettingsGroup(
-                    isDark: p.isDark,
+        return Scaffold(
+          backgroundColor: p.settingsBg,
+          body: _SmartisanSettingsBackdrop(
+            isDark: p.isDark,
+            fallbackColor: p.settingsBg,
+            child: Column(
+              children: [
+                SmartisanSettingsTitleBar(
+                  palette: p,
+                  title: 'AI 写作接口',
+                  onBack: () => Navigator.of(ctx).maybePop(),
+                ),
+                Expanded(
+                  child: ListView(
+                    padding: const EdgeInsets.all(14),
                     children: [
-                      Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Wrap(
-                              spacing: 6,
-                              runSpacing: 6,
+                      _SmartisanSettingsGroup(
+                        isDark: p.isDark,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                ActionChip(
-                                  label: const Text('DeepSeek'),
-                                  onPressed: () => _preset('deepseek'),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: [
+                                    ActionChip(
+                                      label: const Text('DeepSeek'),
+                                      onPressed: () => _preset('deepseek'),
+                                    ),
+                                    ActionChip(
+                                      label: const Text('OpenAI'),
+                                      onPressed: () => _preset('openai'),
+                                    ),
+                                    ActionChip(
+                                      label: const Text('Claude'),
+                                      onPressed: () => _preset('claude'),
+                                    ),
+                                    ActionChip(
+                                      label: const Text('Gemini'),
+                                      onPressed: () => _preset('gemini'),
+                                    ),
+                                    ActionChip(
+                                      label: const Text('本地 Ollama'),
+                                      onPressed: () => _preset('ollama'),
+                                    ),
+                                  ],
                                 ),
-                                ActionChip(
-                                  label: const Text('OpenAI'),
-                                  onPressed: () => _preset('openai'),
+                                const SizedBox(height: 10),
+                                TextField(
+                                  controller: _baseCtrl,
+                                  decoration: const InputDecoration(labelText: 'Base URL'),
                                 ),
-                                ActionChip(
-                                  label: const Text('Claude'),
-                                  onPressed: () => _preset('claude'),
+                                const SizedBox(height: 10),
+                                TextField(
+                                  controller: _keyCtrl,
+                                  obscureText: true,
+                                  decoration: const InputDecoration(labelText: 'API Key'),
                                 ),
-                                ActionChip(
-                                  label: const Text('Gemini'),
-                                  onPressed: () => _preset('gemini'),
+                                const SizedBox(height: 10),
+                                TextField(
+                                  controller: _modelCtrl,
+                                  decoration: const InputDecoration(labelText: '模型名称'),
                                 ),
-                                ActionChip(
-                                  label: const Text('本地 Ollama'),
-                                  onPressed: () => _preset('ollama'),
+                                if (_savedTip != null) ...[
+                                  const SizedBox(height: 12),
+                                  Text(
+                                    _savedTip!,
+                                    style: TextStyle(color: p.markdownAccent, fontSize: 13),
+                                  ),
+                                ],
+                                const SizedBox(height: 16),
+                                FilledButton(
+                                  onPressed: () async {
+                                    final prof = AiProfileModel(
+                                      id: 'default',
+                                      name: _nameCtrl.text.trim().isEmpty
+                                          ? '自定义'
+                                          : _nameCtrl.text.trim(),
+                                      kind: _kind,
+                                      baseUrl: _baseCtrl.text.trim(),
+                                      apiKey: _keyCtrl.text.trim(),
+                                      chatModel: _modelCtrl.text.trim(),
+                                      embeddingModel: '',
+                                      temperature: 0.7,
+                                      maxTokens: 2048,
+                                    );
+                                    await c.saveAiProfiles([prof], prof.id);
+                                    if (mounted) setState(() => _savedTip = '已保存 AI 接口配置');
+                                  },
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: p.titleBarColor,
+                                    foregroundColor: Colors.white,
+                                  ),
+                                  child: const Text('保存配置'),
                                 ),
                               ],
                             ),
-                            const SizedBox(height: 10),
-                            TextField(
-                              controller: _baseCtrl,
-                              decoration: const InputDecoration(labelText: 'Base URL'),
-                            ),
-                            const SizedBox(height: 10),
-                            TextField(
-                              controller: _keyCtrl,
-                              obscureText: true,
-                              decoration: const InputDecoration(labelText: 'API Key'),
-                            ),
-                            const SizedBox(height: 10),
-                            TextField(
-                              controller: _modelCtrl,
-                              decoration: const InputDecoration(labelText: '模型名称'),
-                            ),
-                            if (_savedTip != null) ...[
-                              const SizedBox(height: 12),
-                              Text(_savedTip!, style: TextStyle(color: p.markdownAccent, fontSize: 13)),
-                            ],
-                            const SizedBox(height: 16),
-                            FilledButton(
-                              onPressed: () async {
-                                final prof = AiProfileModel(
-                                  id: 'default',
-                                  name: _nameCtrl.text.trim().isEmpty ? '自定义' : _nameCtrl.text.trim(),
-                                  kind: _kind,
-                                  baseUrl: _baseCtrl.text.trim(),
-                                  apiKey: _keyCtrl.text.trim(),
-                                  chatModel: _modelCtrl.text.trim(),
-                                  embeddingModel: '',
-                                  temperature: 0.7,
-                                  maxTokens: 2048,
-                                );
-                                await c.saveAiProfiles([prof], prof.id);
-                                if (mounted) setState(() => _savedTip = '已保存 AI 接口配置');
-                              },
-                              style: FilledButton.styleFrom(
-                                backgroundColor: p.titleBarColor,
-                                foregroundColor: Colors.white,
-                              ),
-                              child: const Text('保存配置'),
-                            ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 }
@@ -1090,10 +1144,14 @@ class _SettingsNavRow extends StatelessWidget {
                     ),
                   ),
                   Image(
-                    image: SmartisanAssets.imageProvider('list_arrow', isDark: false, scale: 3.0),
-                    width: 22,
-                    height: 26,
-                    color: palette.timeText,
+                    image: SmartisanAssets.imageProvider(
+                      'setting_item_arrow',
+                      isDark: false,
+                      scale: 3.0,
+                    ),
+                    width: 28,
+                    height: 36,
+                    color: palette.isDark ? const Color(0xFF7A7A7A) : null,
                   ),
                 ],
               ),

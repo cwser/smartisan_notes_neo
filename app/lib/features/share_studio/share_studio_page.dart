@@ -10,6 +10,7 @@ import 'package:share_plus/share_plus.dart';
 import '../../bridge/rust_bridge.dart';
 import '../../models/models.dart';
 import '../../state/app_controller.dart';
+import '../../theme/smartisan_assets.dart';
 import '../../theme/smartisan_theme.dart';
 import '../../widgets/smartisan_app_bar.dart';
 
@@ -152,10 +153,23 @@ class _ShareStudioPageState extends State<ShareStudioPage> {
                 tooltip: '返回',
                 onTap: () => Navigator.pop(context),
               ),
-              trailing: SmartisanTitleBarIconButton(
-                isDark: isDark,
-                assetKey: 'btn_share',
-                onTap: _exporting ? () {} : _exportLongImage,
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SmartisanTitleBarIconButton(
+                    isDark: isDark,
+                    assetKey: 'btn_save_pic',
+                    tooltip: '保存长图',
+                    onTap: _exporting ? () {} : _exportLongImage,
+                  ),
+                  const SizedBox(width: 8),
+                  SmartisanTitleBarIconButton(
+                    isDark: isDark,
+                    assetKey: 'btn_share',
+                    tooltip: '分享长图',
+                    onTap: _exporting ? () {} : _exportLongImage,
+                  ),
+                ],
               ),
             ),
             Expanded(
@@ -381,36 +395,97 @@ class _LongImageContent extends StatelessWidget {
           ),
         ));
       } else if (line.startsWith('> ')) {
-        children.add(Container(
-          margin: const EdgeInsets.symmetric(vertical: 6),
-          padding: const EdgeInsets.only(left: 10),
-          decoration: BoxDecoration(
-            border: Border(left: BorderSide(color: palette.cursorColor, width: 2.5)),
-          ),
-          child: Text(
-            line.substring(2),
-            style: TextStyle(color: palette.quoteText, fontSize: 14.5, height: 1.7),
+        children.add(Padding(
+          padding: const EdgeInsets.symmetric(vertical: 5),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 5, right: 8),
+                child: Image(
+                  image: SmartisanAssets.imageProvider(
+                    palette.isDark ? 'quote_sign_dark' : 'quote_sign',
+                    isDark: false,
+                    scale: 3.0,
+                  ),
+                  width: 13,
+                  height: 10,
+                  color: palette.isDark ? const Color(0xFF77716A) : const Color(0x55724F2D),
+                ),
+              ),
+              Expanded(
+                child: Text(
+                  line.substring(2).replaceAll('**', ''),
+                  style: TextStyle(color: palette.quoteText, fontSize: 14.5, height: 1.7),
+                ),
+              ),
+            ],
           ),
         ));
       } else if (line.startsWith('- [x] ') || line.startsWith('- [X] ')) {
         children.add(Padding(
           padding: const EdgeInsets.symmetric(vertical: 3),
-          child: Text(
-            '☑ ${line.substring(6)}',
-            style: TextStyle(
-              color: palette.timeText,
-              fontSize: 15,
-              decoration: TextDecoration.lineThrough,
-              height: 1.65,
-            ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Image(
+                image: SmartisanAssets.imageProvider('todo_checked', isDark: false, scale: 3.0),
+                width: 24,
+                height: 24,
+              ),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Text(
+                  line.substring(6).replaceAll('**', ''),
+                  style: TextStyle(
+                    color: palette.timeText,
+                    fontSize: 15,
+                    decoration: TextDecoration.lineThrough,
+                    decorationColor: palette.timeText,
+                    height: 1.65,
+                  ),
+                ),
+              ),
+            ],
           ),
         ));
       } else if (line.startsWith('- [ ] ')) {
         children.add(Padding(
           padding: const EdgeInsets.symmetric(vertical: 3),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Image(
+                image: SmartisanAssets.imageProvider('todo_unchecked', isDark: false, scale: 3.0),
+                width: 24,
+                height: 24,
+                color: palette.isDark ? const Color(0xFF7B7670) : null,
+              ),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Text(
+                  line.substring(6).replaceAll('**', ''),
+                  style: TextStyle(color: palette.bodyText, fontSize: 15, height: 1.65),
+                ),
+              ),
+            ],
+          ),
+        ));
+      } else if (line.startsWith('- ')) {
+        children.add(Padding(
+          padding: const EdgeInsets.symmetric(vertical: 2),
           child: Text(
-            '☐ ${line.substring(6)}',
-            style: TextStyle(color: palette.bodyText, fontSize: 15, height: 1.65),
+            '•  ${line.substring(2).replaceAll('**', '')}',
+            style: TextStyle(color: palette.bodyText, fontSize: 15.5, height: 1.75),
+          ),
+        ));
+      } else if (line.startsWith('[居中] ')) {
+        children.add(Padding(
+          padding: const EdgeInsets.symmetric(vertical: 3),
+          child: Text(
+            line.substring(5).replaceAll('**', ''),
+            textAlign: TextAlign.center,
+            style: TextStyle(color: palette.bodyText, fontSize: 15.5, height: 1.75),
           ),
         ));
       } else if (line.trim().isEmpty) {
