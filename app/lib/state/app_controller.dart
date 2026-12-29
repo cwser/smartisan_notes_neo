@@ -6,30 +6,31 @@ import '../bridge/rust_bridge.dart';
 import '../models/models.dart';
 import '../theme/smartisan_theme.dart';
 
-enum ActiveScopeKind { all, starred, locked, trash, folder, tag }
+enum ActiveScopeKind { all, starred, locked, trash, folder }
 
-class AppController extends ChangeNotifier {
+class AppController {
   final RustCore _core = RustCore.instance;
 
-  bool ready = false;
-  bool loading = false;
-  bool syncing = false;
-  String? lastSyncBanner;
+  final ValueNotifier<bool> readyNotifier = ValueNotifier(false);
+  final ValueNotifier<int> themeRevision = ValueNotifier(0);
+  final ValueNotifier<int> listRevision = ValueNotifier(0);
+  final ValueNotifier<bool> syncingNotifier = ValueNotifier(false);
+  final ValueNotifier<String?> syncBannerNotifier = ValueNotifier(null);
+  final ValueNotifier<String?> selectedNoteIdNotifier = ValueNotifier(null);
 
-  PaperStyle appPaperStyle = PaperStyle.classic;
+  AppThemePreference themePref = AppThemePreference.light;
+  PaperStyle lightPaperStyle = PaperStyle.classic;
+  EditorFormatMode defaultFormatMode = EditorFormatMode.richText;
   double fontScale = 1.0;
-  bool showPaperLines = true;
-  String shareFooterText = '发自锤子便签 Neo';
+  String shareFooterText = '由锤子便签发送';
   bool showShareFooter = true;
 
   ActiveScopeKind scopeKind = ActiveScopeKind.all;
   String? activeFolderId;
-  String? activeTag;
   String sortBy = 'manual';
 
   StatsCounts stats = const StatsCounts(all: 0, starred: 0, locked: 0, trash: 0);
   List<FolderModel> folders = const [];
-  List<TagCountModel> tags = const [];
   List<NoteSummaryModel> notes = const [];
   List<SearchHitModel> searchHits = const [];
   String searchQuery = '';
@@ -50,13 +51,30 @@ class AppController extends ChangeNotifier {
   List<AiProfileModel> aiProfiles = const [];
   String activeAiProfileId = 'default';
 
-  String? selectedNoteId;
   String? _sessionVaultPassphrase;
   Timer? _syncDebounce;
   Timer? _searchDebounce;
 
-  SmartisanPalette get palette => SmartisanPalette.forPaper(appPaperStyle);
   String? get sessionVaultPassphrase => _sessionVaultPassphrase;
+  bool get hasAiConfigured => activeAiProfile.apiKey.trim().isNotEmpty ||
+      activeAiProfile.baseUrl.contains('127.0.0.1') ||
+      activeAiProfile.baseUrl.contains('localhost');
+
+  bool isDarkForBrightness(Brightness platformBrightness) {
+    switch (themePref) {
+      case AppThemePreference.light:
+        return false;
+      case AppThemePreference.dark:
+        return true;
+      case AppThemePreference.system:
+        return platformBrightness == Brightness.dark;
+    }
+  }
+
+  SmartisanPalette paletteFor(BuildContext context) {
+    final dark = isDarkForBrightness(MediaQuery.platformBrightnessOf(context));
+    return SmartisanPalette.resolve(isDark: dark, paperStyle: lightPaperStyle);
+  }
 
   String get currentScopeTitle {
     switch (scopeKind) {
@@ -65,11 +83,9 @@ class AppController extends ChangeNotifier {
       case ActiveScopeKind.starred:
         return '星标便签';
       case ActiveScopeKind.locked:
-        return '加密保险箱';
+        return '私密便签';
       case ActiveScopeKind.trash:
         return '回收站';
-      case ActiveScopeKind.tag:
-        return '#${activeTag ?? ''}';
       case ActiveScopeKind.folder:
         final f = folders.where((e) => e.id == activeFolderId).firstOrNull;
         return f?.name ?? '文件夹';
@@ -80,24 +96,29 @@ class AppController extends ChangeNotifier {
     await _core.init(overrideDataDir: overrideDataDir);
     await _loadPreferences();
     await refreshAll();
-    ready = true;
-    notifyListeners();
+    readyNotifier.value = true;
     if (syncConfig.enabled && syncConfig.username.isNotEmpty) {
       unawaited(triggerSync(silent: true));
     }
   }
 
   Future<void> _loadPreferences() async {
+    final themeStr = await _core.getSetting('theme_pref');
+    if (themeStr != null) themePref = AppThemePreference.fromApi(themeStr);
+
     final styleStr = await _core.getSetting('app_paper_style');
-    if (styleStr != null) appPaperStyle = PaperStyle.fromApi(styleStr);
+    if (styleStr != null) {
+      final parsed = PaperStyle.fromApi(styleStr);
+      if (!parsed.isDark) lightPaperStyle = parsed;
+    }
+
+    final fmtStr = await _core.getSetting('default_format_mode');
+    if (fmtStr != null) defaultFormatMode = EditorFormatMode.fromApi(fmtStr);
 
     final scaleStr = await _core.getSetting('font_scale');
     if (scaleStr != null) {
       fontScale = (double.tryParse(scaleStr) ?? 1.0).clamp(0.85, 1.35);
     }
-
-    final linesStr = await _core.getSetting('show_paper_lines');
-    if (linesStr != null) showPaperLines = linesStr != 'false';
 
     final footerStr = await _core.getSetting('share_footer_text');
     if (footerStr != null && footerStr.isNotEmpty) shareFooterText = footerStr;
@@ -112,31 +133,34 @@ class AppController extends ChangeNotifier {
     final ai = await _core.getAiProfiles();
     aiProfiles = ai.profiles;
     activeAiProfileId = ai.activeId;
+    themeRevision.value++;
   }
 
   Future<void> refreshAll() async {
-    loading = true;
-    notifyListeners();
-    try {
-      final results = await Future.wait([
-        _core.statsCounts(),
-        _core.listFolders(),
-        _core.listTags(),
-        _core.getSyncStatus(),
-        _fetchFilteredNotes(),
-      ]);
-      stats = results[0] as StatsCounts;
-      folders = results[1] as List<FolderModel>;
-      tags = results[2] as List<TagCountModel>;
-      syncStatus = results[3] as SyncStatusModel;
-      notes = results[4] as List<NoteSummaryModel>;
-      if (selectedNoteId == null && notes.isNotEmpty) {
-        selectedNoteId = notes.first.id;
-      }
-    } finally {
-      loading = false;
-      notifyListeners();
+    final results = await Future.wait([
+      _core.statsCounts(),
+      _core.listFolders(),
+      _core.getSyncStatus(),
+      _fetchFilteredNotes(),
+    ]);
+    stats = results[0] as StatsCounts;
+    folders = results[1] as List<FolderModel>;
+    syncStatus = results[2] as SyncStatusModel;
+    notes = results[3] as List<NoteSummaryModel>;
+
+    final hashes = notes
+        .map((n) => n.firstImageHash)
+        .whereType<String>()
+        .where((h) => _core.cachedAttachmentPath(h) == null)
+        .toSet();
+    if (hashes.isNotEmpty) {
+      await Future.wait(hashes.map(_core.getAttachmentPath));
     }
+
+    if (selectedNoteIdNotifier.value == null && notes.isNotEmpty) {
+      selectedNoteIdNotifier.value = notes.first.id;
+    }
+    listRevision.value++;
   }
 
   Future<List<NoteSummaryModel>> _fetchFilteredNotes() {
@@ -145,19 +169,13 @@ class AppController extends ChangeNotifier {
       starredOnly: scopeKind == ActiveScopeKind.starred,
       lockedOnly: scopeKind == ActiveScopeKind.locked,
       trashOnly: scopeKind == ActiveScopeKind.trash,
-      tag: scopeKind == ActiveScopeKind.tag ? activeTag : null,
       sortBy: sortBy,
     );
   }
 
-  Future<void> selectScope(
-    ActiveScopeKind kind, {
-    String? folderId,
-    String? tag,
-  }) async {
+  Future<void> selectScope(ActiveScopeKind kind, {String? folderId}) async {
     scopeKind = kind;
     activeFolderId = folderId;
-    activeTag = tag;
     searchQuery = '';
     searchHits = const [];
     await refreshAll();
@@ -169,22 +187,37 @@ class AppController extends ChangeNotifier {
     await refreshAll();
   }
 
-  Future<void> setAppPaperStyle(PaperStyle style) async {
-    appPaperStyle = style;
+  Future<void> toggleSortOrder() async {
+    final next = switch (sortBy) {
+      'manual' => 'updated_desc',
+      'updated_desc' => 'created_desc',
+      _ => 'manual',
+    };
+    await setSortBy(next);
+  }
+
+  Future<void> setThemePreference(AppThemePreference pref) async {
+    themePref = pref;
+    await _core.setSetting('theme_pref', pref.name);
+    themeRevision.value++;
+  }
+
+  Future<void> setLightPaperStyle(PaperStyle style) async {
+    lightPaperStyle = style;
     await _core.setSetting('app_paper_style', style.apiName);
-    notifyListeners();
+    themeRevision.value++;
+  }
+
+  Future<void> setDefaultFormatMode(EditorFormatMode mode) async {
+    defaultFormatMode = mode;
+    await _core.setSetting('default_format_mode', mode.name);
+    themeRevision.value++;
   }
 
   Future<void> setFontScale(double value) async {
     fontScale = value.clamp(0.85, 1.35);
     await _core.setSetting('font_scale', fontScale.toStringAsFixed(2));
-    notifyListeners();
-  }
-
-  Future<void> setShowPaperLines(bool show) async {
-    showPaperLines = show;
-    await _core.setSetting('show_paper_lines', show ? 'true' : 'false');
-    notifyListeners();
+    themeRevision.value++;
   }
 
   Future<void> setShareFooter({String? text, bool? show}) async {
@@ -196,7 +229,7 @@ class AppController extends ChangeNotifier {
       showShareFooter = show;
       await _core.setSetting('show_share_footer', show ? 'true' : 'false');
     }
-    notifyListeners();
+    themeRevision.value++;
   }
 
   void updateSearchQuery(String q) {
@@ -204,14 +237,14 @@ class AppController extends ChangeNotifier {
     _searchDebounce?.cancel();
     if (q.trim().isEmpty) {
       searchHits = const [];
-      notifyListeners();
+      listRevision.value++;
       return;
     }
-    _searchDebounce = Timer(const Duration(milliseconds: 110), () async {
+    _searchDebounce = Timer(const Duration(milliseconds: 90), () async {
       final hits = await _core.searchNotes(q.trim());
       if (searchQuery == q) {
         searchHits = hits;
-        notifyListeners();
+        listRevision.value++;
       }
     });
   }
@@ -219,7 +252,10 @@ class AppController extends ChangeNotifier {
   Future<NoteDetailModel> createNewNote({String initialContent = ''}) async {
     final folderId = scopeKind == ActiveScopeKind.folder ? activeFolderId : null;
     final note = await _core.createNote(folderId: folderId, content: initialContent);
-    selectedNoteId = note.id;
+    if (lightPaperStyle != PaperStyle.classic) {
+      await _core.updateNote(note.id, paperStyle: lightPaperStyle);
+    }
+    selectedNoteIdNotifier.value = note.id;
     await refreshAll();
     scheduleAutoSync();
     return note;
@@ -239,7 +275,9 @@ class AppController extends ChangeNotifier {
 
   Future<void> softDeleteNote(String id) async {
     await _core.softDeleteNote(id);
-    if (selectedNoteId == id) selectedNoteId = null;
+    if (selectedNoteIdNotifier.value == id) {
+      selectedNoteIdNotifier.value = null;
+    }
     await refreshAll();
     scheduleAutoSync();
   }
@@ -255,6 +293,14 @@ class AppController extends ChangeNotifier {
     await refreshAll();
   }
 
+  Future<void> emptyTrash() async {
+    final trashNotes = await _core.listNotes(trashOnly: true, sortBy: 'updated_desc');
+    for (final n in trashNotes) {
+      await _core.purgeNote(n.id);
+    }
+    await refreshAll();
+  }
+
   Future<void> reorderNotes(int oldIndex, int newIndex) async {
     if (sortBy != 'manual') {
       sortBy = 'manual';
@@ -264,7 +310,7 @@ class AppController extends ChangeNotifier {
     final item = list.removeAt(oldIndex);
     list.insert(newIndex, item);
     notes = list;
-    notifyListeners();
+    listRevision.value++;
     await _core.reorderNotes(list.map((e) => e.id).toList());
     scheduleAutoSync();
   }
@@ -294,13 +340,12 @@ class AppController extends ChangeNotifier {
 
   void setSessionVaultPassphrase(String? pass) {
     _sessionVaultPassphrase = pass;
-    notifyListeners();
   }
 
   Future<void> saveSyncConfig(SyncConfigModel config) async {
     syncConfig = config;
     await _core.saveSyncConfig(config);
-    notifyListeners();
+    listRevision.value++;
   }
 
   Future<String> testSyncConnection(SyncConfigModel config) {
@@ -316,28 +361,31 @@ class AppController extends ChangeNotifier {
   }
 
   Future<SyncReportModel?> triggerSync({bool silent = false}) async {
-    if (syncing) return null;
-    syncing = true;
-    if (!silent) lastSyncBanner = '正在与坚果云增量同步…';
-    notifyListeners();
+    if (!syncConfig.enabled || syncConfig.username.isEmpty) {
+      if (!silent) {
+        syncBannerNotifier.value = '尚未配置坚果云 WebDAV，可在设置中绑定';
+      }
+      return null;
+    }
+    if (syncingNotifier.value) return null;
+    syncingNotifier.value = true;
+    if (!silent) syncBannerNotifier.value = '正在与坚果云同步…';
     try {
       final report = await _core.runSync();
       if (report.skippedNoChange) {
-        lastSyncBanner = '已是最新（零流量校验）';
+        syncBannerNotifier.value = '已是最新';
       } else {
-        lastSyncBanner =
-            '同步完成：上传 ${report.pushed} · 拉取 ${report.pulled}${report.merged > 0 ? ' · 智能合并 ${report.merged}' : ''}${report.conflicts > 0 ? ' · 冲突副本 ${report.conflicts}' : ''}';
+        syncBannerNotifier.value =
+            '同步完成：上传 ${report.pushed} · 拉取 ${report.pulled}${report.conflicts > 0 ? ' · 冲突副本 ${report.conflicts}' : ''}';
       }
       await refreshAll();
       return report;
     } catch (e) {
-      lastSyncBanner = '同步失败：$e';
-      notifyListeners();
+      syncBannerNotifier.value = '同步失败：$e';
       if (!silent) rethrow;
       return null;
     } finally {
-      syncing = false;
-      notifyListeners();
+      syncingNotifier.value = false;
     }
   }
 
@@ -345,7 +393,7 @@ class AppController extends ChangeNotifier {
     aiProfiles = profiles;
     activeAiProfileId = activeId;
     await _core.saveAiProfiles(profiles, activeId);
-    notifyListeners();
+    listRevision.value++;
   }
 
   AiProfileModel get activeAiProfile {
@@ -354,10 +402,14 @@ class AppController extends ChangeNotifier {
         AiProfileModel.fromJson(const {});
   }
 
-  @override
   void dispose() {
     _syncDebounce?.cancel();
     _searchDebounce?.cancel();
-    super.dispose();
+    readyNotifier.dispose();
+    themeRevision.dispose();
+    listRevision.dispose();
+    syncingNotifier.dispose();
+    syncBannerNotifier.dispose();
+    selectedNoteIdNotifier.dispose();
   }
 }

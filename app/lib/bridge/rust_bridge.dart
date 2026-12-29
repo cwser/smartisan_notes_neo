@@ -47,23 +47,56 @@ DynamicLibrary _openRustLib() {
   throw UnsupportedError('Unsupported platform: ${Platform.operatingSystem}');
 }
 
-String _invokeNativeCallSync(String method, String payloadJson) {
+void _rustWorkerEntry(SendPort mainPort) {
   final lib = _openRustLib();
+  final initFn = lib.lookupFunction<_InitNative, _InitDart>('sn_init');
   final callFn = lib.lookupFunction<_CallNative, _CallDart>('sn_call');
   final freeFn = lib.lookupFunction<_FreeNative, _FreeDart>('sn_free_string');
-  final mPtr = method.toNativeUtf8();
-  final pPtr = payloadJson.toNativeUtf8();
-  try {
-    final resPtr = callFn(mPtr, pPtr);
-    try {
-      return resPtr.toDartString();
-    } finally {
-      freeFn(resPtr);
+
+  final workerReceive = ReceivePort();
+  mainPort.send(workerReceive.sendPort);
+
+  workerReceive.listen((dynamic message) {
+    if (message is! List<Object?>) return;
+    final id = message[0] as int;
+    final kind = message[1] as String;
+
+    if (kind == 'init') {
+      final dir = message[2] as String;
+      final dirPtr = dir.toNativeUtf8();
+      try {
+        final resPtr = initFn(dirPtr);
+        try {
+          mainPort.send([id, resPtr.toDartString()]);
+        } finally {
+          freeFn(resPtr);
+        }
+      } catch (e) {
+        mainPort.send([id, jsonEncode({'ok': false, 'error': e.toString()})]);
+      } finally {
+        calloc.free(dirPtr);
+      }
+      return;
     }
-  } finally {
-    calloc.free(mPtr);
-    calloc.free(pPtr);
-  }
+
+    final method = message[2] as String;
+    final payloadJson = message[3] as String;
+    final mPtr = method.toNativeUtf8();
+    final pPtr = payloadJson.toNativeUtf8();
+    try {
+      final resPtr = callFn(mPtr, pPtr);
+      try {
+        mainPort.send([id, resPtr.toDartString()]);
+      } finally {
+        freeFn(resPtr);
+      }
+    } catch (e) {
+      mainPort.send([id, jsonEncode({'ok': false, 'error': e.toString()})]);
+    } finally {
+      calloc.free(mPtr);
+      calloc.free(pPtr);
+    }
+  });
 }
 
 class RustStreamHandle {
@@ -82,43 +115,73 @@ class RustCore {
   static final RustCore instance = RustCore._();
 
   bool _initialized = false;
-  late final DynamicLibrary _lib;
-  late final _InitDart _initFn;
+  late final DynamicLibrary _mainLib;
   late final _StreamStartDart _streamStartFn;
   late final _StreamCancelDart _streamCancelFn;
   late final _FreeDart _freeFn;
 
+  SendPort? _workerPort;
+  ReceivePort? _mainReceive;
+  final Map<int, Completer<String>> _pending = {};
+  final Map<String, String> _attachmentPathCache = {};
+  int _nextReqId = 1;
+
   Future<void> init({String? overrideDataDir}) async {
     if (_initialized) return;
-    _lib = _openRustLib();
-    _initFn = _lib.lookupFunction<_InitNative, _InitDart>('sn_init');
-    _streamStartFn = _lib.lookupFunction<_StreamStartNative, _StreamStartDart>('sn_stream_start');
+
+    _mainLib = _openRustLib();
+    _streamStartFn = _mainLib.lookupFunction<_StreamStartNative, _StreamStartDart>('sn_stream_start');
     _streamCancelFn =
-        _lib.lookupFunction<_StreamCancelNative, _StreamCancelDart>('sn_stream_cancel');
-    _freeFn = _lib.lookupFunction<_FreeNative, _FreeDart>('sn_free_string');
+        _mainLib.lookupFunction<_StreamCancelNative, _StreamCancelDart>('sn_stream_cancel');
+    _freeFn = _mainLib.lookupFunction<_FreeNative, _FreeDart>('sn_free_string');
+
+    final readyCompleter = Completer<SendPort>();
+    _mainReceive = ReceivePort();
+    _mainReceive!.listen((dynamic message) {
+      if (message is SendPort) {
+        if (!readyCompleter.isCompleted) readyCompleter.complete(message);
+        return;
+      }
+      if (message is List<Object?> && message.length == 2) {
+        final id = message[0] as int;
+        final raw = message[1] as String;
+        final c = _pending.remove(id);
+        c?.complete(raw);
+      }
+    });
+
+    await Isolate.spawn(_rustWorkerEntry, _mainReceive!.sendPort, debugName: 'SmartisanRustWorker');
+    _workerPort = await readyCompleter.future;
 
     final dataDir = overrideDataDir ??
         '${(await getApplicationDocumentsDirectory()).path}/smartisan_notes_neo';
-    final dirPtr = dataDir.toNativeUtf8();
-    try {
-      final resPtr = _initFn(dirPtr);
-      try {
-        final decoded = jsonDecode(resPtr.toDartString()) as Map<String, dynamic>;
-        if (decoded['ok'] != true) {
-          throw StateError(decoded['error']?.toString() ?? 'Rust core init failed');
-        }
-      } finally {
-        _freeFn(resPtr);
-      }
-    } finally {
-      calloc.free(dirPtr);
+    final raw = await _sendToWorker('init', dataDir, '');
+    final decoded = jsonDecode(raw) as Map<String, dynamic>;
+    if (decoded['ok'] != true) {
+      throw StateError(decoded['error']?.toString() ?? 'Rust core init failed');
     }
     _initialized = true;
   }
 
+  Future<String> _sendToWorker(String kind, String arg1, String arg2) {
+    final port = _workerPort;
+    if (port == null) {
+      throw StateError('Rust worker not ready');
+    }
+    final id = _nextReqId++;
+    final completer = Completer<String>();
+    _pending[id] = completer;
+    if (kind == 'init') {
+      port.send([id, 'init', arg1]);
+    } else {
+      port.send([id, 'call', arg1, arg2]);
+    }
+    return completer.future;
+  }
+
   Future<dynamic> call(String method, [Map<String, dynamic>? payload]) async {
-    final encoded = jsonEncode(payload ?? const {});
-    final raw = await Isolate.run(() => _invokeNativeCallSync(method, encoded));
+    final encoded = payload == null ? '{}' : jsonEncode(payload);
+    final raw = await _sendToWorker('call', method, encoded);
     final decoded = jsonDecode(raw) as Map<String, dynamic>;
     if (decoded['ok'] != true) {
       throw StateError(decoded['error']?.toString() ?? 'Unknown core error');
@@ -180,6 +243,20 @@ class RustCore {
         closeResources();
       },
     );
+  }
+
+  String? cachedAttachmentPath(String sha256) => _attachmentPathCache[sha256];
+
+  Future<String?> getAttachmentPath(String sha256) async {
+    final cached = _attachmentPathCache[sha256];
+    if (cached != null) return cached;
+    final data = await call('attachments.path', {'sha256': sha256}) as Map<String, dynamic>;
+    if (data['exists'] == true) {
+      final path = data['path'] as String;
+      _attachmentPathCache[sha256] = path;
+      return path;
+    }
+    return null;
   }
 
   Future<StatsCounts> statsCounts() async {
@@ -278,16 +355,6 @@ class RustCore {
     return data.map((e) => SearchHitModel.fromJson(e as Map<String, dynamic>)).toList();
   }
 
-  Future<List<TagCountModel>> listTags() async {
-    final data = await call('tags.list') as List<dynamic>;
-    return data.map((e) => TagCountModel.fromJson(e as Map<String, dynamic>)).toList();
-  }
-
-  Future<List<NoteSummaryModel>> getBacklinks(String title) async {
-    final data = await call('notes.backlinks', {'title': title}) as List<dynamic>;
-    return data.map((e) => NoteSummaryModel.fromJson(e as Map<String, dynamic>)).toList();
-  }
-
   Future<List<NoteVersionModel>> listVersions(String noteId) async {
     final data = await call('notes.versions', {'id': noteId}) as List<dynamic>;
     return data.map((e) => NoteVersionModel.fromJson(e as Map<String, dynamic>)).toList();
@@ -359,15 +426,13 @@ class RustCore {
       'base64': base64Encode(bytes),
       'mime_type': mimeType,
     }) as Map<String, dynamic>;
-    return data;
-  }
-
-  Future<String?> getAttachmentPath(String sha256) async {
-    final data = await call('attachments.path', {'sha256': sha256}) as Map<String, dynamic>;
-    if (data['exists'] == true) {
-      return data['path'] as String;
+    final meta = data['meta'] as Map<String, dynamic>?;
+    final path = data['path'] as String?;
+    if (meta != null && path != null) {
+      final hash = meta['sha256'] as String?;
+      if (hash != null) _attachmentPathCache[hash] = path;
     }
-    return null;
+    return data;
   }
 
   Future<String?> getSetting(String key) async {
@@ -416,9 +481,5 @@ class RustCore {
       'profiles': profiles.map((p) => p.toJson()).toList(),
       'active_id': activeId,
     });
-  }
-
-  Future<Map<String, dynamic>> indexRag() async {
-    return await call('ai.index_rag') as Map<String, dynamic>;
   }
 }

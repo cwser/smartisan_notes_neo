@@ -5,10 +5,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use anyhow::{Result, anyhow};
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
-use core_ai::{
-    AiChatMessage, AiProfile, AiWriteAction, hybrid_retrieve, index_all_notes, stream_ai_write,
-    stream_chat, stream_rag_answer,
-};
+use core_ai::{AiChatMessage, AiProfile, AiWriteAction, stream_ai_write, stream_chat};
 use core_crypto::{create_passphrase_verifier, verify_passphrase};
 use core_domain::{
     NoteFilter, PaperStyle, SyncStatus, compute_line_diff, to_markdown_document,
@@ -469,20 +466,6 @@ fn dispatch_call(app: &AppRuntime, method: &str, p: Value) -> Result<Value> {
             store.set_setting("ai_active_profile_id", active_id)?;
             Ok(json!({ "ok": true }))
         }
-        "ai.index_rag" => {
-            let profile = active_ai_profile(store, p.get("profile"))?;
-            let stats = app.rt.block_on(index_all_notes(store, &profile))?;
-            Ok(serde_json::to_value(stats)?)
-        }
-        "ai.retrieve_rag" => {
-            let query = req_str(&p, "query")?;
-            let top_k = p.get("top_k").and_then(|v| v.as_u64()).unwrap_or(5) as usize;
-            let profile = active_ai_profile(store, p.get("profile"))?;
-            let hits = app
-                .rt
-                .block_on(hybrid_retrieve(store, &profile, &query, top_k))?;
-            Ok(serde_json::to_value(hits)?)
-        }
         _ => Err(anyhow!("Unknown FFI method: {method}")),
     }
 }
@@ -522,20 +505,6 @@ async fn run_stream(
             let _ = forward_task.await;
             let diff = compute_line_diff(&wp.selected_text, &full);
             emit_event(cb, json!({ "type": "done", "full_text": full, "diff": diff }));
-        }
-        "ai.stream_rag" => {
-            #[derive(Deserialize)]
-            struct RagPayload {
-                question: String,
-                #[serde(default)]
-                history: Vec<AiChatMessage>,
-            }
-            let rp: RagPayload = serde_json::from_value(p)?;
-            let (answer, citations) =
-                stream_rag_answer(&app.store, &profile, &rp.question, &rp.history, tx).await?;
-            let _ = forward_task.await;
-            emit_event(cb, json!({ "type": "citations", "items": citations }));
-            emit_event(cb, json!({ "type": "done", "full_text": answer }));
         }
         "ai.stream_chat" => {
             let messages: Vec<AiChatMessage> = serde_json::from_value(
@@ -599,6 +568,6 @@ mod tests {
         let res = sn_call(m.as_ptr(), p.as_ptr());
         let res_str = unsafe { CStr::from_ptr(res) }.to_str().unwrap().to_string();
         sn_free_string(res);
-        assert!(res_str.contains("欢迎来到锤子便签 Neo"));
+        assert!(res_str.contains("欢迎使用锤子便签"));
     }
 }

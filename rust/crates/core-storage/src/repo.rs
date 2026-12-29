@@ -92,7 +92,7 @@ impl NoteStore {
 
         let mut welcome = self.create_note(
             Some(work.id.clone()),
-            "# 欢迎来到锤子便签 Neo\n\n> 「天生骄傲，纸墨如初。」\n\n这是一枚**纯本地、零广告、120Hz 拟物手感**的新一代私人便签。所有数据 100% 归你所有，并支持通过坚果云 WebDAV 端到端加密增量同步。\n\n## 核心亮点\n- [x] 1:1 复刻经典暖米黄信纸、木纹顶栏、回形针置顶与物理拖拽动效\n- [x] 所见即所得 Markdown、双向链接 [[快捷键与写作技巧]] 与 `#标签` 组织\n- [x] 毫秒级中文分词 + 拼音模糊检索（试试搜 `czbq`）\n- [ ] 在设置中绑定你的坚果云 WebDAV 账号开启多端增量同步\n- [ ] 在 AI 助手中填入 DeepSeek / OpenAI / 本地 Ollama 接口体验划词润色与私密 RAG\n\n#欢迎 #锤子便签 #效率",
+            "欢迎使用锤子便签\n\n不要因为走得太远，就忘了当初为什么出发。\n\n纯本地存储，零广告，无登录干扰。\n下拉列表即可通过坚果云 WebDAV 多端增量同步，写作时点击右上角即可自由接入自己的 AI 模型。",
         )?;
         welcome.is_pinned = true;
         welcome.is_starred = true;
@@ -100,14 +100,14 @@ impl NoteStore {
 
         let mut tips = self.create_note(
             Some(work.id),
-            "# 快捷键与写作技巧\n\n在编辑器中，你可以使用顶部或键盘上方的**橄榄绿格式条**快速排版，也支持直接输入标准 Markdown：\n\n- 输入 `- [ ] ` 自动变成可点击的互动待办清单\n- 输入 `> ` 开启经典焦糖色引用条\n- 输入 `[[` 联想链接到其他便签（例如 [[欢迎来到锤子便签 Neo]]）\n- 输入 `#标签` 自动归类到标签树\n- 点击右上角「分享长图」一键生成 3x 超清锤子经典信纸长图或智能九宫格！\n\n```rust\n// 底层核心完全由 Rust 驱动：SQLite WAL + FTS5 + XChaCha20-Poly1305\nfn craft_with_pride() -> &'static str {\n    \"Zero Ads. Pure Local. Built to Last.\"\n}\n```\n\n#指南 #Markdown",
+            "排版与快捷手势说明\n\n- [x] 长按便签卡片可上下拖拽排序\n- [x] 向右滑动卡片快速删除或恢复\n- [x] 点击顶部标题栏切换或新建文件夹\n- [ ] 在设置中配置坚果云 WebDAV 开启同步\n- [ ] 在设置中填入自己的 AI 接口开启写作助手",
         )?;
         tips.paper_style = PaperStyle::Warm;
         self.update_note(&tips, true)?;
 
         let mut life_note = self.create_note(
             Some(life.id),
-            "# 本周必做清单\n\n- [x] 整理桌面与数字工作区\n- [ ] 读完《设计心理学》第三章\n- [ ] 周末去公园散步拍一组胶片感照片\n- [ ] 用 AI 问答回顾本月的读书摘录\n\n> 慢下来，把每一个闪念认真安放在纸页上。\n\n#生活 #清单",
+            "周末购物与阅读清单\n\n- [x] 挂耳咖啡豆一包\n- [ ] 《设计心理学》第三章\n- [ ] 给阳台的绿植换盆",
         )?;
         life_note.paper_style = PaperStyle::Vintage;
         self.update_note(&life_note, true)?;
@@ -1094,17 +1094,11 @@ mod tests {
         let notes = store.list_notes(&NoteFilter::default()).unwrap();
         assert!(notes.len() >= 3);
 
-        // Chinese + Pinyin search
         let hits_cn = store.search_notes("锤子", 10).unwrap();
         assert!(!hits_cn.is_empty());
         let hits_py = store.search_notes("czbq", 10).unwrap();
         assert!(!hits_py.is_empty());
 
-        // Backlinks check
-        let backlinks = store.get_backlinks("快捷键与写作技巧").unwrap();
-        assert!(!backlinks.is_empty());
-
-        // Lock & unlock note E2EE
         let target_id = notes[0].id.clone();
         let locked = store.lock_note(&target_id, "secret-123").unwrap();
         assert!(locked.is_locked);

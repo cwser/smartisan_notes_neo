@@ -1,5 +1,5 @@
 name: smartisan_notes_neo
-description: Local-first skeuomorphic notes app inspired by Smartisan Notes with Rust Core, Nutstore WebDAV sync, and BYOK AI RAG.
+description: Local-first skeuomorphic notes app faithfully rebuilding Smartisan Notes with Rust Core, Nutstore WebDAV sync, and BYOK AI writing assist.
 publish_to: 'none'
 version: 1.0.0+1
 
@@ -21,11 +21,13 @@ dependencies:
 dev_dependencies:
   flutter_test:
     sdk: flutter
+  integration_test:
+    sdk: flutter
   flutter_lints: ^5.0.0
 
 flutter:
   uses-material-design: true
   assets:
-    - assets/smartisan/
-  shaders:
-    - shaders/paper_grain.frag
+    - assets/smartisan/light/
+    - assets/smartisan/dark/
+    - assets/smartisan/trash_anim/

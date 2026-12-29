@@ -1,297 +1,235 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
 
 import '../../models/models.dart';
 import '../../state/app_controller.dart';
+import '../../theme/smartisan_assets.dart';
 import '../../theme/smartisan_theme.dart';
-import '../../widgets/smartisan_icons.dart';
 
-class FolderPopoverPanel extends StatelessWidget {
+class FolderPopoverPanel extends StatefulWidget {
   const FolderPopoverPanel({
     super.key,
     required this.controller,
+    required this.palette,
+    required this.animation,
     required this.onClose,
     required this.onCreateFolder,
     required this.onRenameFolder,
+    required this.onDeleteFolder,
   });
 
   final AppController controller;
+  final SmartisanPalette palette;
+  final Animation<double> animation;
   final VoidCallback onClose;
   final VoidCallback onCreateFolder;
   final ValueChanged<FolderModel> onRenameFolder;
+  final ValueChanged<FolderModel> onDeleteFolder;
+
+  @override
+  State<FolderPopoverPanel> createState() => _FolderPopoverPanelState();
+}
+
+class _FolderPopoverPanelState extends State<FolderPopoverPanel> {
+  bool _editMode = false;
 
   @override
   Widget build(BuildContext context) {
-    final p = controller.palette;
-    final topOffset = MediaQuery.paddingOf(context).top + SmartisanMetrics.titleBarHeight + 2;
+    final c = widget.controller;
+    final p = widget.palette;
+    final isDark = p.isDark;
+    final topOffset = MediaQuery.paddingOf(context).top + SmartisanMetrics.titleBarHeight - 8;
+
+    final syncText = c.syncStatus.lastSyncedAt == null
+        ? '纯本地存储'
+        : '上次同步 ${DateFormat('MM-dd HH:mm').format(c.syncStatus.lastSyncedAt!.toLocal())}';
+
+    final curved = CurvedAnimation(
+      parent: widget.animation,
+      curve: SmartisanMotion.decelerateQuint,
+      reverseCurve: Curves.easeInCubic,
+    );
 
     return Stack(
       children: [
-        GestureDetector(
-          onTap: onClose,
-          child: Container(
-            color: Colors.black.withValues(alpha: p.isDark ? 0.54 : 0.28),
+        FadeTransition(
+          opacity: curved,
+          child: GestureDetector(
+            onTap: widget.onClose,
+            child: ColoredBox(
+              color: Colors.black.withValues(alpha: isDark ? 0.50 : 0.28),
+              child: const SizedBox.expand(),
+            ),
           ),
         ),
         Positioned(
           top: topOffset,
-          left: 20,
-          right: 20,
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 360, maxHeight: 520),
-              child: Material(
-                color: Colors.transparent,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    CustomPaint(
-                      size: const Size(20, 10),
-                      painter: _TrianglePainter(
-                        fill: p.surfaceElevated,
-                        stroke: p.dividerDark,
-                      ),
+          left: 16,
+          right: 16,
+          child: FadeTransition(
+            opacity: Tween<double>(begin: 0.35, end: 1.0).animate(curved),
+            child: SlideTransition(
+              position: Tween<Offset>(
+                begin: const Offset(0, -0.06),
+                end: Offset.zero,
+              ).animate(curved),
+              child: ScaleTransition(
+                scale: Tween<double>(begin: 0.96, end: 1.0).animate(curved),
+                alignment: Alignment.topCenter,
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      minWidth: 220,
+                      minHeight: 150,
+                      maxWidth: 344,
+                      maxHeight: 456,
                     ),
-                    Flexible(
+                    child: Material(
+                      color: Colors.transparent,
                       child: Container(
+                        padding: isDark
+                            ? EdgeInsets.zero
+                            : const EdgeInsets.fromLTRB(24, 17, 24, 27),
                         decoration: BoxDecoration(
-                          color: p.surfaceElevated,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: p.dividerDark, width: 1),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: p.isDark ? 0.55 : 0.22),
-                              blurRadius: 24,
-                              offset: const Offset(0, 10),
-                            ),
-                          ],
+                          image: isDark
+                              ? null
+                              : SmartisanAssets.ninePatchDecoration(
+                                  'popup_window_bg',
+                                  isDark: false,
+                                  scale: 3.0,
+                                ),
+                          color: isDark ? const Color(0xFF262426) : null,
+                          borderRadius: isDark ? BorderRadius.circular(10) : null,
+                          border: isDark ? Border.all(color: const Color(0xFF3A373A)) : null,
                         ),
                         child: ClipRRect(
-                          borderRadius: BorderRadius.circular(12),
+                          borderRadius: BorderRadius.circular(isDark ? 10 : 6),
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Flexible(
-                                child: SingleChildScrollView(
-                                  padding: const EdgeInsets.symmetric(vertical: 6),
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                                    children: [
-                                      _FolderRow(
-                                        palette: p,
-                                        icon: Icons.article_outlined,
-                                        title: '全部便签',
-                                        count: controller.stats.all,
-                                        selected: controller.scopeKind == ActiveScopeKind.all,
+                                child: ListView(
+                                  shrinkWrap: true,
+                                  padding: EdgeInsets.zero,
+                                  children: [
+                                    _FolderItemRow(
+                                      isDark: isDark,
+                                      iconKey: 'folder_all',
+                                      name: '全部便签',
+                                      count: c.stats.all,
+                                      selected: c.scopeKind == ActiveScopeKind.all,
+                                      onTap: () {
+                                        c.selectScope(ActiveScopeKind.all);
+                                        widget.onClose();
+                                      },
+                                    ),
+                                    _FolderItemRow(
+                                      isDark: isDark,
+                                      iconKey: 'folder_fav',
+                                      name: '星标便签',
+                                      count: c.stats.starred,
+                                      selected: c.scopeKind == ActiveScopeKind.starred,
+                                      onTap: () {
+                                        c.selectScope(ActiveScopeKind.starred);
+                                        widget.onClose();
+                                      },
+                                    ),
+                                    for (final f in c.folders)
+                                      _FolderItemRow(
+                                        isDark: isDark,
+                                        iconKey: 'folder_doc',
+                                        name: f.name,
+                                        count: f.noteCount,
+                                        selected: c.scopeKind == ActiveScopeKind.folder &&
+                                            c.activeFolderId == f.id,
+                                        editMode: _editMode,
                                         onTap: () {
-                                          controller.selectScope(ActiveScopeKind.all);
-                                          onClose();
+                                          if (_editMode) {
+                                            widget.onClose();
+                                            widget.onRenameFolder(f);
+                                          } else {
+                                            c.selectScope(ActiveScopeKind.folder, folderId: f.id);
+                                            widget.onClose();
+                                          }
+                                        },
+                                        onDelete: () {
+                                          widget.onClose();
+                                          widget.onDeleteFolder(f);
                                         },
                                       ),
-                                      _FolderRow(
-                                        palette: p,
-                                        icon: Icons.star_rounded,
-                                        iconColor: p.favStar,
-                                        title: '星标便签',
-                                        count: controller.stats.starred,
-                                        selected: controller.scopeKind == ActiveScopeKind.starred,
-                                        onTap: () {
-                                          controller.selectScope(ActiveScopeKind.starred);
-                                          onClose();
-                                        },
+                                    _FolderItemRow(
+                                      isDark: isDark,
+                                      iconKey: 'folder_doc',
+                                      name: '私密便签',
+                                      count: c.stats.locked,
+                                      selected: c.scopeKind == ActiveScopeKind.locked,
+                                      leadingOverride: Icon(
+                                        Icons.lock_outline_rounded,
+                                        size: 18,
+                                        color: isDark
+                                            ? const Color(0xFF9A9A9A)
+                                            : const Color(0xFF7A7A7A),
                                       ),
-                                      _FolderRow(
-                                        palette: p,
-                                        icon: Icons.lock_outline_rounded,
-                                        title: '加密保险箱',
-                                        count: controller.stats.locked,
-                                        selected: controller.scopeKind == ActiveScopeKind.locked,
-                                        onTap: () {
-                                          controller.selectScope(ActiveScopeKind.locked);
-                                          onClose();
-                                        },
-                                      ),
-                                      _FolderRow(
-                                        palette: p,
-                                        icon: Icons.delete_outline_rounded,
-                                        title: '回收站',
-                                        count: controller.stats.trash,
-                                        selected: controller.scopeKind == ActiveScopeKind.trash,
-                                        onTap: () {
-                                          controller.selectScope(ActiveScopeKind.trash);
-                                          onClose();
-                                        },
-                                      ),
-                                      SmartisanDivider(palette: p, indent: 14, endIndent: 14),
-                                      Padding(
-                                        padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
-                                        child: Text(
-                                          '文件夹',
-                                          style: TextStyle(
-                                            fontSize: 11.5,
-                                            fontWeight: FontWeight.w600,
-                                            color: p.timeText,
-                                          ),
-                                        ),
-                                      ),
-                                      for (final f in controller.folders)
-                                        _FolderRow(
-                                          palette: p,
-                                          icon: Icons.folder_outlined,
-                                          title: f.name,
-                                          count: f.noteCount,
-                                          selected: controller.scopeKind == ActiveScopeKind.folder &&
-                                              controller.activeFolderId == f.id,
-                                          onTap: () {
-                                            controller.selectScope(
-                                              ActiveScopeKind.folder,
-                                              folderId: f.id,
-                                            );
-                                            onClose();
-                                          },
-                                          onLongPress: () {
-                                            HapticFeedback.mediumImpact();
-                                            onClose();
-                                            onRenameFolder(f);
-                                          },
-                                        ),
-                                      if (controller.tags.isNotEmpty) ...[
-                                        SmartisanDivider(palette: p, indent: 14, endIndent: 14),
-                                        Padding(
-                                          padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
-                                          child: Text(
-                                            '标签',
-                                            style: TextStyle(
-                                              fontSize: 11.5,
-                                              fontWeight: FontWeight.w600,
-                                              color: p.timeText,
-                                            ),
-                                          ),
-                                        ),
-                                        Padding(
-                                          padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
-                                          child: Wrap(
-                                            spacing: 6,
-                                            runSpacing: 6,
-                                            children: controller.tags.take(18).map((t) {
-                                              final isSel = controller.scopeKind ==
-                                                      ActiveScopeKind.tag &&
-                                                  controller.activeTag == t.tag;
-                                              return GestureDetector(
-                                                onTap: () {
-                                                  HapticFeedback.selectionClick();
-                                                  controller.selectScope(
-                                                    ActiveScopeKind.tag,
-                                                    tag: t.tag,
-                                                  );
-                                                  onClose();
-                                                },
-                                                child: Container(
-                                                  padding: const EdgeInsets.symmetric(
-                                                    horizontal: 10,
-                                                    vertical: 5,
-                                                  ),
-                                                  decoration: BoxDecoration(
-                                                    color: isSel
-                                                        ? p.markdownAccent.withValues(alpha: 0.22)
-                                                        : p.paperBg,
-                                                    borderRadius: BorderRadius.circular(14),
-                                                    border: Border.all(
-                                                      color: isSel
-                                                          ? p.markdownAccent
-                                                          : p.dividerDark,
-                                                    ),
-                                                  ),
-                                                  child: Text(
-                                                    '#${t.tag} (${t.count})',
-                                                    style: TextStyle(
-                                                      fontSize: 12,
-                                                      color: isSel ? p.listTitle : p.folderText,
-                                                      fontWeight: isSel
-                                                          ? FontWeight.w600
-                                                          : FontWeight.w400,
-                                                    ),
-                                                  ),
-                                                ),
-                                              );
-                                            }).toList(),
-                                          ),
-                                        ),
-                                      ],
-                                      SmartisanDivider(palette: p, indent: 14, endIndent: 14),
-                                      Padding(
-                                        padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
-                                        child: Row(
-                                          children: [
-                                            Text(
-                                              '排序：',
-                                              style: TextStyle(fontSize: 12, color: p.timeText),
-                                            ),
-                                            const SizedBox(width: 4),
-                                            Expanded(
-                                              child: Wrap(
-                                                spacing: 6,
-                                                children: [
-                                                  _SortChip(
-                                                    label: '手动拖拽',
-                                                    active: controller.sortBy == 'manual',
-                                                    palette: p,
-                                                    onTap: () => controller.setSortBy('manual'),
-                                                  ),
-                                                  _SortChip(
-                                                    label: '修改时间',
-                                                    active: controller.sortBy == 'updated_desc',
-                                                    palette: p,
-                                                    onTap: () =>
-                                                        controller.setSortBy('updated_desc'),
-                                                  ),
-                                                  _SortChip(
-                                                    label: '创建时间',
-                                                    active: controller.sortBy == 'created_desc',
-                                                    palette: p,
-                                                    onTap: () =>
-                                                        controller.setSortBy('created_desc'),
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ],
-                                  ),
+                                      onTap: () {
+                                        c.selectScope(ActiveScopeKind.locked);
+                                        widget.onClose();
+                                      },
+                                    ),
+                                    _FolderItemRow(
+                                      isDark: isDark,
+                                      iconKey: 'folder_trash',
+                                      name: '回收站',
+                                      count: c.stats.trash,
+                                      selected: c.scopeKind == ActiveScopeKind.trash,
+                                      showDivider: false,
+                                      onTap: () {
+                                        c.selectScope(ActiveScopeKind.trash);
+                                        widget.onClose();
+                                      },
+                                    ),
+                                  ],
                                 ),
                               ),
-                              SmartisanDivider(palette: p),
-                              InkWell(
-                                onTap: () {
-                                  HapticFeedback.lightImpact();
-                                  onClose();
-                                  onCreateFolder();
-                                },
-                                child: Container(
-                                  height: 46,
-                                  color: p.paperBg.withValues(alpha: 0.7),
-                                  alignment: Alignment.center,
-                                  child: Row(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      Icon(
-                                        Icons.create_new_folder_outlined,
-                                        size: 18,
-                                        color: p.listTitle,
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Text(
-                                        '新建文件夹',
-                                        style: TextStyle(
-                                          color: p.listTitle,
-                                          fontSize: 14.5,
-                                          fontWeight: FontWeight.w600,
+                              Container(
+                                height: 0.7,
+                                color: isDark ? const Color(0xFF3A373A) : const Color(0xFFE9E9E9),
+                              ),
+                              Container(
+                                height: 48,
+                                padding: const EdgeInsets.symmetric(horizontal: 6),
+                                color: isDark ? const Color(0xFF2B292B) : const Color(0xFFF6F6F6),
+                                child: Row(
+                                  children: [
+                                    _PopupBottomBtn(
+                                      isDark: isDark,
+                                      label: _editMode ? '完成' : '编辑',
+                                      onTap: () => setState(() => _editMode = !_editMode),
+                                    ),
+                                    Expanded(
+                                      child: Center(
+                                        child: Text(
+                                          syncText,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 9.5,
+                                            color: isDark
+                                                ? const Color(0xFF8E8E8E)
+                                                : const Color(0xFF999999),
+                                          ),
                                         ),
                                       ),
-                                    ],
-                                  ),
+                                    ),
+                                    _PopupBottomBtn(
+                                      isDark: isDark,
+                                      label: '新建文件夹',
+                                      onTap: () {
+                                        widget.onClose();
+                                        widget.onCreateFolder();
+                                      },
+                                    ),
+                                  ],
                                 ),
                               ),
                             ],
@@ -299,7 +237,7 @@ class FolderPopoverPanel extends StatelessWidget {
                         ),
                       ),
                     ),
-                  ],
+                  ),
                 ),
               ),
             ),
@@ -310,144 +248,284 @@ class FolderPopoverPanel extends StatelessWidget {
   }
 }
 
-class _FolderRow extends StatelessWidget {
-  const _FolderRow({
-    required this.palette,
-    required this.icon,
-    required this.title,
-    required this.count,
-    required this.selected,
-    required this.onTap,
-    this.iconColor,
-    this.onLongPress,
+class MoveFolderPopover extends StatelessWidget {
+  const MoveFolderPopover({
+    super.key,
+    required this.isDark,
+    required this.folders,
+    required this.currentFolderId,
+    required this.onSelect,
   });
 
-  final SmartisanPalette palette;
-  final IconData icon;
-  final Color? iconColor;
-  final String title;
-  final int count;
-  final bool selected;
-  final VoidCallback onTap;
-  final VoidCallback? onLongPress;
+  final bool isDark;
+  final List<FolderModel> folders;
+  final String? currentFolderId;
+  final ValueChanged<String?> onSelect;
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      onTap: () {
-        HapticFeedback.selectionClick();
-        onTap();
-      },
-      onLongPress: onLongPress,
-      child: Container(
-        height: 44,
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        color: selected ? palette.selectionBg : Colors.transparent,
-        child: Row(
-          children: [
-            Icon(
-              icon,
-              size: 19,
-              color: iconColor ?? (selected ? palette.listTitle : palette.folderText),
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(
+          minWidth: 220,
+          minHeight: 150,
+          maxWidth: 332,
+          maxHeight: 420,
+        ),
+        child: Material(
+          color: Colors.transparent,
+          child: Container(
+            padding: isDark ? EdgeInsets.zero : const EdgeInsets.fromLTRB(24, 17, 24, 27),
+            decoration: BoxDecoration(
+              image: isDark
+                  ? null
+                  : SmartisanAssets.ninePatchDecoration(
+                      'popup_window_bg',
+                      isDark: false,
+                      scale: 3.0,
+                    ),
+              color: isDark ? const Color(0xFF262426) : null,
+              borderRadius: isDark ? BorderRadius.circular(10) : null,
+              border: isDark ? Border.all(color: const Color(0xFF3A373A)) : null,
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 15,
-                  color: selected ? palette.listTitle : palette.bodyText,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(isDark ? 10 : 6),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                    child: Text(
+                      '移动到其他文件夹',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: isDark ? const Color(0xFF888888) : const Color(0x4C000000),
+                      ),
+                    ),
+                  ),
+                  Container(
+                    height: 0.7,
+                    color: isDark ? const Color(0xFF3A373A) : const Color(0xFFE9E9E9),
+                  ),
+                  Flexible(
+                    child: ListView(
+                      shrinkWrap: true,
+                      padding: EdgeInsets.zero,
+                      children: [
+                        _FolderItemRow(
+                          isDark: isDark,
+                          iconKey: 'folder_all',
+                          name: '全部便签（未分类）',
+                          count: -1,
+                          selected: currentFolderId == null,
+                          showDivider: folders.isNotEmpty,
+                          onTap: () => onSelect(null),
+                        ),
+                        for (var i = 0; i < folders.length; i++)
+                          _FolderItemRow(
+                            isDark: isDark,
+                            iconKey: 'folder_doc',
+                            name: folders[i].name,
+                            count: folders[i].noteCount,
+                            selected: currentFolderId == folders[i].id,
+                            showDivider: i < folders.length - 1,
+                            onTap: () => onSelect(folders[i].id),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
             ),
-            Text(
-              '$count',
-              style: TextStyle(
-                fontSize: 12.5,
-                color: palette.timeText,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
-            if (selected) ...[
-              const SizedBox(width: 8),
-              Icon(Icons.check_rounded, size: 17, color: palette.markdownAccent),
-            ],
-          ],
+          ),
         ),
       ),
     );
   }
 }
 
-class _SortChip extends StatelessWidget {
-  const _SortChip({
+class _FolderItemRow extends StatelessWidget {
+  const _FolderItemRow({
+    required this.isDark,
+    required this.iconKey,
+    required this.name,
+    required this.count,
+    required this.selected,
+    required this.onTap,
+    this.editMode = false,
+    this.onDelete,
+    this.leadingOverride,
+    this.showDivider = true,
+  });
+
+  final bool isDark;
+  final String iconKey;
+  final String name;
+  final int count;
+  final bool selected;
+  final VoidCallback onTap;
+  final bool editMode;
+  final VoidCallback? onDelete;
+  final Widget? leadingOverride;
+  final bool showDivider;
+
+  @override
+  Widget build(BuildContext context) {
+    final textColor = isDark ? const Color(0xFFBCBCBC) : const Color(0x99000000);
+    final countColor = isDark ? const Color(0xFF727272) : const Color(0x55000000);
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        InkWell(
+          onTap: () {
+            HapticFeedback.selectionClick();
+            onTap();
+          },
+          child: SizedBox(
+            height: 44,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 30,
+                    child: Center(
+                      child: leadingOverride ??
+                          Image(
+                            image: SmartisanAssets.imageProvider(
+                              iconKey,
+                              isDark: isDark,
+                              scale: 3.0,
+                            ),
+                            width: 30,
+                            height: 30,
+                            fit: BoxFit.contain,
+                          ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text.rich(
+                      TextSpan(
+                        children: [
+                          TextSpan(
+                            text: name,
+                            style: TextStyle(
+                              fontSize: 15,
+                              color: textColor,
+                              fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                            ),
+                          ),
+                          if (count >= 0)
+                            TextSpan(
+                              text: '  $count',
+                              style: TextStyle(fontSize: 12, color: countColor),
+                            ),
+                        ],
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  if (editMode && onDelete != null) ...[
+                    Image(
+                      image: SmartisanAssets.imageProvider(
+                        'folder_rename',
+                        isDark: isDark,
+                        scale: 3.0,
+                      ),
+                      width: 28,
+                      height: 28,
+                    ),
+                    const SizedBox(width: 8),
+                    GestureDetector(
+                      onTap: onDelete,
+                      child: const Icon(
+                        Icons.remove_circle_outline_rounded,
+                        size: 20,
+                        color: Color(0xFFCC3E39),
+                      ),
+                    ),
+                  ] else if (selected)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      child: Image(
+                        image: SmartisanAssets.imageProvider(
+                          'folder_selected',
+                          isDark: false,
+                          scale: 3.0,
+                        ),
+                        width: 26,
+                        height: 26,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        if (showDivider)
+          Container(
+            height: 0.7,
+            margin: const EdgeInsets.symmetric(horizontal: 10),
+            color: isDark ? const Color(0xFF333133) : const Color(0xFFE9E9E9),
+          ),
+      ],
+    );
+  }
+}
+
+class _PopupBottomBtn extends StatefulWidget {
+  const _PopupBottomBtn({
+    required this.isDark,
     required this.label,
-    required this.active,
-    required this.palette,
     required this.onTap,
   });
 
+  final bool isDark;
   final String label;
-  final bool active;
-  final SmartisanPalette palette;
   final VoidCallback onTap;
+
+  @override
+  State<_PopupBottomBtn> createState() => _PopupBottomBtnState();
+}
+
+class _PopupBottomBtnState extends State<_PopupBottomBtn> {
+  bool _pressed = false;
 
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
-      onTap: () {
-        HapticFeedback.selectionClick();
-        onTap();
+      behavior: HitTestBehavior.opaque,
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapCancel: () => setState(() => _pressed = false),
+      onTapUp: (_) {
+        setState(() => _pressed = false);
+        HapticFeedback.lightImpact();
+        widget.onTap();
       },
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        constraints: const BoxConstraints(minWidth: 66),
+        height: 44,
+        padding: const EdgeInsets.symmetric(horizontal: 15),
+        alignment: Alignment.center,
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(6),
-          color: active ? palette.markdownAccent.withValues(alpha: 0.22) : Colors.transparent,
-          border: Border.all(
-            color: active ? palette.markdownAccent : palette.dividerDark,
+          image: SmartisanAssets.ninePatchDecoration(
+            _pressed ? 'folder_btn_press' : 'folder_btn',
+            isDark: widget.isDark,
+            scale: 3.0,
           ),
         ),
         child: Text(
-          label,
+          widget.label,
           style: TextStyle(
-            fontSize: 11.5,
-            color: active ? palette.listTitle : palette.timeText,
-            fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+            fontSize: 12,
+            color: widget.isDark ? const Color(0xFFBCBCBC) : const Color(0xFF555555),
           ),
         ),
       ),
     );
   }
-}
-
-class _TrianglePainter extends CustomPainter {
-  const _TrianglePainter({required this.fill, required this.stroke});
-
-  final Color fill;
-  final Color stroke;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final path = Path()
-      ..moveTo(0, size.height)
-      ..lineTo(size.width / 2, 0)
-      ..lineTo(size.width, size.height)
-      ..close();
-    canvas.drawPath(path, Paint()..color = fill);
-    canvas.drawPath(
-      path,
-      Paint()
-        ..color = stroke
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 0.8,
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant _TrianglePainter old) =>
-      old.fill != fill || old.stroke != stroke;
 }

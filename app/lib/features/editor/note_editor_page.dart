@@ -7,14 +7,17 @@ import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:local_auth/local_auth.dart';
 
+import '../../animations/smartisan_transitions.dart';
 import '../../bridge/rust_bridge.dart';
 import '../../models/models.dart';
 import '../../state/app_controller.dart';
+import '../../theme/smartisan_assets.dart';
 import '../../theme/smartisan_theme.dart';
-import '../../widgets/paper_surface.dart';
 import '../../widgets/smartisan_app_bar.dart';
 import '../../widgets/smartisan_icons.dart';
 import '../ai_assistant/ai_write_sheet.dart';
+import '../folders/folder_popover.dart';
+import '../settings/settings_page.dart';
 import '../share_studio/share_studio_page.dart';
 import 'markdown_text_controller.dart';
 import 'version_history_sheet.dart';
@@ -26,12 +29,14 @@ class NoteEditorPage extends StatefulWidget {
     required this.noteId,
     required this.onOpenLinkedNote,
     this.embedded = false,
+    this.isNewNote = false,
   });
 
   final AppController controller;
   final String noteId;
   final ValueChanged<String> onOpenLinkedNote;
   final bool embedded;
+  final bool isNewNote;
 
   @override
   State<NoteEditorPage> createState() => _NoteEditorPageState();
@@ -39,28 +44,31 @@ class NoteEditorPage extends StatefulWidget {
 
 class _NoteEditorPageState extends State<NoteEditorPage> {
   final RustCore _core = RustCore.instance;
-  final ScrollController _scrollCtrl = ScrollController();
   final FocusNode _focusNode = FocusNode();
   final ImagePicker _picker = ImagePicker();
 
   NoteDetailModel? _note;
   SmartisanMarkdownController? _textCtrl;
-  List<NoteSummaryModel> _backlinks = const [];
+  late EditorFormatMode _formatMode;
+  final List<String> _undoStack = [];
+  final List<String> _redoStack = [];
+  String _lastSnapshot = '';
+  String _prevText = '';
+  DateTime _lastUndoPushAt = DateTime.fromMillisecondsSinceEpoch(0);
+  bool _purgedEmpty = false;
+
   bool _loading = true;
-  bool _previewMode = false;
+  bool _editing = false;
   bool _dirty = false;
-  bool _saving = false;
   bool _unlockedForSession = false;
   String? _activePassphrase;
-  double _scrollOffset = 0;
   Timer? _saveDebounce;
 
   @override
   void initState() {
     super.initState();
-    _scrollCtrl.addListener(() {
-      if (mounted) setState(() => _scrollOffset = _scrollCtrl.offset);
-    });
+    _formatMode = widget.controller.defaultFormatMode;
+    _focusNode.addListener(_onFocusChanged);
     _loadNote();
   }
 
@@ -77,15 +85,26 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
   void dispose() {
     _saveDebounce?.cancel();
     _flushSave();
+    _focusNode.removeListener(_onFocusChanged);
     _textCtrl?.dispose();
-    _scrollCtrl.dispose();
     _focusNode.dispose();
     super.dispose();
   }
 
-  SmartisanPalette get _notePalette {
-    final style = _note?.paperStyle ?? widget.controller.appPaperStyle;
-    return SmartisanPalette.forPaper(style);
+  void _onFocusChanged() {
+    if (mounted && _editing != _focusNode.hasFocus) {
+      setState(() => _editing = _focusNode.hasFocus);
+    }
+  }
+
+  PaperStyle get _effectivePaper {
+    final global = widget.controller.lightPaperStyle;
+    return global.isDark ? PaperStyle.classic : global;
+  }
+
+  SmartisanPalette _resolvePalette(BuildContext context) {
+    final dark = widget.controller.isDarkForBrightness(MediaQuery.platformBrightnessOf(context));
+    return SmartisanPalette.resolve(isDark: dark, paperStyle: _effectivePaper);
   }
 
   Future<void> _loadNote() async {
@@ -93,6 +112,8 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
       _loading = true;
       _unlockedForSession = false;
       _activePassphrase = null;
+      _undoStack.clear();
+      _redoStack.clear();
     });
 
     final note = await _core.getNote(widget.noteId);
@@ -117,30 +138,161 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
       }
     }
 
-    final palette = SmartisanPalette.forPaper(note.paperStyle);
+    for (final h in note.attachmentHashes) {
+      await _core.getAttachmentPath(h);
+    }
+    if (!mounted) return;
+
+    final palette = _resolvePalette(context);
     _textCtrl?.dispose();
     _textCtrl = SmartisanMarkdownController(
       text: content,
       palette: palette,
       fontScale: widget.controller.fontScale,
     );
+    _lastSnapshot = content;
+    _prevText = content;
 
-    final backlinks = note.isLocked ? <NoteSummaryModel>[] : await _core.getBacklinks(note.title);
-    if (!mounted) return;
     setState(() {
       _note = note;
-      _backlinks = backlinks;
       _loading = false;
       _dirty = false;
     });
+
+    if (widget.isNewNote && content.isEmpty && !note.isLocked) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _focusNode.requestFocus();
+      });
+    }
   }
 
   void _onContentChanged(String value) {
-    if (!_dirty) {
-      setState(() => _dirty = true);
+    final ctrl = _textCtrl;
+    if (ctrl != null && value.length == _prevText.length + 1) {
+      final pos = ctrl.selection.baseOffset;
+      if (pos > 0 && pos <= value.length && value[pos - 1] == '\n') {
+        final prevLineEnd = pos - 1;
+        final prevLineStart = prevLineEnd == 0 ? 0 : (value.lastIndexOf('\n', prevLineEnd - 1) + 1);
+        final prevLine = value.substring(prevLineStart, prevLineEnd);
+        if (prevLine == '- [ ] ' || prevLine == '- [x] ' || prevLine == '- ') {
+          final cleaned = value.replaceRange(prevLineStart, pos, '');
+          ctrl.value = TextEditingValue(
+            text: cleaned,
+            selection: TextSelection.collapsed(offset: prevLineStart),
+          );
+          value = cleaned;
+        } else if (prevLine.startsWith('- [ ] ') ||
+            prevLine.startsWith('- [x] ') ||
+            prevLine.startsWith('- [X] ')) {
+          final next = value.replaceRange(pos, pos, '- [ ] ');
+          ctrl.value = TextEditingValue(
+            text: next,
+            selection: TextSelection.collapsed(offset: pos + 6),
+          );
+          value = next;
+        } else if (prevLine.startsWith('- ')) {
+          final next = value.replaceRange(pos, pos, '- ');
+          ctrl.value = TextEditingValue(
+            text: next,
+            selection: TextSelection.collapsed(offset: pos + 2),
+          );
+          value = next;
+        }
+      }
     }
+    _prevText = value;
+
+    final now = DateTime.now();
+    final shouldBreakSnapshot = (value.length - _lastSnapshot.length).abs() >= 6 ||
+        now.difference(_lastUndoPushAt).inMilliseconds >= 450 ||
+        value.endsWith('\n');
+    if (value != _lastSnapshot && shouldBreakSnapshot) {
+      _undoStack.add(_lastSnapshot);
+      if (_undoStack.length > 60) _undoStack.removeAt(0);
+      _redoStack.clear();
+      _lastSnapshot = value;
+      _lastUndoPushAt = now;
+    }
+    _dirty = true;
     _saveDebounce?.cancel();
-    _saveDebounce = Timer(const Duration(milliseconds: 550), _flushSave);
+    _saveDebounce = Timer(const Duration(milliseconds: 500), _flushSave);
+    setState(() {});
+  }
+
+  void _toggleCurrentLineTodo() {
+    final ctrl = _textCtrl;
+    if (ctrl == null) return;
+    HapticFeedback.selectionClick();
+    final text = ctrl.text;
+    final pos = ctrl.selection.isValid ? ctrl.selection.start : text.length;
+    final lineStart = pos == 0 ? 0 : (text.lastIndexOf('\n', pos - 1) + 1);
+    final lineEndIdx = text.indexOf('\n', lineStart);
+    final lineEnd = lineEndIdx == -1 ? text.length : lineEndIdx;
+    final line = text.substring(lineStart, lineEnd);
+
+    String nextText;
+    int nextCursor;
+    if (line.startsWith('- [ ] ')) {
+      nextText = text.replaceRange(lineStart, lineStart + 6, '- [x] ');
+      nextCursor = pos;
+    } else if (line.startsWith('- [x] ') || line.startsWith('- [X] ')) {
+      nextText = text.replaceRange(lineStart, lineStart + 6, '');
+      nextCursor = (pos - 6).clamp(lineStart, nextText.length);
+    } else {
+      nextText = text.replaceRange(lineStart, lineStart, '- [ ] ');
+      nextCursor = pos + 6;
+    }
+    ctrl.value = TextEditingValue(
+      text: nextText,
+      selection: TextSelection.collapsed(offset: nextCursor),
+    );
+    _onContentChanged(nextText);
+  }
+
+  Future<void> _discardIfEmptyNewNote() async {
+    if (_purgedEmpty || !widget.isNewNote) return;
+    final note = _note;
+    final ctrl = _textCtrl;
+    if (note != null &&
+        ctrl != null &&
+        ctrl.text.trim().isEmpty &&
+        note.attachmentHashes.isEmpty) {
+      _purgedEmpty = true;
+      _dirty = false;
+      await widget.controller.purgeNote(note.id);
+    }
+  }
+
+  void _undo() {
+    final ctrl = _textCtrl;
+    if (ctrl == null || _undoStack.isEmpty) return;
+    _redoStack.add(ctrl.text);
+    final prev = _undoStack.removeLast();
+    _lastSnapshot = prev;
+    ctrl.value = TextEditingValue(
+      text: prev,
+      selection: TextSelection.collapsed(offset: prev.length),
+    );
+    _dirty = true;
+    _saveDebounce?.cancel();
+    _saveDebounce = Timer(const Duration(milliseconds: 500), _flushSave);
+    setState(() {});
+  }
+
+  void _redo() {
+    final ctrl = _textCtrl;
+    if (ctrl == null || _redoStack.isEmpty) return;
+    _undoStack.add(ctrl.text);
+    final next = _redoStack.removeLast();
+    _lastSnapshot = next;
+    ctrl.value = TextEditingValue(
+      text: next,
+      selection: TextSelection.collapsed(offset: next.length),
+    );
+    _dirty = true;
+    _saveDebounce?.cancel();
+    _saveDebounce = Timer(const Duration(milliseconds: 500), _flushSave);
+    setState(() {});
   }
 
   Future<void> _flushSave() async {
@@ -148,7 +300,6 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
     final ctrl = _textCtrl;
     if (!_dirty || note == null || ctrl == null) return;
     _dirty = false;
-    if (mounted) setState(() => _saving = true);
     try {
       NoteDetailModel updated;
       if (note.isLocked && _activePassphrase != null) {
@@ -159,22 +310,11 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
         return;
       }
       if (mounted) {
-        final links = updated.isLocked
-            ? <NoteSummaryModel>[]
-            : await _core.getBacklinks(updated.title);
-        if (mounted) {
-          setState(() {
-            _note = updated;
-            _backlinks = links;
-            _saving = false;
-          });
-        }
+        setState(() => _note = updated);
       }
       unawaited(widget.controller.refreshAll());
       widget.controller.scheduleAutoSync();
-    } catch (_) {
-      if (mounted) setState(() => _saving = false);
-    }
+    } catch (_) {}
   }
 
   void _insertFormatting(String prefix, [String suffix = '']) {
@@ -212,29 +352,47 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
   }
 
   Future<void> _pickAndInsertImage() async {
-    final file = await _picker.pickImage(source: ImageSource.gallery, imageQuality: 84);
+    final file = await _picker.pickImage(source: ImageSource.gallery, imageQuality: 85);
     if (file == null) return;
     final bytes = await file.readAsBytes();
     final saved = await _core.saveAttachmentBytes(bytes, mimeType: 'image/jpeg');
     final meta = saved['meta'] as Map<String, dynamic>;
     final hash = meta['sha256'] as String;
-    _insertFormatting('\n![点击补充图注](attachment://$hash)\n');
+    _insertFormatting('\n![](attachment://$hash)\n');
     await _flushSave();
   }
 
   Future<void> _openAiAssistant() async {
     final ctrl = _textCtrl;
-    final note = _note;
-    if (ctrl == null || note == null) return;
+    if (ctrl == null) return;
+    final palette = _resolvePalette(context);
+
+    if (!widget.controller.hasAiConfigured) {
+      final goSettings = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('尚未配置 AI 模型接口'),
+          content: const Text('您可以在「设置 → AI 写作接口」中填入自己的 OpenAI / DeepSeek / Claude / Gemini 或本地 Ollama 地址后使用。'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('暂不配置')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('去配置')),
+          ],
+        ),
+      );
+      if (goSettings == true && mounted) {
+        await Navigator.of(context).push(
+          SmartisanPaperRoute<void>(builder: (_) => SettingsPage(controller: widget.controller)),
+        );
+      }
+      return;
+    }
+
     final sel = ctrl.selection;
     final hasSelection = sel.isValid && !sel.isCollapsed;
-    final targetText = hasSelection
-        ? ctrl.text.substring(sel.start, sel.end)
-        : ctrl.text;
-
+    final targetText = hasSelection ? ctrl.text.substring(sel.start, sel.end) : ctrl.text;
     if (targetText.trim().isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('请先输入或选中需要 AI 处理的文字')),
+        const SnackBar(content: Text('请先输入需要 AI 协助处理的内容')),
       );
       return;
     }
@@ -244,7 +402,7 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) => AiWriteSheet(
-        palette: _notePalette,
+        palette: palette,
         selectedText: targetText,
         fullContext: ctrl.text,
         onApply: (result, replace) {
@@ -272,12 +430,126 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
     final ctrl = _textCtrl;
     if (note == null || ctrl == null || !mounted) return;
     await Navigator.of(context).push(
-      MaterialPageRoute(
+      SmartisanPaperRoute<void>(
         builder: (_) => ShareStudioPage(
           controller: widget.controller,
           note: note.copyWith(content: ctrl.text),
         ),
       ),
+    );
+  }
+
+  Future<void> _showFormatAndMoreMenu() async {
+    final note = _note;
+    if (note == null) return;
+    final p = _resolvePalette(context);
+
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: p.surfaceElevated,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 8),
+            for (final mode in EditorFormatMode.values)
+              ListTile(
+                dense: true,
+                title: Text('${mode.displayName}模式', style: TextStyle(color: p.listTitle)),
+                trailing: _formatMode == mode
+                    ? Icon(Icons.check_rounded, color: p.markdownAccent, size: 19)
+                    : null,
+                onTap: () {
+                  Navigator.pop(ctx);
+                  setState(() => _formatMode = mode);
+                },
+              ),
+            SmartisanDivider(palette: p),
+            if (!note.isLocked)
+              ListTile(
+                dense: true,
+                leading: Icon(Icons.history_rounded, color: p.folderText, size: 20),
+                title: Text('时光机历史版本', style: TextStyle(color: p.listTitle)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  showModalBottomSheet<void>(
+                    context: context,
+                    isScrollControlled: true,
+                    backgroundColor: Colors.transparent,
+                    builder: (_) => VersionHistorySheet(
+                      noteId: note.id,
+                      currentContent: _textCtrl?.text ?? note.content,
+                      palette: p,
+                      onRestored: (restored) {
+                        _textCtrl?.text = restored.content;
+                        setState(() => _note = restored);
+                        widget.controller.refreshAll();
+                      },
+                    ),
+                  );
+                },
+              ),
+            ListTile(
+              dense: true,
+              leading: Icon(
+                note.isLocked ? Icons.lock_open_rounded : Icons.lock_outline_rounded,
+                color: p.folderText,
+                size: 20,
+              ),
+              title: Text(
+                note.isLocked ? '解除此便签加密' : '端到端加密此便签',
+                style: TextStyle(color: p.listTitle),
+              ),
+              onTap: () {
+                Navigator.pop(ctx);
+                _toggleLockFlow();
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showMoveFolderSheet() async {
+    final note = _note;
+    if (note == null) return;
+    final p = _resolvePalette(context);
+
+    await showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: 'move_folder',
+      barrierColor: Colors.black.withValues(alpha: p.isDark ? 0.50 : 0.28),
+      transitionDuration: SmartisanMotion.popupEnter,
+      pageBuilder: (ctx, anim, _) => MoveFolderPopover(
+        isDark: p.isDark,
+        folders: widget.controller.folders,
+        currentFolderId: note.folderId,
+        onSelect: (targetFolderId) async {
+          Navigator.pop(ctx);
+          final updated = await _core.updateNote(
+            note.id,
+            folderId: targetFolderId,
+            updateFolder: true,
+          );
+          if (mounted) setState(() => _note = updated);
+          await widget.controller.refreshAll();
+        },
+      ),
+      transitionBuilder: (ctx, anim, _, child) {
+        final curved = CurvedAnimation(parent: anim, curve: SmartisanMotion.decelerateQuint);
+        return FadeTransition(
+          opacity: curved,
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
+            child: child,
+          ),
+        );
+      },
     );
   }
 
@@ -290,8 +562,8 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
     if (!mounted) return;
     final pass = await _promptPassphrase(
       title: note.isLocked
-          ? '永久解除此便签加密'
-          : (hasMaster ? '输入保险箱密码加密此便签' : '设置端到端加密主密码'),
+          ? '永久解除加密'
+          : (hasMaster ? '输入私密密码' : '设置私密加密主密码'),
       creating: !hasMaster,
     );
     if (pass == null || pass.isEmpty) return;
@@ -302,9 +574,7 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
       final valid = await _core.verifyVaultPassphrase(pass);
       if (!valid) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('密码不正确')),
-        );
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('密码不正确')));
         return;
       }
     }
@@ -323,12 +593,10 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
   Future<void> _unlockSessionFlow() async {
     final note = _note;
     if (note == null) return;
-
     final auth = LocalAuthentication();
     if (widget.controller.sessionVaultPassphrase != null) {
       try {
-        final canBio = await auth.canCheckBiometrics;
-        if (canBio) {
+        if (await auth.canCheckBiometrics) {
           final ok = await auth.authenticate(localizedReason: '解锁私密便签');
           if (ok) {
             final plain = await _core.decryptLockedNote(
@@ -342,7 +610,7 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
       } catch (_) {}
     }
 
-    final pass = await _promptPassphrase(title: '输入密码解锁私密便签', creating: false);
+    final pass = await _promptPassphrase(title: '输入密码解锁', creating: false);
     if (pass == null || pass.isEmpty) return;
     try {
       final plain = await _core.decryptLockedNote(note.id, pass);
@@ -350,19 +618,19 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
       _applyUnlockedContent(plain, pass);
     } catch (_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('密码错误或密文已损坏')),
-      );
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('密码不正确')));
     }
   }
 
   void _applyUnlockedContent(String plain, String pass) {
+    final p = _resolvePalette(context);
     _textCtrl?.dispose();
     _textCtrl = SmartisanMarkdownController(
       text: plain,
-      palette: _notePalette,
+      palette: p,
       fontScale: widget.controller.fontScale,
     );
+    _lastSnapshot = plain;
     setState(() {
       _unlockedForSession = true;
       _activePassphrase = pass;
@@ -386,7 +654,7 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
               controller: c1,
               obscureText: true,
               autofocus: true,
-              decoration: const InputDecoration(labelText: '密码（Argon2id + XChaCha20 加密）'),
+              decoration: const InputDecoration(labelText: '密码'),
             ),
             if (creating)
               TextField(
@@ -403,272 +671,187 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
               if (creating && c1.text != c2.text) return;
               Navigator.pop(ctx, c1.text);
             },
-            child: const Text('确认'),
+            child: const Text('确定'),
           ),
         ],
       ),
     );
   }
 
-  Future<void> _showMoreSheet() async {
-    final note = _note;
-    if (note == null) return;
-    final p = _notePalette;
-
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => Container(
-        decoration: BoxDecoration(
-          color: p.surfaceElevated,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),
-        ),
-        padding: const EdgeInsets.fromLTRB(18, 12, 18, 28),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Center(
-              child: Container(
-                width: 38,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: p.dividerDark,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-            Text(
-              '本篇信纸皮肤',
-              style: TextStyle(color: p.timeText, fontSize: 12.5, fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 12),
-            PaperStyleSelector(
-              selected: note.paperStyle,
-              onSelect: (style) async {
-                Navigator.pop(ctx);
-                final updated = await _core.updateNote(note.id, paperStyle: style);
-                _textCtrl?.palette = SmartisanPalette.forPaper(style);
-                setState(() => _note = updated);
-                await widget.controller.refreshAll();
-                widget.controller.scheduleAutoSync();
-              },
-            ),
-            const SizedBox(height: 16),
-            SmartisanDivider(palette: p),
-            ListTile(
-              leading: Icon(Icons.push_pin_outlined, color: p.listTitle),
-              title: Text(note.isPinned ? '取消回形针置顶' : '回形针置顶'),
-              onTap: () async {
-                Navigator.pop(ctx);
-                final updated = await _core.updateNote(note.id, isPinned: !note.isPinned);
-                setState(() => _note = updated);
-                await widget.controller.refreshAll();
-              },
-            ),
-            ListTile(
-              leading: Icon(Icons.folder_open_outlined, color: p.listTitle),
-              title: const Text('移动到文件夹'),
-              onTap: () {
-                Navigator.pop(ctx);
-                _showMoveFolderSheet();
-              },
-            ),
-            if (!note.isLocked)
-              ListTile(
-                leading: Icon(Icons.history_rounded, color: p.listTitle),
-                title: const Text('时光机历史版本'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  showModalBottomSheet<void>(
-                    context: context,
-                    isScrollControlled: true,
-                    backgroundColor: Colors.transparent,
-                    builder: (_) => VersionHistorySheet(
-                      noteId: note.id,
-                      currentContent: _textCtrl?.text ?? note.content,
-                      palette: _notePalette,
-                      onRestored: (restored) {
-                        _textCtrl?.text = restored.content;
-                        setState(() => _note = restored);
-                        widget.controller.refreshAll();
-                      },
-                    ),
-                  );
-                },
-              ),
-            ListTile(
-              leading: Icon(
-                note.isLocked ? Icons.lock_open_rounded : Icons.enhanced_encryption_outlined,
-                color: p.listTitle,
-              ),
-              title: Text(note.isLocked ? '永久解除端到端加密' : '端到端加密此便签'),
-              onTap: () {
-                Navigator.pop(ctx);
-                _toggleLockFlow();
-              },
-            ),
-            ListTile(
-              leading: Icon(Icons.delete_outline_rounded, color: p.warningRed),
-              title: Text('移入回收站', style: TextStyle(color: p.warningRed)),
-              onTap: () async {
-                Navigator.pop(ctx);
-                await widget.controller.softDeleteNote(note.id);
-                if (!widget.embedded && mounted) {
-                  Navigator.pop(context);
-                }
-              },
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Future<void> _showMoveFolderSheet() async {
-    final note = _note;
-    if (note == null) return;
-    final p = _notePalette;
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: p.surfaceElevated,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.all_inbox_outlined),
-              title: const Text('未分类'),
-              trailing: note.folderId == null ? const Icon(Icons.check_rounded) : null,
-              onTap: () async {
-                Navigator.pop(ctx);
-                final updated = await _core.updateNote(note.id, folderId: null, updateFolder: true);
-                setState(() => _note = updated);
-                await widget.controller.refreshAll();
-              },
-            ),
-            for (final f in widget.controller.folders)
-              ListTile(
-                leading: const Icon(Icons.folder_outlined),
-                title: Text(f.name),
-                trailing: note.folderId == f.id ? const Icon(Icons.check_rounded) : null,
-                onTap: () async {
-                  Navigator.pop(ctx);
-                  final updated = await _core.updateNote(
-                    note.id,
-                    folderId: f.id,
-                    updateFolder: true,
-                  );
-                  setState(() => _note = updated);
-                  await widget.controller.refreshAll();
-                },
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  void _toggleChecklistInPreview(int lineIndex) {
+  void _removeAttachmentFromText(String hash) {
     final ctrl = _textCtrl;
     if (ctrl == null) return;
-    HapticFeedback.lightImpact();
-    final lines = ctrl.text.split('\n');
-    if (lineIndex < 0 || lineIndex >= lines.length) return;
-    final line = lines[lineIndex];
-    if (line.startsWith('- [ ] ')) {
-      lines[lineIndex] = '- [x] ${line.substring(6)}';
-    } else if (line.startsWith('- [x] ') || line.startsWith('- [X] ')) {
-      lines[lineIndex] = '- [ ] ${line.substring(6)}';
-    }
-    final next = lines.join('\n');
+    final re = RegExp(r'\n?!\[[^\]]*\]\(attachment://' + RegExp.escape(hash) + r'\)\n?');
+    final next = ctrl.text.replaceFirst(re, '\n').trim();
     ctrl.text = next;
     _onContentChanged(next);
     _flushSave();
-    setState(() {});
   }
 
   @override
   Widget build(BuildContext context) {
-    final p = _notePalette;
+    final p = _resolvePalette(context);
+    final isDark = p.isDark;
     final note = _note;
+    if (_textCtrl != null) {
+      _textCtrl!.palette = p;
+      _textCtrl!.fontScale = widget.controller.fontScale;
+    }
 
     return PopScope(
       onPopInvokedWithResult: (didPop, _) {
-        if (didPop) _flushSave();
+        if (didPop) {
+          if (widget.isNewNote &&
+              (_textCtrl?.text.trim().isEmpty ?? true) &&
+              (_note?.attachmentHashes.isEmpty ?? true)) {
+            _discardIfEmptyNewNote();
+          } else {
+            _flushSave();
+          }
+        }
       },
       child: Scaffold(
-        backgroundColor: p.paperBg,
-        body: PaperSurface(
-          palette: p,
-          showLines: widget.controller.showPaperLines,
-          lineSpacing: 30.0 * widget.controller.fontScale,
-          scrollOffset: _scrollOffset,
+        backgroundColor: p.windowBg,
+        body: SmartisanWoodBackground(
+          isDark: isDark,
           child: Column(
             children: [
               SmartisanTitleBar(
                 palette: p,
-                title: _saving
-                    ? '保存中…'
-                    : (note == null
-                        ? '便签'
-                        : '${note.wordCount} 字${_dirty ? ' · 编辑中' : ''}'),
-                subtitle: note == null
-                    ? null
-                    : DateFormat('yyyy/MM/dd HH:mm').format(note.updatedAt.toLocal()),
-                leading: widget.embedded
-                    ? SmartisanBarButton(
-                        palette: p,
-                        icon: _previewMode ? Icons.edit_outlined : Icons.chrome_reader_mode_outlined,
-                        label: _previewMode ? '编辑' : '阅读',
-                        onTap: () => setState(() => _previewMode = !_previewMode),
-                      )
-                    : SmartisanBarButton(
-                        palette: p,
-                        icon: Icons.arrow_back_ios_new_rounded,
-                        label: '便签',
+                title: '',
+                leading: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (!widget.embedded)
+                      SmartisanTitleBarIconButton(
+                        isDark: isDark,
+                        assetKey: 'btn_back',
+                        tooltip: '返回',
                         onTap: () async {
-                          await _flushSave();
+                          if (widget.isNewNote &&
+                              (_textCtrl?.text.trim().isEmpty ?? true) &&
+                              (_note?.attachmentHashes.isEmpty ?? true)) {
+                            await _discardIfEmptyNewNote();
+                          } else {
+                            await _flushSave();
+                          }
                           if (context.mounted) Navigator.pop(context);
                         },
                       ),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (!widget.embedded) ...[
-                      SmartisanBarButton(
-                        palette: p,
-                        icon: _previewMode ? Icons.edit_rounded : Icons.visibility_outlined,
-                        tooltip: _previewMode ? '切回编辑' : '沉浸阅读/勾选清单',
-                        onTap: () => setState(() => _previewMode = !_previewMode),
+                    if (_editing) ...[
+                      const SizedBox(width: 8),
+                      SmartisanUndoRedoButton(
+                        isDark: isDark,
+                        isRedo: false,
+                        enabled: _undoStack.isNotEmpty,
+                        tooltip: '撤销',
+                        onTap: _undo,
                       ),
-                      const SizedBox(width: 5),
+                      const SizedBox(width: 8),
+                      SmartisanUndoRedoButton(
+                        isDark: isDark,
+                        isRedo: true,
+                        enabled: _redoStack.isNotEmpty,
+                        tooltip: '重做',
+                        onTap: _redo,
+                      ),
                     ],
-                    if (note != null && (!note.isLocked || _unlockedForSession)) ...[
-                      SmartisanBarButton(
-                        palette: p,
-                        icon: Icons.auto_awesome_rounded,
-                        tooltip: 'AI 写作助手',
-                        onTap: _openAiAssistant,
-                      ),
-                      const SizedBox(width: 5),
-                      SmartisanBarButton(
-                        palette: p,
-                        icon: Icons.ios_share_rounded,
-                        tooltip: '生成经典长图 / 导出',
-                        onTap: _openShareStudio,
-                      ),
-                      const SizedBox(width: 5),
-                    ],
-                    SmartisanBarButton(
-                      palette: p,
-                      icon: Icons.more_horiz_rounded,
-                      tooltip: '信纸与更多',
-                      onTap: _showMoreSheet,
-                    ),
                   ],
                 ),
+                trailing: note == null || (note.isLocked && !_unlockedForSession)
+                    ? null
+                    : AnimatedSwitcher(
+                        duration: SmartisanMotion.navTransit,
+                        child: note.deletedAt != null
+                            ? Row(
+                                key: const ValueKey('trash_actions'),
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  SmartisanTitleBarIconButton(
+                                    isDark: isDark,
+                                    assetKey: 'btn_delete',
+                                    tooltip: '彻底删除',
+                                    onTap: () async {
+                                      await widget.controller.purgeNote(note.id);
+                                      if (!widget.embedded && context.mounted) {
+                                        Navigator.pop(context);
+                                      }
+                                    },
+                                  ),
+                                  const SizedBox(width: 8),
+                                  SmartisanTitleBarIconButton(
+                                    isDark: isDark,
+                                    assetKey: 'btn_restore',
+                                    tooltip: '恢复便签',
+                                    onTap: () async {
+                                      await widget.controller.restoreNote(note.id);
+                                      if (!widget.embedded && context.mounted) {
+                                        Navigator.pop(context);
+                                      }
+                                    },
+                                  ),
+                                ],
+                              )
+                            : _editing
+                                ? Row(
+                                    key: const ValueKey('edit_actions'),
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      SmartisanTitleBarIconButton(
+                                        isDark: isDark,
+                                        assetKey: 'btn_ai',
+                                        tooltip: 'AI 写作助手',
+                                        onTap: _openAiAssistant,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      SmartisanTitleBarIconButton(
+                                        isDark: isDark,
+                                        assetKey: 'btn_pic',
+                                        tooltip: '插入图片',
+                                        onTap: _pickAndInsertImage,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      SmartisanTitleBarIconButton(
+                                        isDark: isDark,
+                                        assetKey: 'btn_save',
+                                        tooltip: '完成',
+                                        onTap: () async {
+                                          _focusNode.unfocus();
+                                          await _flushSave();
+                                        },
+                                      ),
+                                    ],
+                                  )
+                                : Row(
+                                    key: const ValueKey('view_actions'),
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      SmartisanTitleBarIconButton(
+                                        isDark: isDark,
+                                        assetKey: 'btn_ai',
+                                        tooltip: 'AI 写作助手',
+                                        onTap: _openAiAssistant,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      SmartisanTrashAnimButton(
+                                        isDark: isDark,
+                                        onDeleteConfirmed: () async {
+                                          await widget.controller.softDeleteNote(note.id);
+                                          if (!widget.embedded && context.mounted) {
+                                            Navigator.pop(context);
+                                          }
+                                        },
+                                      ),
+                                      const SizedBox(width: 8),
+                                      SmartisanTitleBarIconButton(
+                                        isDark: isDark,
+                                        assetKey: 'btn_share',
+                                        tooltip: '以图片形式分享',
+                                        onTap: _openShareStudio,
+                                      ),
+                                    ],
+                                  ),
+                      ),
               ),
               Expanded(
                 child: _loading
@@ -677,22 +860,21 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
                         ? Center(child: Text('未选择便签', style: TextStyle(color: p.timeText)))
                         : (note.isLocked && !_unlockedForSession)
                             ? _buildLockedGate(p)
-                            : _buildEditorWorkspace(p, note),
+                            : _buildAuthenticPaperSheet(p, note),
               ),
-              if (note != null && (!note.isLocked || _unlockedForSession) && !_previewMode)
-                _SmartisanKeyboardToolbar(
-                  palette: p,
+              if (note != null &&
+                  (!note.isLocked || _unlockedForSession) &&
+                  _editing &&
+                  _formatMode != EditorFormatMode.plain)
+                _SmartisanQuickInputBar(
+                  isDark: isDark,
+                  mode: _formatMode,
                   onHeading: () => _insertLinePrefix('# '),
+                  onCenter: () => _insertLinePrefix('[居中] '),
+                  onBullet: () => _insertLinePrefix('- '),
                   onBold: () => _insertFormatting('**', '**'),
                   onQuote: () => _insertLinePrefix('> '),
-                  onChecklist: () => _insertLinePrefix('- [ ] '),
-                  onBullet: () => _insertLinePrefix('- '),
-                  onCode: () => _insertFormatting('`', '`'),
-                  onWikiLink: () => _insertFormatting('[[', ']]'),
-                  onTag: () => _insertFormatting('#'),
-                  onImage: _pickAndInsertImage,
-                  onAi: _openAiAssistant,
-                  onDismissKeyboard: () => _focusNode.unfocus(),
+                  onTodo: _toggleCurrentLineTodo,
                 ),
             ],
           ),
@@ -704,40 +886,21 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
   Widget _buildLockedGate(SmartisanPalette p) {
     return Center(
       child: Padding(
-        padding: const EdgeInsets.all(32),
+        padding: const EdgeInsets.all(28),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Container(
-              width: 72,
-              height: 72,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: p.surfaceElevated,
-                border: Border.all(color: p.dividerDark),
-              ),
-              child: Icon(Icons.lock_rounded, size: 32, color: p.listTitle),
-            ),
+            Icon(Icons.lock_outline_rounded, size: 48, color: p.listTitle),
+            const SizedBox(height: 14),
+            Text('此便签已端到端加密', style: TextStyle(color: p.listTitle, fontSize: 17)),
             const SizedBox(height: 18),
-            Text(
-              '此便签已端到端加密',
-              style: TextStyle(color: p.listTitle, fontSize: 18, fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              '使用 Argon2id + XChaCha20-Poly1305 保护，云端仅存密文',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: p.timeText, fontSize: 13),
-            ),
-            const SizedBox(height: 22),
             FilledButton.icon(
               onPressed: _unlockSessionFlow,
               icon: const Icon(Icons.fingerprint_rounded),
-              label: const Text('解锁查看与编辑'),
+              label: const Text('解锁查看'),
               style: FilledButton.styleFrom(
-                backgroundColor: p.titleBarBottom,
+                backgroundColor: p.titleBarColor,
                 foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
               ),
             ),
           ],
@@ -746,234 +909,357 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
     );
   }
 
-  Widget _buildEditorWorkspace(SmartisanPalette p, NoteDetailModel note) {
+  Widget _buildAuthenticPaperSheet(SmartisanPalette p, NoteDetailModel note) {
+    final isDark = p.isDark;
+    final paper = _effectivePaper;
     final ctrl = _textCtrl!;
     final folderName = widget.controller.folders
             .where((f) => f.id == note.folderId)
             .firstOrNull
             ?.name ??
-        '未分类';
+        '全部便签';
 
-    return Stack(
-      children: [
-        SingleChildScrollView(
-          controller: _scrollCtrl,
-          padding: const EdgeInsets.fromLTRB(
-            SmartisanMetrics.detailPaddingLeft,
-            14,
-            SmartisanMetrics.detailPaddingRight,
-            64,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
+    final timeStr = DateFormat('M月d日 HH:mm').format(note.updatedAt.toLocal());
+    final wordCount = ctrl.text.replaceAll(RegExp(r'\s+'), '').length;
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        3,
+        4,
+        3,
+        _editing ? 0 : MediaQuery.paddingOf(context).bottom + 6,
+      ),
+      child: Column(
+        children: [
+          Container(
+            height: 51,
+            decoration: BoxDecoration(
+              image: SmartisanAssets.ninePatchDecoration(
+                paper.headerAssetKey,
+                isDark: isDark,
+                scale: 3.0,
+              ),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(39, 4, 8, 2),
+              child: Row(
                 children: [
-                  GestureDetector(
-                    onTap: _showMoveFolderSheet,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
-                      decoration: BoxDecoration(
-                        color: p.selectionBg.withValues(alpha: 0.45),
-                        borderRadius: BorderRadius.circular(5),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.folder_outlined, size: 13, color: p.folderText),
-                          const SizedBox(width: 4),
-                          Text(
-                            folderName,
-                            style: TextStyle(fontSize: 12, color: p.folderText),
-                          ),
-                        ],
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 68),
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: _showMoveFolderSheet,
+                      child: Text(
+                        folderName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          color: p.folderText,
+                          fontWeight: FontWeight.w500,
+                        ),
                       ),
                     ),
                   ),
                   const SizedBox(width: 8),
-                  if (note.isLocked)
-                    Icon(Icons.verified_user_outlined, size: 15, color: p.markdownAccent),
-                  const Spacer(),
+                  Expanded(
+                    child: Text(
+                      '$timeStr | $wordCount 字',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        color: p.timeText,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () async {
+                      final updated = await _core.updateNote(note.id, isPinned: !note.isPinned);
+                      setState(() => _note = updated);
+                      await widget.controller.refreshAll();
+                    },
+                    child: SizedBox(
+                      width: 30,
+                      height: 30,
+                      child: Align(
+                        alignment: const Alignment(1.0, -0.58),
+                        child: OverflowBox(
+                          maxWidth: 39,
+                          maxHeight: 47,
+                          alignment: const Alignment(1.0, -0.58),
+                          child: Image(
+                            image: SmartisanAssets.imageProvider(
+                              note.isPinned ? 'icon_top_checked' : 'icon_top_normal',
+                              isDark: isDark,
+                              scale: 3.0,
+                            ),
+                            width: 39,
+                            height: 47,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                   StarBounceButton(
                     starred: note.isStarred,
-                    palette: p,
-                    size: 21,
+                    isDark: isDark,
+                    useDetailIcon: true,
+                    size: 30,
                     onTap: () async {
                       final updated = await _core.updateNote(note.id, isStarred: !note.isStarred);
                       setState(() => _note = updated);
                       await widget.controller.refreshAll();
                     },
                   ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              SmartisanDivider(palette: p),
-              const SizedBox(height: 12),
-              if (_previewMode)
-                _InteractiveReaderView(
-                  content: ctrl.text,
-                  palette: p,
-                  fontScale: widget.controller.fontScale,
-                  onToggleChecklist: _toggleChecklistInPreview,
-                  onWikiLinkTap: (title) => _navigateWikiLink(title),
-                )
-              else
-                TextField(
-                  controller: ctrl,
-                  focusNode: _focusNode,
-                  maxLines: null,
-                  keyboardType: TextInputType.multiline,
-                  cursorColor: p.cursorColor,
-                  cursorWidth: 2.2,
-                  onChanged: _onContentChanged,
-                  decoration: InputDecoration(
-                    border: InputBorder.none,
-                    hintText: '写下此刻的想法…\n\n支持 Markdown、- [ ] 清单、[[双链]]、#标签',
-                    hintStyle: TextStyle(
-                      color: p.timeText.withValues(alpha: 0.6),
-                      fontSize: SmartisanMetrics.detailBodySize * widget.controller.fontScale,
-                      height: 1.7,
+                  const SizedBox(width: 2),
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: _showFormatAndMoreMenu,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Image(
+                          image: SmartisanAssets.imageProvider(
+                            _formatMode == EditorFormatMode.markdown
+                                ? 'icon_mode_md'
+                                : 'icon_mode_rtf',
+                            isDark: isDark,
+                            scale: 3.0,
+                          ),
+                          width: 30,
+                          height: 30,
+                        ),
+                        Image(
+                          image: SmartisanAssets.imageProvider(
+                            'mode_arrow',
+                            isDark: false,
+                            scale: 3.0,
+                          ),
+                          width: 16,
+                          height: 16,
+                          color: p.folderText,
+                        ),
+                      ],
                     ),
-                  ),
-                ),
-              if (!_previewMode && note.attachmentHashes.isNotEmpty) ...[
-                const SizedBox(height: 16),
-                _InlineAttachmentGallery(hashes: note.attachmentHashes, palette: p),
-              ],
-              if (_backlinks.isNotEmpty) ...[
-                const SizedBox(height: 28),
-                SmartisanDivider(palette: p),
-                const SizedBox(height: 12),
-                Text(
-                  '反向链接（${_backlinks.length} 篇提及此便签）',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: p.timeText,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: _backlinks.map((b) {
-                    return ActionChip(
-                      avatar: Icon(Icons.link_rounded, size: 15, color: p.linkBlue),
-                      label: Text(b.title, style: TextStyle(color: p.listTitle, fontSize: 12.5)),
-                      backgroundColor: p.cardBg,
-                      side: BorderSide(color: p.dividerDark),
-                      onPressed: () => widget.onOpenLinkedNote(b.id),
-                    );
-                  }).toList(),
-                ),
-              ],
-            ],
-          ),
-        ),
-        if (note.isPinned)
-          Positioned(
-            left: 14,
-            top: -2,
-            child: PaperclipPinBadge(isDark: p.isDark, size: 28),
-          ),
-      ],
-    );
-  }
-
-  Future<void> _navigateWikiLink(String targetTitle) async {
-    final hits = await _core.searchNotes(targetTitle);
-    final exact = hits
-        .where((h) => h.note.title.toLowerCase() == targetTitle.toLowerCase())
-        .firstOrNull;
-    if (exact != null) {
-      widget.onOpenLinkedNote(exact.note.id);
-    } else if (hits.isNotEmpty) {
-      widget.onOpenLinkedNote(hits.first.note.id);
-    } else if (mounted) {
-      final created = await widget.controller.createNewNote(initialContent: '# $targetTitle\n\n');
-      widget.onOpenLinkedNote(created.id);
-    }
-  }
-}
-
-class _SmartisanKeyboardToolbar extends StatelessWidget {
-  const _SmartisanKeyboardToolbar({
-    required this.palette,
-    required this.onHeading,
-    required this.onBold,
-    required this.onQuote,
-    required this.onChecklist,
-    required this.onBullet,
-    required this.onCode,
-    required this.onWikiLink,
-    required this.onTag,
-    required this.onImage,
-    required this.onAi,
-    required this.onDismissKeyboard,
-  });
-
-  final SmartisanPalette palette;
-  final VoidCallback onHeading;
-  final VoidCallback onBold;
-  final VoidCallback onQuote;
-  final VoidCallback onChecklist;
-  final VoidCallback onBullet;
-  final VoidCallback onCode;
-  final VoidCallback onWikiLink;
-  final VoidCallback onTag;
-  final VoidCallback onImage;
-  final VoidCallback onAi;
-  final VoidCallback onDismissKeyboard;
-
-  @override
-  Widget build(BuildContext context) {
-    final bottomInset = MediaQuery.paddingOf(context).bottom;
-    final p = palette;
-    return Container(
-      padding: EdgeInsets.only(bottom: bottomInset > 0 ? bottomInset : 4, top: 4),
-      decoration: BoxDecoration(
-        color: p.surfaceElevated,
-        border: Border(top: BorderSide(color: p.dividerDark, width: 0.9)),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: p.isDark ? 0.35 : 0.08),
-            blurRadius: 8,
-            offset: const Offset(0, -2),
-          ),
-        ],
-      ),
-      child: SizedBox(
-        height: 40,
-        child: Row(
-          children: [
-            Expanded(
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                children: [
-                  _ToolBtn(label: 'H', palette: p, onTap: onHeading),
-                  _ToolBtn(label: 'B', bold: true, palette: p, onTap: onBold),
-                  _ToolBtn(icon: Icons.check_box_outlined, palette: p, onTap: onChecklist),
-                  _ToolBtn(icon: Icons.format_quote_rounded, palette: p, onTap: onQuote),
-                  _ToolBtn(icon: Icons.format_list_bulleted_rounded, palette: p, onTap: onBullet),
-                  _ToolBtn(icon: Icons.code_rounded, palette: p, onTap: onCode),
-                  _ToolBtn(label: '[[ ]]', palette: p, onTap: onWikiLink),
-                  _ToolBtn(label: '#标签', palette: p, onTap: onTag),
-                  _ToolBtn(icon: Icons.image_outlined, palette: p, onTap: onImage),
-                  _ToolBtn(
-                    icon: Icons.auto_awesome_rounded,
-                    accent: true,
-                    palette: p,
-                    onTap: onAi,
                   ),
                 ],
               ),
             ),
-            Container(width: 0.8, height: 22, color: p.dividerDark),
-            IconButton(
-              onPressed: onDismissKeyboard,
-              icon: Icon(Icons.keyboard_hide_outlined, size: 19, color: p.folderText),
-              visualDensity: VisualDensity.compact,
+          ),
+          Expanded(
+            child: LayoutBuilder(
+              builder: (ctx, box) {
+                final canSlice = box.maxHeight > 43 && box.maxWidth > 110;
+                return Container(
+                  width: double.infinity,
+                  decoration: BoxDecoration(
+                    color: canSlice ? null : p.paperBg,
+                    image: canSlice
+                        ? SmartisanAssets.ninePatchDecoration(
+                            paper.itemAssetKey,
+                            isDark: isDark,
+                            scale: 3.0,
+                          )
+                        : null,
+                  ),
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(
+                      SmartisanMetrics.detailPaddingLeft,
+                      10,
+                      SmartisanMetrics.detailPaddingRight,
+                      28,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        TextField(
+                          controller: ctrl,
+                          focusNode: _focusNode,
+                          maxLines: null,
+                          keyboardType: TextInputType.multiline,
+                          cursorColor: p.cursorColor,
+                          cursorWidth: 2.0,
+                          onChanged: _onContentChanged,
+                          decoration: InputDecoration(
+                            border: InputBorder.none,
+                            isCollapsed: true,
+                            hintText: '写点什么…',
+                            hintStyle: TextStyle(
+                              color: p.timeText.withValues(alpha: 0.55),
+                              fontSize: SmartisanMetrics.detailBodySize * widget.controller.fontScale,
+                              height: 1.72,
+                            ),
+                          ),
+                        ),
+                        if (note.attachmentHashes.isNotEmpty) ...[
+                          const SizedBox(height: 16),
+                          for (final hash in note.attachmentHashes)
+                            _SmartisanImageCard(
+                              hash: hash,
+                              isDark: isDark,
+                              onDelete: () => _removeAttachmentFromText(hash),
+                            ),
+                        ],
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+          Container(
+            height: 49,
+            width: double.infinity,
+            decoration: BoxDecoration(
+              image: SmartisanAssets.ninePatchDecoration(
+                paper.footerAssetKey,
+                isDark: isDark,
+                scale: 3.0,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SmartisanImageCard extends StatelessWidget {
+  const _SmartisanImageCard({
+    required this.hash,
+    required this.isDark,
+    required this.onDelete,
+  });
+
+  final String hash;
+  final bool isDark;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final path = RustCore.instance.cachedAttachmentPath(hash);
+    if (path == null) return const SizedBox.shrink();
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.fromLTRB(8, 8, 8, 12),
+      decoration: BoxDecoration(
+        image: SmartisanAssets.ninePatchDecoration(
+          'detail_img_bg',
+          isDark: isDark,
+          scale: 3.0,
+        ),
+      ),
+      child: Stack(
+        children: [
+          GestureDetector(
+            onTap: () {
+              showDialog<void>(
+                context: context,
+                barrierColor: Colors.black.withValues(alpha: 0.90),
+                builder: (ctx) => GestureDetector(
+                  onTap: () => Navigator.pop(ctx),
+                  child: InteractiveViewer(
+                    child: Center(child: Image.file(File(path), fit: BoxFit.contain)),
+                  ),
+                ),
+              );
+            },
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(3),
+              child: Image.file(File(path), fit: BoxFit.cover, width: double.infinity),
+            ),
+          ),
+          Positioned(
+            top: 6,
+            left: 6,
+            child: GestureDetector(
+              onTap: onDelete,
+              child: Image(
+                image: SmartisanAssets.imageProvider('img_btn_delete', isDark: false, scale: 3.0),
+                width: 44,
+                height: 44,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SmartisanQuickInputBar extends StatelessWidget {
+  const _SmartisanQuickInputBar({
+    required this.isDark,
+    required this.mode,
+    required this.onHeading,
+    required this.onCenter,
+    required this.onBullet,
+    required this.onBold,
+    required this.onQuote,
+    required this.onTodo,
+  });
+
+  final bool isDark;
+  final EditorFormatMode mode;
+  final VoidCallback onHeading;
+  final VoidCallback onCenter;
+  final VoidCallback onBullet;
+  final VoidCallback onBold;
+  final VoidCallback onQuote;
+  final VoidCallback onTodo;
+
+  @override
+  Widget build(BuildContext context) {
+    final bottom = MediaQuery.paddingOf(context).bottom;
+    if (mode == EditorFormatMode.markdown) {
+      return Container(
+        color: isDark ? const Color(0xFF1F1D1F) : const Color(0xFFF6EBD5),
+        padding: EdgeInsets.only(bottom: bottom),
+        child: SizedBox(
+          height: SmartisanMetrics.quickInputBarHeight,
+          child: Row(
+            children: [
+              _MdBarBtn(isDark: isDark, bgKey: 'md_btn_left', label: '# 标题', onTap: onHeading),
+              _MdBarBtn(isDark: isDark, bgKey: 'md_btn_center', label: '[居中]', onTap: onCenter),
+              _MdBarBtn(isDark: isDark, bgKey: 'md_btn_center', label: '- 列表', onTap: onBullet),
+              _MdBarBtn(isDark: isDark, bgKey: 'md_btn_center', label: '**加粗**', onTap: onBold),
+              _MdBarBtn(isDark: isDark, bgKey: 'md_btn_center', label: '> 引用', onTap: onQuote),
+              _MdBarBtn(isDark: isDark, bgKey: 'md_btn_right', label: '待办', onTap: onTodo),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF232123) : const Color(0xFFFAEDD2),
+        border: Border(
+          top: BorderSide(
+            color: isDark ? const Color(0xFF383538) : const Color(0xFFDCC496),
+            width: 0.8,
+          ),
+        ),
+      ),
+      padding: EdgeInsets.only(bottom: bottom),
+      child: SizedBox(
+        height: SmartisanMetrics.quickInputBarHeight,
+        child: Row(
+          children: [
+            _RtfBarBtn(isDark: isDark, assetKey: 'rtf_h', label: '标题', onTap: onHeading),
+            _RtfBarBtn(isDark: isDark, assetKey: 'rtf_center', label: '居中', onTap: onCenter),
+            _RtfBarBtn(isDark: isDark, assetKey: 'rtf_list', label: '列表', onTap: onBullet),
+            _RtfBarBtn(isDark: isDark, assetKey: 'rtf_b', label: '加粗', onTap: onBold),
+            _RtfBarBtn(isDark: isDark, assetKey: 'rtf_quote', label: '引用', onTap: onQuote),
+            _RtfBarBtn(
+              isDark: isDark,
+              assetKey: 'rtf_todo',
+              label: '待办',
+              showRightDivider: false,
+              onTap: onTodo,
             ),
           ],
         ),
@@ -982,321 +1268,136 @@ class _SmartisanKeyboardToolbar extends StatelessWidget {
   }
 }
 
-class _ToolBtn extends StatelessWidget {
-  const _ToolBtn({
-    required this.palette,
+class _RtfBarBtn extends StatefulWidget {
+  const _RtfBarBtn({
+    required this.isDark,
+    required this.assetKey,
+    required this.label,
     required this.onTap,
-    this.label,
-    this.icon,
-    this.bold = false,
-    this.accent = false,
+    this.showRightDivider = true,
   });
 
-  final SmartisanPalette palette;
+  final bool isDark;
+  final String assetKey;
+  final String label;
   final VoidCallback onTap;
-  final String? label;
-  final IconData? icon;
-  final bool bold;
-  final bool accent;
+  final bool showRightDivider;
+
+  @override
+  State<_RtfBarBtn> createState() => _RtfBarBtnState();
+}
+
+class _RtfBarBtnState extends State<_RtfBarBtn> {
+  bool _down = false;
 
   @override
   Widget build(BuildContext context) {
-    final fg = accent ? palette.markdownAccent : palette.listTitle;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 3),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(7),
-        onTap: onTap,
+    final bgColor = widget.isDark
+        ? (_down ? const Color(0xFF302D30) : const Color(0xFF232123))
+        : (_down ? const Color(0xFFF0DFBA) : const Color(0xFFFAEDD2));
+    return Expanded(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: (_) => setState(() => _down = true),
+        onTapCancel: () => setState(() => _down = false),
+        onTapUp: (_) {
+          setState(() => _down = false);
+          widget.onTap();
+        },
         child: Container(
-          constraints: const BoxConstraints(minWidth: 36),
-          padding: const EdgeInsets.symmetric(horizontal: 8),
+          height: SmartisanMetrics.quickInputBarHeight,
+          decoration: BoxDecoration(
+            color: bgColor,
+            border: widget.showRightDivider
+                ? Border(
+                    right: BorderSide(
+                      color: widget.isDark ? const Color(0xFF343134) : const Color(0xFFE3CEA3),
+                      width: 0.7,
+                    ),
+                  )
+                : null,
+          ),
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              Image(
+                image: SmartisanAssets.imageProvider(
+                  _down ? '${widget.assetKey}_active' : widget.assetKey,
+                  isDark: widget.isDark,
+                  scale: 3.0,
+                ),
+                height: 40,
+                fit: BoxFit.contain,
+              ),
+              Positioned(
+                bottom: 3,
+                child: Text(
+                  widget.label,
+                  style: TextStyle(
+                    fontSize: 9,
+                    height: 1.0,
+                    color: widget.isDark ? const Color(0xFF9C9690) : const Color(0xFFB38B59),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MdBarBtn extends StatefulWidget {
+  const _MdBarBtn({
+    required this.isDark,
+    required this.bgKey,
+    required this.label,
+    required this.onTap,
+  });
+
+  final bool isDark;
+  final String bgKey;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  State<_MdBarBtn> createState() => _MdBarBtnState();
+}
+
+class _MdBarBtnState extends State<_MdBarBtn> {
+  bool _down = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: GestureDetector(
+        onTapDown: (_) => setState(() => _down = true),
+        onTapCancel: () => setState(() => _down = false),
+        onTapUp: (_) {
+          setState(() => _down = false);
+          widget.onTap();
+        },
+        child: Container(
+          height: SmartisanMetrics.quickInputBarHeight,
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: accent
-                ? palette.markdownAccent.withValues(alpha: 0.14)
-                : palette.paperBg.withValues(alpha: 0.7),
-            borderRadius: BorderRadius.circular(7),
-            border: Border.all(
-              color: accent
-                  ? palette.markdownAccent.withValues(alpha: 0.45)
-                  : palette.dividerDark,
+            image: SmartisanAssets.ninePatchDecoration(
+              _down ? 'md_btn_pressed' : widget.bgKey,
+              isDark: widget.isDark,
+              scale: 3.0,
             ),
           ),
-          child: icon != null
-              ? Icon(icon, size: 18, color: fg)
-              : Text(
-                  label!,
-                  style: TextStyle(
-                    color: fg,
-                    fontSize: 13.5,
-                    fontWeight: bold ? FontWeight.w800 : FontWeight.w600,
-                  ),
-                ),
+          child: Text(
+            widget.label,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w500,
+              color: widget.isDark ? const Color(0xFF98BF6F) : const Color(0xFF95AC3E),
+            ),
+          ),
         ),
       ),
-    );
-  }
-}
-
-class _InlineAttachmentGallery extends StatelessWidget {
-  const _InlineAttachmentGallery({
-    required this.hashes,
-    required this.palette,
-  });
-
-  final List<String> hashes;
-  final SmartisanPalette palette;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: hashes.map((h) {
-        return FutureBuilder<String?>(
-          future: RustCore.instance.getAttachmentPath(h),
-          builder: (ctx, snap) {
-            final path = snap.data;
-            if (path == null) return const SizedBox.shrink();
-            return Container(
-              margin: const EdgeInsets.only(bottom: 12),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: palette.dividerDark),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.08),
-                    blurRadius: 6,
-                    offset: const Offset(0, 2),
-                  ),
-                ],
-              ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(8),
-                child: Image.file(File(path), fit: BoxFit.cover),
-              ),
-            );
-          },
-        );
-      }).toList(),
-    );
-  }
-}
-
-class _InteractiveReaderView extends StatelessWidget {
-  const _InteractiveReaderView({
-    required this.content,
-    required this.palette,
-    required this.fontScale,
-    required this.onToggleChecklist,
-    required this.onWikiLinkTap,
-  });
-
-  final String content;
-  final SmartisanPalette palette;
-  final double fontScale;
-  final ValueChanged<int> onToggleChecklist;
-  final ValueChanged<String> onWikiLinkTap;
-
-  static final RegExp _imgRe = RegExp(r'^!\[([^\]]*)\]\(attachment://([a-fA-F0-9]{64})\)$');
-  static final RegExp _linkRe = RegExp(r'\[\[([^\[\]\n]+)\]\]');
-
-  @override
-  Widget build(BuildContext context) {
-    final lines = content.split('\n');
-    final widgets = <Widget>[];
-    var inCode = false;
-    final codeBuf = <String>[];
-
-    for (var i = 0; i < lines.length; i++) {
-      final line = lines[i];
-      if (line.trim().startsWith('```')) {
-        if (inCode) {
-          widgets.add(_buildCodeBlock(codeBuf.join('\n')));
-          codeBuf.clear();
-          inCode = false;
-        } else {
-          inCode = true;
-        }
-        continue;
-      }
-      if (inCode) {
-        codeBuf.add(line);
-        continue;
-      }
-
-      final imgMatch = _imgRe.firstMatch(line.trim());
-      if (imgMatch != null) {
-        widgets.add(_buildImageBlock(imgMatch.group(2)!, imgMatch.group(1)!));
-        continue;
-      }
-
-      if (line.startsWith('# ')) {
-        widgets.add(Padding(
-          padding: const EdgeInsets.only(top: 6, bottom: 8),
-          child: Text(
-            line.substring(2),
-            style: TextStyle(
-              color: palette.listTitle,
-              fontSize: 22 * fontScale,
-              fontWeight: FontWeight.w700,
-              height: 1.38,
-            ),
-          ),
-        ));
-      } else if (line.startsWith('## ')) {
-        widgets.add(Padding(
-          padding: const EdgeInsets.only(top: 10, bottom: 6),
-          child: Text(
-            line.substring(3),
-            style: TextStyle(
-              color: palette.listTitle,
-              fontSize: 18.5 * fontScale,
-              fontWeight: FontWeight.w700,
-              height: 1.42,
-            ),
-          ),
-        ));
-      } else if (line.startsWith('> ')) {
-        widgets.add(Container(
-          margin: const EdgeInsets.symmetric(vertical: 6),
-          padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
-          decoration: BoxDecoration(
-            border: Border(left: BorderSide(color: palette.cursorColor, width: 3)),
-            color: palette.selectionBg.withValues(alpha: 0.25),
-          ),
-          child: Text(
-            line.substring(2),
-            style: TextStyle(
-              color: palette.quoteText,
-              fontSize: 14.5 * fontScale,
-              fontStyle: FontStyle.italic,
-              height: 1.65,
-            ),
-          ),
-        ));
-      } else if (line.startsWith('- [ ] ') || line.startsWith('- [x] ') || line.startsWith('- [X] ')) {
-        final checked = !line.startsWith('- [ ] ');
-        final idx = i;
-        widgets.add(InkWell(
-          onTap: () => onToggleChecklist(idx),
-          borderRadius: BorderRadius.circular(6),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 5),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(
-                  checked ? Icons.check_box_rounded : Icons.check_box_outline_blank_rounded,
-                  size: 20,
-                  color: checked ? palette.markdownAccent : palette.cursorColor,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    line.substring(6),
-                    style: TextStyle(
-                      color: checked ? palette.timeText : palette.bodyText,
-                      fontSize: 15.5 * fontScale,
-                      height: 1.55,
-                      decoration: checked ? TextDecoration.lineThrough : null,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ));
-      } else if (line.trim().isEmpty) {
-        widgets.add(const SizedBox(height: 10));
-      } else {
-        final links = _linkRe.allMatches(line).map((m) => m.group(1)!).toList();
-        widgets.add(Padding(
-          padding: const EdgeInsets.symmetric(vertical: 3),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                line.replaceAll('**', ''),
-                style: TextStyle(
-                  color: palette.bodyText,
-                  fontSize: 16 * fontScale,
-                  height: 1.75,
-                ),
-              ),
-              if (links.isNotEmpty)
-                Wrap(
-                  spacing: 6,
-                  children: links
-                      .map((t) => TextButton.icon(
-                            onPressed: () => onWikiLinkTap(t),
-                            icon: Icon(Icons.north_east_rounded, size: 14, color: palette.linkBlue),
-                            label: Text(t, style: TextStyle(color: palette.linkBlue, fontSize: 12.5)),
-                            style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-                          ))
-                      .toList(),
-                ),
-            ],
-          ),
-        ));
-      }
-    }
-
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: widgets);
-  }
-
-  Widget _buildCodeBlock(String code) {
-    return Container(
-      margin: const EdgeInsets.symmetric(vertical: 8),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: palette.isDark
-            ? Colors.black.withValues(alpha: 0.4)
-            : const Color(0xFFEEE6D8),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: palette.dividerDark),
-      ),
-      child: SelectableText(
-        code,
-        style: TextStyle(
-          fontFamily: 'monospace',
-          fontSize: 13 * fontScale,
-          color: palette.listTitle,
-          height: 1.5,
-        ),
-      ),
-    );
-  }
-
-  Widget _buildImageBlock(String hash, String caption) {
-    return FutureBuilder<String?>(
-      future: RustCore.instance.getAttachmentPath(hash),
-      builder: (ctx, snap) {
-        final path = snap.data;
-        if (path == null) return const SizedBox.shrink();
-        return Padding(
-          padding: const EdgeInsets.symmetric(vertical: 10),
-          child: Column(
-            children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(8),
-                child: Image.file(File(path), fit: BoxFit.cover),
-              ),
-              if (caption.trim().isNotEmpty) ...[
-                const SizedBox(height: 6),
-                Text(
-                  caption,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: palette.quoteText,
-                    fontSize: SmartisanMetrics.detailCaptionSize * fontScale,
-                    fontStyle: FontStyle.italic,
-                  ),
-                ),
-              ],
-            ],
-          ),
-        );
-      },
     );
   }
 }

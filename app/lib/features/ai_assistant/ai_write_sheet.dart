@@ -218,7 +218,7 @@ class _AiWriteSheetState extends State<AiWriteSheet> {
                         }
                       },
                       style: FilledButton.styleFrom(
-                        backgroundColor: p.titleBarBottom,
+                        backgroundColor: p.titleBarColor,
                         foregroundColor: Colors.white,
                       ),
                       child: const Text('发送'),

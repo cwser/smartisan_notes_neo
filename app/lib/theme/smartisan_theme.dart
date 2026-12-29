@@ -1,8 +1,36 @@
 import 'package:flutter/material.dart';
 
-enum PaperStyle {
-  classic,
+enum AppThemePreference {
+  system,
   light,
+  dark;
+
+  String get displayName {
+    switch (this) {
+      case AppThemePreference.system:
+        return '跟随系统';
+      case AppThemePreference.light:
+        return '浅色';
+      case AppThemePreference.dark:
+        return '深色';
+    }
+  }
+
+  static AppThemePreference fromApi(String? raw) {
+    switch ((raw ?? '').toLowerCase()) {
+      case 'light':
+        return AppThemePreference.light;
+      case 'dark':
+        return AppThemePreference.dark;
+      default:
+        return AppThemePreference.system;
+    }
+  }
+}
+
+enum PaperStyle {
+  light,
+  classic,
   warm,
   vintage,
   dark,
@@ -12,22 +40,61 @@ enum PaperStyle {
 
   String get displayName {
     switch (this) {
-      case PaperStyle.classic:
-        return '经典米黄';
       case PaperStyle.light:
-        return '素雅宣白';
+        return '浅色';
+      case PaperStyle.classic:
+        return '默认';
       case PaperStyle.warm:
-        return '暖棕复古';
+        return '深色';
       case PaperStyle.vintage:
-        return '羊皮旧纸';
+        return '最深';
       case PaperStyle.dark:
-        return '暗夜石墨';
+        return '暗夜';
       case PaperStyle.obsidian:
-        return '曜石纯黑';
+        return '纯黑';
     }
   }
 
   bool get isDark => this == PaperStyle.dark || this == PaperStyle.obsidian;
+
+  String get headerAssetKey {
+    switch (this) {
+      case PaperStyle.light:
+        return 'paper_light_header';
+      case PaperStyle.warm:
+        return 'paper_warm_header';
+      case PaperStyle.vintage:
+        return 'paper_vintage_header';
+      default:
+        return 'paper_classic_header';
+    }
+  }
+
+  String get itemAssetKey {
+    switch (this) {
+      case PaperStyle.light:
+        return 'paper_light_item';
+      case PaperStyle.warm:
+        return 'paper_warm_item';
+      case PaperStyle.vintage:
+        return 'paper_vintage_item';
+      default:
+        return 'paper_classic_item';
+    }
+  }
+
+  String get footerAssetKey {
+    switch (this) {
+      case PaperStyle.light:
+        return 'paper_light_footer';
+      case PaperStyle.warm:
+        return 'paper_warm_footer';
+      case PaperStyle.vintage:
+        return 'paper_vintage_footer';
+      default:
+        return 'paper_classic_footer';
+    }
+  }
 
   static PaperStyle fromApi(String? raw) {
     switch ((raw ?? '').toLowerCase()) {
@@ -47,6 +114,34 @@ enum PaperStyle {
   }
 }
 
+enum EditorFormatMode {
+  plain,
+  richText,
+  markdown;
+
+  String get displayName {
+    switch (this) {
+      case EditorFormatMode.plain:
+        return '纯文本';
+      case EditorFormatMode.richText:
+        return '富文本';
+      case EditorFormatMode.markdown:
+        return 'Markdown';
+    }
+  }
+
+  static EditorFormatMode fromApi(String? raw) {
+    switch ((raw ?? '').toLowerCase()) {
+      case 'plain':
+        return EditorFormatMode.plain;
+      case 'markdown':
+        return EditorFormatMode.markdown;
+      default:
+        return EditorFormatMode.richText;
+    }
+  }
+}
+
 class SmartisanPalette {
   const SmartisanPalette({
     required this.isDark,
@@ -54,9 +149,10 @@ class SmartisanPalette {
     required this.paperBg,
     required this.cardBg,
     required this.surfaceElevated,
-    required this.titleBarTop,
-    required this.titleBarBottom,
-    required this.titleBarBorder,
+    required this.settingsBg,
+    required this.settingsCardBg,
+    required this.settingsBarBg,
+    required this.titleBarColor,
     required this.titleBarText,
     required this.titleBarShadow,
     required this.deleteWoodBg,
@@ -73,11 +169,10 @@ class SmartisanPalette {
     required this.markdownAccentPressed,
     required this.searchMatch,
     required this.favStar,
-    required this.favStarMuted,
     required this.linkBlue,
     required this.warningRed,
     required this.successGreen,
-    required this.grainStrength,
+    required this.pullRefreshText,
   });
 
   final bool isDark;
@@ -85,9 +180,10 @@ class SmartisanPalette {
   final Color paperBg;
   final Color cardBg;
   final Color surfaceElevated;
-  final Color titleBarTop;
-  final Color titleBarBottom;
-  final Color titleBarBorder;
+  final Color settingsBg;
+  final Color settingsCardBg;
+  final Color settingsBarBg;
+  final Color titleBarColor;
   final Color titleBarText;
   final Color titleBarShadow;
   final Color deleteWoodBg;
@@ -104,71 +200,66 @@ class SmartisanPalette {
   final Color markdownAccentPressed;
   final Color searchMatch;
   final Color favStar;
-  final Color favStarMuted;
   final Color linkBlue;
   final Color warningRed;
   final Color successGreen;
-  final double grainStrength;
+  final Color pullRefreshText;
 
-  static SmartisanPalette forPaper(PaperStyle style) {
-    if (style.isDark) {
-      final isObsidian = style == PaperStyle.obsidian;
-      return SmartisanPalette(
+  static SmartisanPalette resolve({
+    required bool isDark,
+    PaperStyle paperStyle = PaperStyle.classic,
+  }) {
+    if (isDark) {
+      return const SmartisanPalette(
         isDark: true,
-        windowBg: isObsidian ? const Color(0xFF121112) : const Color(0xFF1C1A1C),
-        paperBg: isObsidian ? const Color(0xFF121112) : const Color(0xFF1C1A1C),
-        cardBg: isObsidian ? const Color(0xFF191719) : const Color(0xFF232123),
-        surfaceElevated: const Color(0xFF2B292B),
-        titleBarTop: const Color(0xFF2A272A),
-        titleBarBottom: const Color(0xFF1D1B1D),
-        titleBarBorder: const Color(0xFF111011),
-        titleBarText: const Color(0xFFCFCFCF),
-        titleBarShadow: const Color(0xFF000000),
-        deleteWoodBg: const Color(0xFF4A2C1A),
-        listTitle: const Color(0xFFD8D5D2),
-        bodyText: const Color(0xFFCFCFCF),
-        quoteText: const Color(0xFF9C9895),
-        timeText: const Color(0xFF727072),
-        folderText: const Color(0xFF8A878A),
-        cursorColor: const Color(0xFFEDEDED),
-        selectionBg: const Color(0x44AB8A72),
-        dividerDark: const Color(0xFF2E2C2E),
-        dividerLight: const Color(0x14FFFFFF),
-        markdownAccent: const Color(0xFF98BF6F),
-        markdownAccentPressed: const Color(0xFF7FA854),
-        searchMatch: const Color(0xFFE65C53),
-        favStar: const Color(0xFFFDB92A),
-        favStarMuted: const Color(0xFF4A474A),
-        linkBlue: const Color(0xFF6B9DFF),
-        warningRed: const Color(0xFFFF5D52),
-        successGreen: const Color(0xFF79AD31),
-        grainStrength: 0.022,
+        windowBg: Color(0xFF121112),
+        paperBg: Color(0xFF1C1A1C),
+        cardBg: Color(0xFF211F21),
+        surfaceElevated: Color(0xFF272527),
+        settingsBg: Color(0xFF121112),
+        settingsCardBg: Color(0xFF1E1C1E),
+        settingsBarBg: Color(0xFF1C1A1C),
+        titleBarColor: Color(0xFF201E20),
+        titleBarText: Color(0xFFCFCFCF),
+        titleBarShadow: Color(0xFF000000),
+        deleteWoodBg: Color(0xFF4A2C1A),
+        listTitle: Color(0xFFCFCFCF),
+        bodyText: Color(0xFFCFCFCF),
+        quoteText: Color(0xFFACACAC),
+        timeText: Color(0xFF696969),
+        folderText: Color(0xFF828282),
+        cursorColor: Color(0xFFEDEDED),
+        selectionBg: Color(0xFF2E2B2E),
+        dividerDark: Color(0xFF333133),
+        dividerLight: Color(0x0DFFFFFF),
+        markdownAccent: Color(0xFF98BF6F),
+        markdownAccentPressed: Color(0xFF7FA854),
+        searchMatch: Color(0xFFE65C53),
+        favStar: Color(0xFFFDB92A),
+        linkBlue: Color(0xFF6B9DFF),
+        warningRed: Color(0xFFFF5D52),
+        successGreen: Color(0xFF79AD31),
+        pullRefreshText: Color(0xFFCFCFCF),
       );
     }
 
-    final Color paper = switch (style) {
-      PaperStyle.light => const Color(0xFFF7F3EB),
+    final Color paper = switch (paperStyle) {
+      PaperStyle.light => const Color(0xFFFCFBF7),
       PaperStyle.warm => const Color(0xFFF7EEDD),
       PaperStyle.vintage => const Color(0xFFEBDEC9),
-      _ => const Color(0xFFF8F3E9),
-    };
-
-    final Color card = switch (style) {
-      PaperStyle.light => const Color(0xFFFCFBF7),
-      PaperStyle.warm => const Color(0xFFFAF3E6),
-      PaperStyle.vintage => const Color(0xFFF2E7D5),
-      _ => const Color(0xFFFBF8F1),
+      _ => const Color(0xFFF9F5EC),
     };
 
     return SmartisanPalette(
       isDark: false,
-      windowBg: paper,
+      windowBg: const Color(0xFFF5E6C8),
       paperBg: paper,
-      cardBg: card,
-      surfaceElevated: const Color(0xFFFDFBF6),
-      titleBarTop: const Color(0xFF846D5C),
-      titleBarBottom: const Color(0xFF6D5849),
-      titleBarBorder: const Color(0xFF514034),
+      cardBg: const Color(0xFFFBF8F1),
+      surfaceElevated: const Color(0xFFFAFAFA),
+      settingsBg: const Color(0xFFF1F1F1),
+      settingsCardBg: const Color(0xFFFFFFFF),
+      settingsBarBg: const Color(0xFFF5F5F5),
+      titleBarColor: const Color(0xFF786353),
       titleBarText: const Color(0xFFFFFFFF),
       titleBarShadow: const Color(0xFF453D3B),
       deleteWoodBg: const Color(0xFF613B24),
@@ -185,44 +276,64 @@ class SmartisanPalette {
       markdownAccentPressed: const Color(0xFF7D9812),
       searchMatch: const Color(0xFFE65C53),
       favStar: const Color(0xFFFDB92A),
-      favStarMuted: const Color(0xFFDBCFC0),
       linkBlue: const Color(0xFF5C89F2),
       warningRed: const Color(0xFFCC3E39),
       successGreen: const Color(0xFF79AD31),
-      grainStrength: 0.028,
+      pullRefreshText: const Color(0xFF9A7F6B),
     );
+  }
+}
+
+class _SmartisanDecelerateCurve extends Curve {
+  const _SmartisanDecelerateCurve(this.factor);
+
+  final double factor;
+
+  @override
+  double transformInternal(double t) {
+    final inv = 1.0 - t;
+    double p = 1.0;
+    final exp = (factor * 2).round();
+    for (var i = 0; i < exp; i++) {
+      p *= inv;
+    }
+    return 1.0 - p;
   }
 }
 
 class SmartisanMotion {
   static const Duration listAdjust = Duration(milliseconds: 200);
-  static const Duration pageTransit3D = Duration(milliseconds: 300);
-  static const Duration bottomSheet = Duration(milliseconds: 160);
+  static const Duration pageTransit = Duration(milliseconds: 300);
+  static const Duration pageReverse = Duration(milliseconds: 280);
+  static const Duration popupEnter = Duration(milliseconds: 150);
+  static const Duration popupExit = Duration(milliseconds: 100);
+  static const Duration bottomSheet = Duration(milliseconds: 150);
   static const Duration navTransit = Duration(milliseconds: 150);
-  static const Duration quickTap = Duration(milliseconds: 90);
+  static const Duration slideReveal = Duration(milliseconds: 200);
 
-  static const Curve decelerateExpo = Cubic(0.16, 1.0, 0.3, 1.0);
-  static const Curve decelerateQuint = Cubic(0.22, 1.0, 0.36, 1.0);
-  static const Curve fastOutSlowIn = Curves.fastOutSlowIn;
+  static const Curve decelerateExpo = _SmartisanDecelerateCurve(3.0);
+  static const Curve decelerateQuint = _SmartisanDecelerateCurve(2.0);
 }
 
 class SmartisanMetrics {
   static const double titleBarHeight = 50.0;
-  static const double detailPaddingLeft = 28.0;
-  static const double detailPaddingRight = 20.0;
+  static const double detailHeaderHeight = 51.0;
+  static const double quickInputBarHeight = 42.7;
+  static const double detailPaddingLeft = 42.0;
+  static const double detailPaddingRight = 18.0;
   static const double listTitleSize = 16.5;
-  static const double detailTitleSize = 20.0;
   static const double detailBodySize = 16.0;
-  static const double detailQuoteSize = 14.5;
-  static const double detailCaptionSize = 14.0;
+  static const double detailQuoteSize = 14.0;
+  static const double detailCaptionSize = 14.5;
 }
 
 ThemeData buildSmartisanThemeData(SmartisanPalette p, {double fontScale = 1.0}) {
   final base = p.isDark ? ThemeData.dark(useMaterial3: true) : ThemeData.light(useMaterial3: true);
   return base.copyWith(
     scaffoldBackgroundColor: p.windowBg,
+    splashFactory: NoSplash.splashFactory,
     colorScheme: base.colorScheme.copyWith(
-      primary: p.titleBarBottom,
+      primary: p.titleBarColor,
       secondary: p.markdownAccent,
       surface: p.surfaceElevated,
       error: p.warningRed,

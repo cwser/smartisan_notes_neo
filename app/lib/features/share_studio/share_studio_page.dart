@@ -3,8 +3,6 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
-import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
@@ -13,9 +11,7 @@ import '../../bridge/rust_bridge.dart';
 import '../../models/models.dart';
 import '../../state/app_controller.dart';
 import '../../theme/smartisan_theme.dart';
-import '../../widgets/paper_surface.dart';
 import '../../widgets/smartisan_app_bar.dart';
-import '../../widgets/smartisan_icons.dart';
 
 class ShareStudioPage extends StatefulWidget {
   const ShareStudioPage({
@@ -33,24 +29,15 @@ class ShareStudioPage extends StatefulWidget {
 
 class _ShareStudioPageState extends State<ShareStudioPage> {
   final GlobalKey _captureKey = GlobalKey();
-  late PaperStyle _cardStyle;
+  late bool _cardDark;
   late bool _showFooter;
-  late TextEditingController _footerCtrl;
-  bool _showLines = false;
   bool _exporting = false;
 
   @override
   void initState() {
     super.initState();
-    _cardStyle = widget.note.paperStyle;
+    _cardDark = false;
     _showFooter = widget.controller.showShareFooter;
-    _footerCtrl = TextEditingController(text: widget.controller.shareFooterText);
-  }
-
-  @override
-  void dispose() {
-    _footerCtrl.dispose();
-    super.dispose();
   }
 
   Future<ui.Image> _captureCardImage({double pixelRatio = 3.0}) async {
@@ -65,9 +52,7 @@ class _ShareStudioPageState extends State<ShareStudioPage> {
       final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
       if (byteData == null) return;
       final dir = await getTemporaryDirectory();
-      final file = File(
-        '${dir.path}/smartisan_card_${DateTime.now().millisecondsSinceEpoch}.png',
-      );
+      final file = File('${dir.path}/smartisan_${DateTime.now().millisecondsSinceEpoch}.png');
       await file.writeAsBytes(byteData.buffer.asUint8List());
       await Share.shareXFiles([XFile(file.path)], text: widget.note.title);
     } finally {
@@ -75,22 +60,20 @@ class _ShareStudioPageState extends State<ShareStudioPage> {
     }
   }
 
-  Future<void> _exportNineGridImages() async {
+  Future<void> _exportNineGrid() async {
     setState(() => _exporting = true);
     try {
       final fullImage = await _captureCardImage(pixelRatio: 2.5);
       final w = fullImage.width;
       final h = fullImage.height;
       final sliceCount = (h / (w * 1.15)).ceil().clamp(1, 9);
-      final sliceHeight = (h / sliceCount).ceil();
+      final sliceH = (h / sliceCount).ceil();
       final dir = await getTemporaryDirectory();
       final files = <XFile>[];
-
       for (var i = 0; i < sliceCount; i++) {
-        final top = i * sliceHeight;
-        final actualH = (top + sliceHeight > h) ? (h - top) : sliceHeight;
+        final top = i * sliceH;
+        final actualH = (top + sliceH > h) ? (h - top) : sliceH;
         if (actualH <= 0) continue;
-
         final recorder = ui.PictureRecorder();
         final canvas = Canvas(recorder);
         canvas.drawImageRect(
@@ -102,27 +85,17 @@ class _ShareStudioPageState extends State<ShareStudioPage> {
         final sliceImg = await recorder.endRecording().toImage(w, actualH);
         final bytes = await sliceImg.toByteData(format: ui.ImageByteFormat.png);
         if (bytes != null) {
-          final f = File(
-            '${dir.path}/smartisan_grid_${DateTime.now().millisecondsSinceEpoch}_${i + 1}.png',
-          );
+          final f = File('${dir.path}/smartisan_part_${i + 1}.png');
           await f.writeAsBytes(bytes.buffer.asUint8List());
           files.add(XFile(f.path));
         }
       }
       if (files.isNotEmpty) {
-        await Share.shareXFiles(files, text: '${widget.note.title}（分页卡片）');
+        await Share.shareXFiles(files, text: widget.note.title);
       }
     } finally {
       if (mounted) setState(() => _exporting = false);
     }
-  }
-
-  Future<void> _exportMarkdown() async {
-    final dir = await getTemporaryDirectory();
-    final safeName = widget.note.title.replaceAll(RegExp(r'[/\\:*?"<>|]'), '_');
-    final file = File('${dir.path}/$safeName.md');
-    await file.writeAsString(widget.note.content);
-    await Share.shareXFiles([XFile(file.path)], text: widget.note.title);
   }
 
   Future<void> _exportPdf() async {
@@ -131,10 +104,8 @@ class _ShareStudioPageState extends State<ShareStudioPage> {
       final image = await _captureCardImage(pixelRatio: 2.5);
       final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
       if (byteData == null) return;
-      final Uint8List pngBytes = byteData.buffer.asUint8List();
-
       final doc = pw.Document();
-      final memImage = pw.MemoryImage(pngBytes);
+      final memImage = pw.MemoryImage(byteData.buffer.asUint8List());
       doc.addPage(
         pw.Page(
           margin: const pw.EdgeInsets.all(18),
@@ -142,9 +113,7 @@ class _ShareStudioPageState extends State<ShareStudioPage> {
         ),
       );
       final dir = await getTemporaryDirectory();
-      final file = File(
-        '${dir.path}/smartisan_note_${DateTime.now().millisecondsSinceEpoch}.pdf',
-      );
+      final file = File('${dir.path}/smartisan_${DateTime.now().millisecondsSinceEpoch}.pdf');
       await file.writeAsBytes(await doc.save());
       await Share.shareXFiles([XFile(file.path)], text: widget.note.title);
     } finally {
@@ -152,64 +121,106 @@ class _ShareStudioPageState extends State<ShareStudioPage> {
     }
   }
 
+  Future<void> _exportMarkdown() async {
+    final dir = await getTemporaryDirectory();
+    final safe = widget.note.title.replaceAll(RegExp(r'[/\\:*?"<>|]'), '_');
+    final file = File('${dir.path}/$safe.md');
+    await file.writeAsString(widget.note.content);
+    await Share.shareXFiles([XFile(file.path)], text: widget.note.title);
+  }
+
   @override
   Widget build(BuildContext context) {
-    final appPalette = widget.controller.palette;
-    final cardPalette = SmartisanPalette.forPaper(_cardStyle);
+    final p = widget.controller.paletteFor(context);
+    final isDark = p.isDark;
+    final cardPalette = SmartisanPalette.resolve(isDark: _cardDark);
+    final cardPaperColor = _cardDark ? const Color(0xFF1E1D1F) : const Color(0xFFFDFBF6);
+    final frameLineColor = _cardDark ? const Color(0xFF3E3B3E) : const Color(0xFFD9CFBF);
 
     return Scaffold(
-      backgroundColor: appPalette.isDark ? const Color(0xFF100F10) : const Color(0xFFE7DFD3),
-      body: Column(
-        children: [
-          SmartisanTitleBar(
-            palette: appPalette,
-            title: '长图与导出工作室',
-            leading: SmartisanBarButton(
-              palette: appPalette,
-              icon: Icons.arrow_back_ios_new_rounded,
-              label: '返回',
-              onTap: () => Navigator.pop(context),
+      backgroundColor: p.windowBg,
+      body: SmartisanWoodBackground(
+        isDark: isDark,
+        child: Column(
+          children: [
+            SmartisanTitleBar(
+              palette: p,
+              title: '以图片形式分享',
+              leading: SmartisanTitleBarIconButton(
+                isDark: isDark,
+                assetKey: 'btn_back',
+                tooltip: '返回',
+                onTap: () => Navigator.pop(context),
+              ),
+              trailing: SmartisanTitleBarIconButton(
+                isDark: isDark,
+                assetKey: 'btn_share',
+                onTap: _exporting ? () {} : _exportLongImage,
+              ),
             ),
-            trailing: SmartisanBarButton(
-              palette: appPalette,
-              icon: Icons.copy_all_rounded,
-              tooltip: '复制纯 Markdown',
-              onTap: () {
-                Clipboard.setData(ClipboardData(text: widget.note.content));
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('已复制 Markdown 全文')),
-                );
-              },
-            ),
-          ),
-          Expanded(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 420),
-                  child: RepaintBoundary(
-                    key: _captureKey,
-                    child: Container(
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(10),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.22),
-                            blurRadius: 22,
-                            offset: const Offset(0, 10),
-                          ),
-                        ],
-                      ),
-                      child: PaperSurface(
-                        palette: cardPalette,
-                        showLines: _showLines,
-                        borderRadius: BorderRadius.circular(10),
-                        child: _ClassicLongCardBody(
-                          note: widget.note,
-                          palette: cardPalette,
-                          showFooter: _showFooter,
-                          footerText: _footerCtrl.text,
+            Expanded(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(12, 16, 12, 24),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 400),
+                    child: RepaintBoundary(
+                      key: _captureKey,
+                      child: Container(
+                        width: double.infinity,
+                        color: cardPaperColor,
+                        padding: const EdgeInsets.fromLTRB(16, 22, 16, 26),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            CustomPaint(
+                              painter: _NotchedCalligraphyFramePainter(lineColor: frameLineColor),
+                              child: Padding(
+                                padding: const EdgeInsets.fromLTRB(22, 24, 22, 26),
+                                child: _LongImageContent(
+                                  content: widget.note.content,
+                                  palette: cardPalette,
+                                ),
+                              ),
+                            ),
+                            if (_showFooter) ...[
+                              const SizedBox(height: 18),
+                              Padding(
+                                padding: const EdgeInsets.only(left: 12),
+                                child: Row(
+                                  children: [
+                                    Container(
+                                      width: 18,
+                                      height: 18,
+                                      decoration: BoxDecoration(
+                                        color: frameLineColor,
+                                        shape: BoxShape.circle,
+                                      ),
+                                      alignment: Alignment.center,
+                                      child: Text(
+                                        'T',
+                                        style: TextStyle(
+                                          color: cardPaperColor,
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                          height: 1.0,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      widget.controller.shareFooterText,
+                                      style: TextStyle(
+                                        color: cardPalette.timeText,
+                                        fontSize: 12.5,
+                                        letterSpacing: 0.6,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                       ),
                     ),
@@ -217,203 +228,172 @@ class _ShareStudioPageState extends State<ShareStudioPage> {
                 ),
               ),
             ),
-          ),
-          Container(
-            padding: EdgeInsets.fromLTRB(
-              16,
-              12,
-              16,
-              MediaQuery.paddingOf(context).bottom + 12,
-            ),
-            decoration: BoxDecoration(
-              color: appPalette.surfaceElevated,
-              border: Border(top: BorderSide(color: appPalette.dividerDark)),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                PaperStyleSelector(
-                  selected: _cardStyle,
-                  onSelect: (s) => setState(() => _cardStyle = s),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    FilterChip(
-                      label: const Text('信纸横线'),
-                      selected: _showLines,
-                      onSelected: (v) => setState(() => _showLines = v),
-                    ),
-                    const SizedBox(width: 8),
-                    FilterChip(
-                      label: const Text('经典落款'),
-                      selected: _showFooter,
-                      onSelected: (v) {
-                        setState(() => _showFooter = v);
-                        widget.controller.setShareFooter(show: v);
-                      },
-                    ),
-                    const SizedBox(width: 8),
-                    if (_showFooter)
+            Container(
+              padding: EdgeInsets.fromLTRB(
+                14,
+                10,
+                14,
+                MediaQuery.paddingOf(context).bottom + 10,
+              ),
+              decoration: BoxDecoration(
+                color: isDark ? const Color(0xFF1F1D1F) : const Color(0xFFF9F4EA),
+                border: Border(top: BorderSide(color: p.dividerDark)),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      _ShareTogglePill(
+                        label: '浅色信纸',
+                        selected: !_cardDark,
+                        isDark: isDark,
+                        onTap: () => setState(() => _cardDark = false),
+                      ),
+                      const SizedBox(width: 8),
+                      _ShareTogglePill(
+                        label: '深色信纸',
+                        selected: _cardDark,
+                        isDark: isDark,
+                        onTap: () => setState(() => _cardDark = true),
+                      ),
+                      const Spacer(),
+                      _ShareTogglePill(
+                        label: '页脚落款',
+                        selected: _showFooter,
+                        isDark: isDark,
+                        onTap: () {
+                          final next = !_showFooter;
+                          setState(() => _showFooter = next);
+                          widget.controller.setShareFooter(show: next);
+                        },
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
                       Expanded(
-                        child: TextField(
-                          controller: _footerCtrl,
-                          style: TextStyle(fontSize: 12.5, color: appPalette.bodyText),
-                          decoration: const InputDecoration(
-                            isDense: true,
-                            hintText: '自定义落款',
-                            border: UnderlineInputBorder(),
+                        child: FilledButton(
+                          onPressed: _exporting ? null : _exportLongImage,
+                          style: FilledButton.styleFrom(
+                            backgroundColor: p.titleBarColor,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                           ),
-                          onChanged: (v) {
-                            setState(() {});
-                            widget.controller.setShareFooter(text: v);
-                          },
+                          child: const Text('分享长图', maxLines: 1, softWrap: false),
                         ),
                       ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: FilledButton.icon(
-                        onPressed: _exporting ? null : _exportLongImage,
-                        icon: const Icon(Icons.image_outlined, size: 18),
-                        label: const Text('3x 长图'),
-                        style: FilledButton.styleFrom(
-                          backgroundColor: appPalette.titleBarBottom,
-                          foregroundColor: Colors.white,
+                      const SizedBox(width: 8),
+                      OutlinedButton(
+                        onPressed: _exporting ? null : _exportNineGrid,
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: p.listTitle,
+                          side: BorderSide(color: p.dividerDark),
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                         ),
+                        child: const Text('九宫格', maxLines: 1, softWrap: false),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: _exporting ? null : _exportNineGridImages,
-                        icon: const Icon(Icons.grid_view_rounded, size: 17),
-                        label: const Text('切图卡片'),
+                      const SizedBox(width: 6),
+                      IconButton.outlined(
+                        onPressed: _exporting ? null : _exportPdf,
+                        tooltip: '导出 PDF',
+                        style: IconButton.styleFrom(
+                          foregroundColor: p.listTitle,
+                          side: BorderSide(color: p.dividerDark),
+                        ),
+                        icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    IconButton.outlined(
-                      tooltip: '导出 PDF',
-                      onPressed: _exporting ? null : _exportPdf,
-                      icon: const Icon(Icons.picture_as_pdf_outlined, size: 19),
-                    ),
-                    const SizedBox(width: 4),
-                    IconButton.outlined(
-                      tooltip: '导出 Markdown',
-                      onPressed: _exporting ? null : _exportMarkdown,
-                      icon: const Icon(Icons.description_outlined, size: 19),
-                    ),
-                  ],
-                ),
-              ],
+                      const SizedBox(width: 4),
+                      IconButton.outlined(
+                        onPressed: _exporting ? null : _exportMarkdown,
+                        tooltip: '导出 Markdown',
+                        style: IconButton.styleFrom(
+                          foregroundColor: p.listTitle,
+                          side: BorderSide(color: p.dividerDark),
+                        ),
+                        icon: const Icon(Icons.description_outlined, size: 18),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
 }
 
-class _ClassicLongCardBody extends StatelessWidget {
-  const _ClassicLongCardBody({
-    required this.note,
+class _LongImageContent extends StatelessWidget {
+  const _LongImageContent({
+    required this.content,
     required this.palette,
-    required this.showFooter,
-    required this.footerText,
   });
 
-  final NoteDetailModel note;
+  final String content;
   final SmartisanPalette palette;
-  final bool showFooter;
-  final String footerText;
 
   static final RegExp _imgRe = RegExp(r'^!\[([^\]]*)\]\(attachment://([a-fA-F0-9]{64})\)$');
 
   @override
   Widget build(BuildContext context) {
-    final lines = note.content.split('\n');
-    final blocks = <Widget>[];
+    final lines = content.split('\n');
+    final children = <Widget>[];
     for (final raw in lines) {
       final line = raw.trimRight();
-      final imgMatch = _imgRe.firstMatch(line.trim());
-      if (imgMatch != null) {
-        blocks.add(
-          FutureBuilder<String?>(
-            future: RustCore.instance.getAttachmentPath(imgMatch.group(2)!),
-            builder: (ctx, snap) {
-              if (snap.data == null) return const SizedBox.shrink();
-              return Padding(
-                padding: const EdgeInsets.symmetric(vertical: 10),
-                child: Column(
-                  children: [
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(6),
-                      child: Image.file(File(snap.data!), fit: BoxFit.cover),
-                    ),
-                    if (imgMatch.group(1)!.isNotEmpty) ...[
-                      const SizedBox(height: 5),
-                      Text(
-                        imgMatch.group(1)!,
-                        style: TextStyle(
-                          color: palette.quoteText,
-                          fontSize: 12.5,
-                          fontStyle: FontStyle.italic,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              );
-            },
-          ),
-        );
+      final m = _imgRe.firstMatch(line.trim());
+      if (m != null) {
+        final path = RustCore.instance.cachedAttachmentPath(m.group(2)!);
+        if (path != null) {
+          children.add(Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(3),
+              child: Image.file(File(path), fit: BoxFit.cover),
+            ),
+          ));
+        }
       } else if (line.startsWith('# ')) {
-        blocks.add(Padding(
+        children.add(Padding(
           padding: const EdgeInsets.only(bottom: 10),
           child: Text(
             line.substring(2),
             style: TextStyle(
               color: palette.listTitle,
-              fontSize: 22,
+              fontSize: 20,
               fontWeight: FontWeight.w700,
-              height: 1.4,
+              height: 1.45,
             ),
           ),
         ));
       } else if (line.startsWith('## ')) {
-        blocks.add(Padding(
-          padding: const EdgeInsets.only(top: 10, bottom: 6),
+        children.add(Padding(
+          padding: const EdgeInsets.only(top: 8, bottom: 6),
           child: Text(
             line.substring(3),
             style: TextStyle(
               color: palette.listTitle,
-              fontSize: 18,
+              fontSize: 17.5,
               fontWeight: FontWeight.w700,
             ),
           ),
         ));
       } else if (line.startsWith('> ')) {
-        blocks.add(Container(
+        children.add(Container(
           margin: const EdgeInsets.symmetric(vertical: 6),
-          padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
+          padding: const EdgeInsets.only(left: 10),
           decoration: BoxDecoration(
-            border: Border(left: BorderSide(color: palette.cursorColor, width: 3)),
+            border: Border(left: BorderSide(color: palette.cursorColor, width: 2.5)),
           ),
           child: Text(
             line.substring(2),
-            style: TextStyle(
-              color: palette.quoteText,
-              fontSize: 14.5,
-              fontStyle: FontStyle.italic,
-              height: 1.65,
-            ),
+            style: TextStyle(color: palette.quoteText, fontSize: 14.5, height: 1.7),
           ),
         ));
       } else if (line.startsWith('- [x] ') || line.startsWith('- [X] ')) {
-        blocks.add(Padding(
+        children.add(Padding(
           padding: const EdgeInsets.symmetric(vertical: 3),
           child: Text(
             '☑ ${line.substring(6)}',
@@ -421,78 +401,113 @@ class _ClassicLongCardBody extends StatelessWidget {
               color: palette.timeText,
               fontSize: 15,
               decoration: TextDecoration.lineThrough,
-              height: 1.6,
+              height: 1.65,
             ),
           ),
         ));
       } else if (line.startsWith('- [ ] ')) {
-        blocks.add(Padding(
+        children.add(Padding(
           padding: const EdgeInsets.symmetric(vertical: 3),
           child: Text(
             '☐ ${line.substring(6)}',
-            style: TextStyle(color: palette.bodyText, fontSize: 15, height: 1.6),
+            style: TextStyle(color: palette.bodyText, fontSize: 15, height: 1.65),
           ),
         ));
       } else if (line.trim().isEmpty) {
-        blocks.add(const SizedBox(height: 8));
+        children.add(const SizedBox(height: 8));
       } else {
-        blocks.add(Padding(
-          padding: const EdgeInsets.symmetric(vertical: 2.5),
+        children.add(Padding(
+          padding: const EdgeInsets.symmetric(vertical: 2),
           child: Text(
             line.replaceAll('**', ''),
-            style: TextStyle(color: palette.bodyText, fontSize: 15.5, height: 1.78),
+            style: TextStyle(color: palette.bodyText, fontSize: 15.5, height: 1.8),
           ),
         ));
       }
     }
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children);
+  }
+}
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(26, 26, 26, 24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Text(
-                DateFormat('yyyy年M月d日  HH:mm').format(note.updatedAt.toLocal()),
-                style: TextStyle(
-                  color: palette.timeText,
-                  fontSize: 11.5,
-                  letterSpacing: 0.6,
-                ),
-              ),
-              const Spacer(),
-              Text(
-                '${note.wordCount} 字',
-                style: TextStyle(color: palette.timeText, fontSize: 11.5),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          SmartisanDivider(palette: palette),
-          const SizedBox(height: 18),
-          ...blocks,
-          if (showFooter) ...[
-            const SizedBox(height: 26),
-            SmartisanDivider(palette: palette),
-            const SizedBox(height: 14),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(Icons.edit_note_rounded, size: 16, color: palette.quoteText),
-                const SizedBox(width: 6),
-                Text(
-                  footerText.trim().isEmpty ? '发自锤子便签 Neo' : footerText.trim(),
-                  style: TextStyle(
-                    color: palette.quoteText,
-                    fontSize: 12,
-                    letterSpacing: 1.2,
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ],
+class _NotchedCalligraphyFramePainter extends CustomPainter {
+  const _NotchedCalligraphyFramePainter({required this.lineColor});
+
+  final Color lineColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = lineColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.9;
+
+    const notch = 4.5;
+    const gap = 3.0;
+
+    final outer = Rect.fromLTWH(notch, notch, size.width - notch * 2, size.height - notch * 2);
+    final inner = outer.deflate(gap);
+
+    canvas.drawRect(outer, paint);
+    canvas.drawRect(inner, paint);
+
+    canvas.drawRect(const Rect.fromLTWH(0, 0, notch, notch), paint);
+    canvas.drawRect(Rect.fromLTWH(size.width - notch, 0, notch, notch), paint);
+    canvas.drawRect(Rect.fromLTWH(0, size.height - notch, notch, notch), paint);
+    canvas.drawRect(
+      Rect.fromLTWH(size.width - notch, size.height - notch, notch, notch),
+      paint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _NotchedCalligraphyFramePainter oldDelegate) {
+    return oldDelegate.lineColor != lineColor;
+  }
+}
+
+class _ShareTogglePill extends StatelessWidget {
+  const _ShareTogglePill({
+    required this.label,
+    required this.selected,
+    required this.isDark,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final bool isDark;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = selected
+        ? (isDark ? const Color(0xFF3E3B3E) : const Color(0xFF786353))
+        : (isDark ? const Color(0xFF282628) : const Color(0xFFFAF6EE));
+    final fg = selected
+        ? Colors.white
+        : (isDark ? const Color(0xFFCFCFCF) : const Color(0xFF5C3C2A));
+    final border = selected
+        ? Colors.transparent
+        : (isDark ? const Color(0xFF3E3B3E) : const Color(0xFFD6C7B2));
+
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Container(
+        height: 32,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: border, width: 0.8),
+        ),
+        child: Text(
+          label,
+          maxLines: 1,
+          softWrap: false,
+          style: TextStyle(fontSize: 12.5, color: fg, fontWeight: FontWeight.w500),
+        ),
       ),
     );
   }

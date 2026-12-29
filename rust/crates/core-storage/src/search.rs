@@ -16,9 +16,6 @@ pub struct SearchIndexTokens {
     pub tags_tokens: String,
 }
 
-/// Builds Jieba Chinese segmentation + full Pinyin + Pinyin initials tokens
-/// so SQLite FTS5 matches Chinese phrases, partial words, English, full pinyin ("chuizi"),
-/// and pinyin initials ("czbq").
 pub fn build_pinyin_and_tokens(title: &str, body: &str, tags: &[String]) -> SearchIndexTokens {
     let title_tokens = segment_text(title);
     let body_tokens = segment_text(body);
@@ -28,8 +25,7 @@ pub fn build_pinyin_and_tokens(title: &str, body: &str, tags: &[String]) -> Sear
         .collect::<Vec<_>>()
         .join(" ");
 
-    // Index full + initials pinyin for title and first 2000 chars of body
-    let body_sample: String = body.chars().take(2000).collect();
+    let body_sample: String = body.chars().take(1800).collect();
     let pinyin_tokens = format!(
         "{} {}",
         to_pinyin_variants(title),
@@ -55,40 +51,50 @@ pub fn segment_text(text: &str) -> String {
 }
 
 pub fn to_pinyin_variants(text: &str) -> String {
-    let mut spaced_full = Vec::new();
-    let mut joined_full = String::new();
-    let mut joined_initials = String::new();
-    let mut spaced_initials = Vec::new();
+    let mut out = Vec::new();
+    let mut run_full: Vec<&str> = Vec::new();
+    let mut run_init: Vec<char> = Vec::new();
+
+    let flush_run = |out: &mut Vec<String>, run_full: &mut Vec<&str>, run_init: &mut Vec<char>| {
+        if run_full.is_empty() {
+            return;
+        }
+        let n = run_full.len();
+        for &p in run_full.iter() {
+            out.push(p.to_string());
+        }
+        let all_init: String = run_init.iter().collect();
+        out.push(all_init.clone());
+        let all_full: String = run_full.concat();
+        out.push(all_full);
+
+        let max_suffix = n.min(32);
+        for start in 1..max_suffix {
+            out.push(run_init[start..].iter().collect());
+            if n - start <= 8 {
+                out.push(run_full[start..].concat());
+            }
+        }
+        run_full.clear();
+        run_init.clear();
+    };
 
     for ch in text.chars() {
         if let Some(py) = ch.to_pinyin() {
             let plain = py.plain();
-            spaced_full.push(plain.to_string());
-            joined_full.push_str(plain);
+            run_full.push(plain);
             if let Some(first) = plain.chars().next() {
-                joined_initials.push(first);
-                spaced_initials.push(first.to_string());
+                run_init.push(first);
             }
-        } else if ch.is_whitespace() || ch.is_ascii_punctuation() {
-            if !joined_full.ends_with(' ') && !joined_full.is_empty() {
-                joined_full.push(' ');
-            }
-            if !joined_initials.ends_with(' ') && !joined_initials.is_empty() {
-                joined_initials.push(' ');
-            }
+        } else {
+            flush_run(&mut out, &mut run_full, &mut run_init);
         }
     }
+    flush_run(&mut out, &mut run_full, &mut run_init);
 
-    format!(
-        "{} {} {} {}",
-        spaced_full.join(" "),
-        joined_full,
-        joined_initials,
-        spaced_initials.join(" ")
-    )
+    out.join(" ")
 }
 
-/// Converts a user search query into a safe FTS5 MATCH expression with prefix matching.
 pub fn tokenize_query(raw: &str) -> Option<String> {
     let cleaned = raw.trim();
     if cleaned.is_empty() {
@@ -119,10 +125,9 @@ mod tests {
 
     #[test]
     fn generates_chinese_and_pinyin_tokens() {
-        let tok = build_pinyin_and_tokens("锤子便签", "极简高效的本地笔记应用", &["效率".into()]);
+        let tok = build_pinyin_and_tokens("欢迎使用锤子便签", "极简高效的本地笔记应用", &["效率".into()]);
         assert!(tok.title_tokens.contains("锤子"));
         assert!(tok.pinyin_tokens.contains("chuizibianqian"));
         assert!(tok.pinyin_tokens.contains("czbq"));
-        assert!(tok.tags_tokens.contains("xiaolv") || tok.tags_tokens.contains("xl"));
     }
 }

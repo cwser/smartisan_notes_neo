@@ -1,0 +1,1247 @@
+{
+  "light": {
+    "title_bar_bg.png": {
+      "width": 1080,
+      "height": 266,
+      "nine_patch": false
+    },
+    "status_bar_bg.png": {
+      "width": 1080,
+      "height": 78,
+      "nine_patch": false
+    },
+    "header_shadow.png": {
+      "width": 10,
+      "height": 9,
+      "nine_patch": false
+    },
+    "header_btn.png": {
+      "width": 109,
+      "height": 150,
+      "nine_patch": true,
+      "center_slice": [
+        54,
+        75,
+        55,
+        76
+      ],
+      "padding": [
+        54,
+        0,
+        54,
+        0
+      ]
+    },
+    "header_btn_press.png": {
+      "width": 109,
+      "height": 150,
+      "nine_patch": true,
+      "center_slice": [
+        54,
+        75,
+        55,
+        76
+      ],
+      "padding": [
+        54,
+        0,
+        54,
+        0
+      ]
+    },
+    "back_btn.png": {
+      "width": 146,
+      "height": 144,
+      "nine_patch": true,
+      "center_slice": [
+        84,
+        0,
+        96,
+        1
+      ],
+      "padding": [
+        84,
+        27,
+        50,
+        27
+      ]
+    },
+    "back_btn_press.png": {
+      "width": 146,
+      "height": 144,
+      "nine_patch": true,
+      "center_slice": [
+        84,
+        0,
+        96,
+        1
+      ],
+      "padding": [
+        84,
+        27,
+        50,
+        27
+      ]
+    },
+    "win_bg.png": {
+      "width": 540,
+      "height": 960,
+      "nine_patch": false
+    },
+    "note_bg.png": {
+      "width": 480,
+      "height": 819,
+      "nine_patch": false
+    },
+    "note_round_corner.png": {
+      "width": 1080,
+      "height": 406,
+      "nine_patch": true,
+      "center_slice": [
+        0,
+        376,
+        1080,
+        406
+      ],
+      "padding": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "list_item_bg.png": {
+      "width": 284,
+      "height": 226,
+      "nine_patch": true,
+      "center_slice": [
+        113,
+        88,
+        172,
+        89
+      ],
+      "padding": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "list_item_bg_down.png": {
+      "width": 284,
+      "height": 226,
+      "nine_patch": true,
+      "center_slice": [
+        113,
+        88,
+        172,
+        89
+      ],
+      "padding": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "dslv_item_shadow.png": {
+      "width": 129,
+      "height": 109,
+      "nine_patch": true,
+      "center_slice": [
+        64,
+        51,
+        65,
+        52
+      ],
+      "padding": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "note_empty.png": {
+      "width": 456,
+      "height": 480,
+      "nine_patch": false
+    },
+    "clip_normal.png": {
+      "width": 86,
+      "height": 226,
+      "nine_patch": false
+    },
+    "clip_up.png": {
+      "width": 86,
+      "height": 226,
+      "nine_patch": false
+    },
+    "clip_up_dark.png": {
+      "width": 86,
+      "height": 226,
+      "nine_patch": false
+    },
+    "star_fav.png": {
+      "width": 117,
+      "height": 141,
+      "nine_patch": false
+    },
+    "star_normal.png": {
+      "width": 117,
+      "height": 141,
+      "nine_patch": false
+    },
+    "detail_star_checked.png": {
+      "width": 90,
+      "height": 90,
+      "nine_patch": false
+    },
+    "detail_star_unchecked.png": {
+      "width": 90,
+      "height": 90,
+      "nine_patch": false
+    },
+    "icon_top_checked.png": {
+      "width": 117,
+      "height": 141,
+      "nine_patch": false
+    },
+    "icon_top_normal.png": {
+      "width": 117,
+      "height": 141,
+      "nine_patch": false
+    },
+    "icon_setting.png": {
+      "width": 180,
+      "height": 144,
+      "nine_patch": false
+    },
+    "icon_setting_press.png": {
+      "width": 180,
+      "height": 144,
+      "nine_patch": false
+    },
+    "icon_search.png": {
+      "width": 180,
+      "height": 144,
+      "nine_patch": false
+    },
+    "icon_search_press.png": {
+      "width": 180,
+      "height": 144,
+      "nine_patch": false
+    },
+    "icon_add.png": {
+      "width": 120,
+      "height": 132,
+      "nine_patch": false
+    },
+    "icon_add_press.png": {
+      "width": 96,
+      "height": 96,
+      "nine_patch": false
+    },
+    "btn_delete.png": {
+      "width": 108,
+      "height": 108,
+      "nine_patch": false
+    },
+    "btn_share.png": {
+      "width": 108,
+      "height": 108,
+      "nine_patch": false
+    },
+    "btn_slide_delete.png": {
+      "width": 221,
+      "height": 107,
+      "nine_patch": false
+    },
+    "btn_slide_delete_press.png": {
+      "width": 221,
+      "height": 107,
+      "nine_patch": false
+    },
+    "bg_slide_recycle.png": {
+      "width": 347,
+      "height": 107,
+      "nine_patch": false
+    },
+    "search_field.png": {
+      "width": 144,
+      "height": 94,
+      "nine_patch": true,
+      "center_slice": [
+        68,
+        35,
+        76,
+        59
+      ],
+      "padding": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "search_icon.png": {
+      "width": 72,
+      "height": 90,
+      "nine_patch": false
+    },
+    "folder_popup_bg.png": {
+      "width": 182,
+      "height": 82,
+      "nine_patch": true,
+      "center_slice": [
+        90,
+        31,
+        92,
+        51
+      ],
+      "padding": [
+        1,
+        1,
+        1,
+        1
+      ]
+    },
+    "folder_arrow.png": {
+      "width": 67,
+      "height": 66,
+      "nine_patch": false
+    },
+    "folder_all.png": {
+      "width": 90,
+      "height": 90,
+      "nine_patch": false
+    },
+    "folder_fav.png": {
+      "width": 90,
+      "height": 90,
+      "nine_patch": false
+    },
+    "folder_doc.png": {
+      "width": 90,
+      "height": 90,
+      "nine_patch": false
+    },
+    "folder_trash.png": {
+      "width": 90,
+      "height": 90,
+      "nine_patch": false
+    },
+    "folder_checked.png": {
+      "width": 90,
+      "height": 90,
+      "nine_patch": false
+    },
+    "sidebar_all.png": {
+      "width": 90,
+      "height": 90,
+      "nine_patch": false
+    },
+    "sidebar_fav.png": {
+      "width": 90,
+      "height": 90,
+      "nine_patch": false
+    },
+    "sidebar_doc.png": {
+      "width": 90,
+      "height": 90,
+      "nine_patch": false
+    },
+    "sidebar_trash.png": {
+      "width": 90,
+      "height": 90,
+      "nine_patch": false
+    },
+    "quickbar_bg.png": {
+      "width": 435,
+      "height": 828,
+      "nine_patch": true,
+      "center_slice": [
+        76,
+        0,
+        435,
+        828
+      ],
+      "padding": [
+        2,
+        0,
+        0,
+        0
+      ]
+    },
+    "rtf_h.png": {
+      "width": 55,
+      "height": 128,
+      "nine_patch": true,
+      "center_slice": [
+        5,
+        6,
+        6,
+        7
+      ],
+      "padding": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "rtf_h_active.png": {
+      "width": 55,
+      "height": 128,
+      "nine_patch": true,
+      "center_slice": [
+        5,
+        6,
+        6,
+        7
+      ],
+      "padding": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "rtf_b.png": {
+      "width": 56,
+      "height": 128,
+      "nine_patch": true,
+      "center_slice": [
+        5,
+        5,
+        6,
+        6
+      ],
+      "padding": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "rtf_b_active.png": {
+      "width": 56,
+      "height": 128,
+      "nine_patch": true,
+      "center_slice": [
+        5,
+        5,
+        6,
+        6
+      ],
+      "padding": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "rtf_center.png": {
+      "width": 56,
+      "height": 128,
+      "nine_patch": true,
+      "center_slice": [
+        5,
+        5,
+        6,
+        6
+      ],
+      "padding": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "rtf_center_active.png": {
+      "width": 56,
+      "height": 128,
+      "nine_patch": true,
+      "center_slice": [
+        5,
+        5,
+        6,
+        6
+      ],
+      "padding": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "rtf_todo.png": {
+      "width": 55,
+      "height": 128,
+      "nine_patch": true,
+      "center_slice": [
+        5,
+        6,
+        6,
+        7
+      ],
+      "padding": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "rtf_todo_active.png": {
+      "width": 55,
+      "height": 128,
+      "nine_patch": true,
+      "center_slice": [
+        5,
+        6,
+        6,
+        7
+      ],
+      "padding": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "rtf_list.png": {
+      "width": 56,
+      "height": 128,
+      "nine_patch": true,
+      "center_slice": [
+        5,
+        5,
+        6,
+        6
+      ],
+      "padding": [
+        1,
+        0,
+        1,
+        0
+      ]
+    },
+    "rtf_list_active.png": {
+      "width": 56,
+      "height": 128,
+      "nine_patch": true,
+      "center_slice": [
+        5,
+        5,
+        6,
+        6
+      ],
+      "padding": [
+        1,
+        0,
+        1,
+        0
+      ]
+    },
+    "rtf_quote.png": {
+      "width": 56,
+      "height": 128,
+      "nine_patch": true,
+      "center_slice": [
+        5,
+        5,
+        6,
+        6
+      ],
+      "padding": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "rtf_quote_active.png": {
+      "width": 56,
+      "height": 128,
+      "nine_patch": true,
+      "center_slice": [
+        5,
+        5,
+        6,
+        6
+      ],
+      "padding": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "todo_unchecked.png": {
+      "width": 86,
+      "height": 86,
+      "nine_patch": false
+    },
+    "todo_checked.png": {
+      "width": 86,
+      "height": 86,
+      "nine_patch": false
+    },
+    "todo_unchecked_dark.png": {
+      "width": 86,
+      "height": 86,
+      "nine_patch": false
+    },
+    "todo_checked_dark.png": {
+      "width": 86,
+      "height": 86,
+      "nine_patch": false
+    },
+    "detail_img_bg.png": {
+      "width": 270,
+      "height": 115,
+      "nine_patch": true,
+      "center_slice": [
+        145,
+        43,
+        146,
+        44
+      ],
+      "padding": [
+        124,
+        22,
+        103,
+        50
+      ]
+    },
+    "detail_img_indicator.png": {
+      "width": 212,
+      "height": 56,
+      "nine_patch": false
+    },
+    "paper_light.png": {
+      "width": 167,
+      "height": 133,
+      "nine_patch": true,
+      "center_slice": [
+        88,
+        9,
+        155,
+        130
+      ],
+      "padding": [
+        112,
+        9,
+        31,
+        0
+      ]
+    },
+    "paper_classic.png": {
+      "width": 315,
+      "height": 151,
+      "nine_patch": true,
+      "center_slice": [
+        228,
+        52,
+        230,
+        54
+      ],
+      "padding": [
+        115,
+        3,
+        31,
+        0
+      ]
+    },
+    "paper_warm.png": {
+      "width": 712,
+      "height": 133,
+      "nine_patch": true,
+      "center_slice": [
+        88,
+        9,
+        700,
+        130
+      ],
+      "padding": [
+        113,
+        9,
+        31,
+        0
+      ]
+    },
+    "paper_vintage.png": {
+      "width": 712,
+      "height": 133,
+      "nine_patch": true,
+      "center_slice": [
+        88,
+        9,
+        700,
+        130
+      ],
+      "padding": [
+        112,
+        9,
+        31,
+        0
+      ]
+    },
+    "weibo_bg.png": {
+      "width": 990,
+      "height": 398,
+      "nine_patch": true,
+      "center_slice": [
+        732,
+        120,
+        733,
+        136
+      ],
+      "padding": [
+        81,
+        120,
+        81,
+        262
+      ]
+    },
+    "weibo_bg_dark.png": {
+      "width": 990,
+      "height": 399,
+      "nine_patch": true,
+      "center_slice": [
+        732,
+        120,
+        733,
+        136
+      ],
+      "padding": [
+        81,
+        120,
+        81,
+        263
+      ]
+    },
+    "weibo_bg_nosig.png": {
+      "width": 990,
+      "height": 398,
+      "nine_patch": true,
+      "center_slice": [
+        732,
+        120,
+        733,
+        136
+      ],
+      "padding": [
+        81,
+        120,
+        81,
+        262
+      ]
+    },
+    "weibo_bg_nosig_dark.png": {
+      "width": 990,
+      "height": 398,
+      "nine_patch": true,
+      "center_slice": [
+        732,
+        120,
+        733,
+        136
+      ],
+      "padding": [
+        81,
+        120,
+        81,
+        262
+      ]
+    },
+    "notes_launcher.png": {
+      "width": 256,
+      "height": 256,
+      "nine_patch": false
+    },
+    "trash_icon.png": {
+      "width": 90,
+      "height": 90,
+      "nine_patch": false
+    },
+    "icon_mode_md.png": {
+      "width": 92,
+      "height": 90,
+      "nine_patch": false
+    },
+    "icon_mode_rtf.png": {
+      "width": 90,
+      "height": 90,
+      "nine_patch": false
+    },
+    "icon_ai_polish.png": {
+      "width": 41,
+      "height": 40,
+      "nine_patch": false
+    }
+  },
+  "dark": {
+    "title_bar_bg.png": {
+      "width": 1080,
+      "height": 266,
+      "nine_patch": false
+    },
+    "status_bar_bg.png": {
+      "width": 1080,
+      "height": 79,
+      "nine_patch": false
+    },
+    "list_item_bg.png": {
+      "width": 284,
+      "height": 226,
+      "nine_patch": true,
+      "center_slice": [
+        113,
+        88,
+        172,
+        89
+      ],
+      "padding": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "list_item_bg_down.png": {
+      "width": 284,
+      "height": 226,
+      "nine_patch": true,
+      "center_slice": [
+        113,
+        88,
+        172,
+        89
+      ],
+      "padding": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "detail_star_checked.png": {
+      "width": 90,
+      "height": 90,
+      "nine_patch": false
+    },
+    "detail_star_unchecked.png": {
+      "width": 90,
+      "height": 90,
+      "nine_patch": false
+    },
+    "icon_top_checked.png": {
+      "width": 117,
+      "height": 141,
+      "nine_patch": false
+    },
+    "icon_top_normal.png": {
+      "width": 117,
+      "height": 141,
+      "nine_patch": false
+    },
+    "btn_share.png": {
+      "width": 108,
+      "height": 108,
+      "nine_patch": false
+    },
+    "btn_slide_delete.png": {
+      "width": 221,
+      "height": 108,
+      "nine_patch": false
+    },
+    "btn_slide_delete_press.png": {
+      "width": 221,
+      "height": 108,
+      "nine_patch": false
+    },
+    "bg_slide_recycle.png": {
+      "width": 348,
+      "height": 108,
+      "nine_patch": false
+    },
+    "search_field.png": {
+      "width": 144,
+      "height": 94,
+      "nine_patch": true,
+      "center_slice": [
+        68,
+        35,
+        76,
+        59
+      ],
+      "padding": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "search_icon.png": {
+      "width": 72,
+      "height": 90,
+      "nine_patch": false
+    },
+    "folder_popup_bg.png": {
+      "width": 182,
+      "height": 82,
+      "nine_patch": true,
+      "center_slice": [
+        90,
+        31,
+        92,
+        51
+      ],
+      "padding": [
+        1,
+        1,
+        1,
+        1
+      ]
+    },
+    "folder_arrow.png": {
+      "width": 66,
+      "height": 66,
+      "nine_patch": false
+    },
+    "folder_all.png": {
+      "width": 90,
+      "height": 90,
+      "nine_patch": false
+    },
+    "folder_fav.png": {
+      "width": 90,
+      "height": 90,
+      "nine_patch": false
+    },
+    "folder_doc.png": {
+      "width": 90,
+      "height": 90,
+      "nine_patch": false
+    },
+    "folder_trash.png": {
+      "width": 90,
+      "height": 90,
+      "nine_patch": false
+    },
+    "folder_checked.png": {
+      "width": 90,
+      "height": 90,
+      "nine_patch": false
+    },
+    "rtf_h.png": {
+      "width": 55,
+      "height": 128,
+      "nine_patch": true,
+      "center_slice": [
+        5,
+        6,
+        6,
+        7
+      ],
+      "padding": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "rtf_h_active.png": {
+      "width": 55,
+      "height": 128,
+      "nine_patch": true,
+      "center_slice": [
+        5,
+        6,
+        6,
+        7
+      ],
+      "padding": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "rtf_b.png": {
+      "width": 56,
+      "height": 128,
+      "nine_patch": true,
+      "center_slice": [
+        5,
+        5,
+        6,
+        6
+      ],
+      "padding": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "rtf_b_active.png": {
+      "width": 56,
+      "height": 128,
+      "nine_patch": true,
+      "center_slice": [
+        5,
+        5,
+        6,
+        6
+      ],
+      "padding": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "rtf_center.png": {
+      "width": 56,
+      "height": 128,
+      "nine_patch": true,
+      "center_slice": [
+        5,
+        5,
+        6,
+        6
+      ],
+      "padding": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "rtf_center_active.png": {
+      "width": 56,
+      "height": 128,
+      "nine_patch": true,
+      "center_slice": [
+        5,
+        5,
+        6,
+        6
+      ],
+      "padding": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "rtf_todo.png": {
+      "width": 55,
+      "height": 128,
+      "nine_patch": true,
+      "center_slice": [
+        5,
+        6,
+        6,
+        7
+      ],
+      "padding": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "rtf_todo_active.png": {
+      "width": 55,
+      "height": 128,
+      "nine_patch": true,
+      "center_slice": [
+        5,
+        6,
+        6,
+        7
+      ],
+      "padding": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "rtf_list.png": {
+      "width": 56,
+      "height": 128,
+      "nine_patch": true,
+      "center_slice": [
+        5,
+        5,
+        6,
+        6
+      ],
+      "padding": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "rtf_list_active.png": {
+      "width": 56,
+      "height": 128,
+      "nine_patch": true,
+      "center_slice": [
+        5,
+        5,
+        6,
+        6
+      ],
+      "padding": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "rtf_quote.png": {
+      "width": 56,
+      "height": 128,
+      "nine_patch": true,
+      "center_slice": [
+        5,
+        5,
+        6,
+        6
+      ],
+      "padding": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "rtf_quote_active.png": {
+      "width": 56,
+      "height": 128,
+      "nine_patch": true,
+      "center_slice": [
+        5,
+        5,
+        6,
+        6
+      ],
+      "padding": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "detail_img_bg.png": {
+      "width": 270,
+      "height": 115,
+      "nine_patch": true,
+      "center_slice": [
+        145,
+        43,
+        146,
+        44
+      ],
+      "padding": [
+        124,
+        22,
+        103,
+        50
+      ]
+    },
+    "detail_img_indicator.png": {
+      "width": 213,
+      "height": 57,
+      "nine_patch": false
+    },
+    "paper_light.png": {
+      "width": 315,
+      "height": 151,
+      "nine_patch": true,
+      "center_slice": [
+        228,
+        52,
+        230,
+        54
+      ],
+      "padding": [
+        115,
+        3,
+        31,
+        0
+      ]
+    },
+    "paper_classic.png": {
+      "width": 315,
+      "height": 151,
+      "nine_patch": true,
+      "center_slice": [
+        228,
+        52,
+        230,
+        54
+      ],
+      "padding": [
+        115,
+        3,
+        31,
+        0
+      ]
+    },
+    "paper_warm.png": {
+      "width": 315,
+      "height": 151,
+      "nine_patch": true,
+      "center_slice": [
+        228,
+        52,
+        230,
+        54
+      ],
+      "padding": [
+        115,
+        3,
+        31,
+        0
+      ]
+    },
+    "paper_vintage.png": {
+      "width": 315,
+      "height": 151,
+      "nine_patch": true,
+      "center_slice": [
+        228,
+        52,
+        230,
+        54
+      ],
+      "padding": [
+        115,
+        3,
+        31,
+        0
+      ]
+    },
+    "icon_mode_md.png": {
+      "width": 90,
+      "height": 90,
+      "nine_patch": false
+    },
+    "icon_mode_rtf.png": {
+      "width": 90,
+      "height": 90,
+      "nine_patch": false
+    },
+    "icon_ai_polish.png": {
+      "width": 60,
+      "height": 60,
+      "nine_patch": false
+    }
+  }
+}

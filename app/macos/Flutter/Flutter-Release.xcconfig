@@ -1,2 +1,3 @@
 #include "ephemeral/Flutter-Generated.xcconfig"
+EXCLUDED_ARCHS = x86_64
 OTHER_LDFLAGS = $(inherited) -L$(SRCROOT)/RustCore -lsmartisan_ffi -framework Security -framework CoreFoundation -Wl,-u,_sn_init -Wl,-u,_sn_call -Wl,-u,_sn_stream_start -Wl,-u,_sn_stream_cancel -Wl,-u,_sn_free_string

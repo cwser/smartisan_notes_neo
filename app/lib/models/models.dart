@@ -248,18 +248,6 @@ class SearchHitModel {
       );
 }
 
-class TagCountModel {
-  const TagCountModel({required this.tag, required this.count});
-
-  final String tag;
-  final int count;
-
-  factory TagCountModel.fromJson(Map<String, dynamic> j) => TagCountModel(
-        tag: j['tag'] as String,
-        count: (j['count'] as num?)?.toInt() ?? 0,
-      );
-}
-
 class StatsCounts {
   const StatsCounts({
     required this.all,
@@ -411,30 +399,6 @@ class AiProfileModel {
         embeddingModel: (j['embedding_model'] as String?) ?? '',
         temperature: (j['temperature'] as num?)?.toDouble() ?? 0.7,
         maxTokens: (j['max_tokens'] as num?)?.toInt() ?? 2048,
-      );
-}
-
-class RagCitationModel {
-  const RagCitationModel({
-    required this.index,
-    required this.noteId,
-    required this.noteTitle,
-    required this.snippet,
-    required this.score,
-  });
-
-  final int index;
-  final String noteId;
-  final String noteTitle;
-  final String snippet;
-  final double score;
-
-  factory RagCitationModel.fromJson(Map<String, dynamic> j) => RagCitationModel(
-        index: (j['index'] as num?)?.toInt() ?? 1,
-        noteId: j['note_id'] as String,
-        noteTitle: (j['note_title'] as String?) ?? '无标题便签',
-        snippet: (j['snippet'] as String?) ?? '',
-        score: (j['score'] as num?)?.toDouble() ?? 0,
       );
 }
 
