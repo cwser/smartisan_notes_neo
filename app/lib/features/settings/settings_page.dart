@@ -76,7 +76,7 @@ class _SettingsPageState extends State<SettingsPage> {
                           ),
                           _SettingsNavRow(
                             palette: p,
-                            title: '字体大小',
+                            title: '文字大小',
                             onTap: () => _push(_FontSizeSettingsPage(controller: c)),
                           ),
                           _SettingsNavRow(
@@ -91,14 +91,14 @@ class _SettingsPageState extends State<SettingsPage> {
                           ),
                           _SettingsNavRow(
                             palette: p,
-                            title: '页脚展示',
+                            title: '便签分享时的页脚显示',
                             onTap: () => _push(_FooterSettingsPage(controller: c)),
                           ),
                           _SettingsNavRow(
                             palette: p,
-                            title: '私密密码锁',
+                            title: '应用加密',
                             showDivider: false,
-                            onTap: () => _push(_VaultPasswordPage(controller: c)),
+                            onTap: () => _push(_AppEncryptionSettingsPage(controller: c)),
                           ),
                         ],
                       ),
@@ -108,12 +108,12 @@ class _SettingsPageState extends State<SettingsPage> {
                         children: [
                           _SettingsNavRow(
                             palette: p,
-                            title: '坚果云同步',
+                            title: '坚果云 WebDAV 同步',
                             onTap: () => _push(_WebDavSyncConfigPage(controller: c)),
                           ),
                           _SettingsNavRow(
                             palette: p,
-                            title: 'AI 写作接口',
+                            title: 'AI 写作接口配置',
                             showDivider: false,
                             onTap: () => _push(_AiConfigPage(controller: c)),
                           ),
@@ -205,10 +205,8 @@ class _FontSizeSettingsPage extends StatefulWidget {
 
 class _FontSizeSettingsPageState extends State<_FontSizeSettingsPage> {
   static const _options = [
-    ('小', 0.90),
-    ('标准', 1.00),
-    ('大', 1.12),
-    ('超大', 1.25),
+    ('默认', 1.00),
+    ('大', 1.18),
   ];
 
   @override
@@ -219,6 +217,7 @@ class _FontSizeSettingsPageState extends State<_FontSizeSettingsPage> {
       builder: (ctx, _, __) {
         final p = c.paletteFor(ctx);
         final isDark = p.isDark;
+        final isLarge = c.fontScale >= 1.09;
 
         return Scaffold(
           backgroundColor: p.settingsBg,
@@ -229,7 +228,7 @@ class _FontSizeSettingsPageState extends State<_FontSizeSettingsPage> {
               children: [
                 SmartisanSettingsTitleBar(
                   palette: p,
-                  title: '字体大小',
+                  title: '文字大小',
                   onBack: () => Navigator.of(ctx).maybePop(),
                 ),
                 Expanded(
@@ -239,17 +238,26 @@ class _FontSizeSettingsPageState extends State<_FontSizeSettingsPage> {
                       _SmartisanSettingsGroup(
                         isDark: isDark,
                         children: [
-                          for (var i = 0; i < _options.length; i++)
-                            _SettingsCheckRow(
-                              palette: p,
-                              title: _options[i].$1,
-                              checked: (c.fontScale - _options[i].$2).abs() < 0.04,
-                              showDivider: i < _options.length - 1,
-                              onTap: () async {
-                                await c.setFontScale(_options[i].$2);
-                                if (mounted) setState(() {});
-                              },
-                            ),
+                          _SettingsCheckRow(
+                            palette: p,
+                            title: _options[0].$1,
+                            checked: !isLarge,
+                            showDivider: true,
+                            onTap: () async {
+                              await c.setFontScale(_options[0].$2);
+                              if (mounted) setState(() {});
+                            },
+                          ),
+                          _SettingsCheckRow(
+                            palette: p,
+                            title: _options[1].$1,
+                            checked: isLarge,
+                            showDivider: false,
+                            onTap: () async {
+                              await c.setFontScale(_options[1].$2);
+                              if (mounted) setState(() {});
+                            },
+                          ),
                         ],
                       ),
                     ],
@@ -345,20 +353,6 @@ class _FooterSettingsPage extends StatefulWidget {
 }
 
 class _FooterSettingsPageState extends State<_FooterSettingsPage> {
-  late TextEditingController _ctrl;
-
-  @override
-  void initState() {
-    super.initState();
-    _ctrl = TextEditingController(text: widget.controller.shareFooterText);
-  }
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
   @override
   Widget build(BuildContext context) {
     final c = widget.controller;
@@ -378,36 +372,31 @@ class _FooterSettingsPageState extends State<_FooterSettingsPage> {
               children: [
                 SmartisanSettingsTitleBar(
                   palette: p,
-                  title: '页脚展示',
+                  title: '便签分享时的页脚显示',
                   onBack: () => Navigator.of(ctx).maybePop(),
                 ),
                 Expanded(
                   child: ListView(
                     padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
                     children: [
-                      Padding(
-                        padding: const EdgeInsets.only(left: 6, bottom: 10),
-                        child: Text(
-                          '以图片形式分享时的底部落款',
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w600,
-                            color: isDark ? p.timeText : const Color(0xFF767A82),
+                      Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _FooterPreviewCard(
+                            isDark: isDark,
+                            isTop: true,
+                            senderAssetKey: 'footer_sender_smartisan',
+                            selected: activeStyle == 'smartisan',
+                            onTap: () => c.setShareFooter(show: true, style: 'smartisan'),
                           ),
-                        ),
-                      ),
-                      _FooterPreviewCard(
-                        isDark: isDark,
-                        senderAssetKey: 'footer_sender_smartisan',
-                        selected: activeStyle == 'smartisan',
-                        onTap: () => c.setShareFooter(show: true, style: 'smartisan'),
-                      ),
-                      const SizedBox(height: 12),
-                      _FooterPreviewCard(
-                        isDark: isDark,
-                        senderAssetKey: 'footer_sender_some',
-                        selected: activeStyle == 'some',
-                        onTap: () => c.setShareFooter(show: true, style: 'some'),
+                          _FooterPreviewCard(
+                            isDark: isDark,
+                            isTop: false,
+                            senderAssetKey: 'footer_sender_some',
+                            selected: activeStyle == 'some',
+                            onTap: () => c.setShareFooter(show: true, style: 'some'),
+                          ),
+                        ],
                       ),
                       const SizedBox(height: 16),
                       _SmartisanSettingsGroup(
@@ -417,44 +406,11 @@ class _FooterSettingsPageState extends State<_FooterSettingsPage> {
                             palette: p,
                             title: '不显示页脚',
                             checked: activeStyle == 'none',
-                            onTap: () => c.setShareFooter(show: false, style: 'none'),
-                          ),
-                          _SettingsCheckRow(
-                            palette: p,
-                            title: '自定义页脚落款',
-                            checked: activeStyle == 'custom',
                             showDivider: false,
-                            onTap: () => c.setShareFooter(show: true, style: 'custom'),
+                            onTap: () => c.setShareFooter(show: false, style: 'none'),
                           ),
                         ],
                       ),
-                      if (activeStyle == 'custom') ...[
-                        const SizedBox(height: 14),
-                        _SmartisanSettingsGroup(
-                          isDark: isDark,
-                          children: [
-                            _SettingsInputRow(
-                              palette: p,
-                              label: '落款文字',
-                              controller: _ctrl,
-                              hintText: '由锤子便签发送',
-                              showDivider: false,
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 14),
-                        SmartisanLongButton(
-                          label: '保存自定义落款',
-                          isDark: isDark,
-                          onTap: () async {
-                            final text = _ctrl.text.trim().isEmpty
-                                ? '由锤子便签发送'
-                                : _ctrl.text.trim();
-                            await c.setShareFooter(text: text, show: true, style: 'custom');
-                            if (ctx.mounted) showSmartisanToast(ctx, '已保存落款文字');
-                          },
-                        ),
-                      ],
                     ],
                   ),
                 ),
@@ -470,18 +426,23 @@ class _FooterSettingsPageState extends State<_FooterSettingsPage> {
 class _FooterPreviewCard extends StatelessWidget {
   const _FooterPreviewCard({
     required this.isDark,
+    required this.isTop,
     required this.senderAssetKey,
     required this.selected,
     required this.onTap,
   });
 
   final bool isDark;
+  final bool isTop;
   final String senderAssetKey;
   final bool selected;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
+    final outerHeight = isTop ? 134.0 : 124.0;
+    final outerKey = isTop ? 'footer_item_bg_top' : 'footer_item_bg_bottom';
+
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () {
@@ -489,80 +450,60 @@ class _FooterPreviewCard extends StatelessWidget {
         onTap();
       },
       child: Container(
-        height: 110,
-        decoration: BoxDecoration(
-          color: isDark ? const Color(0xFF1F1E20) : const Color(0xFFFCFBF6),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-            color: selected
-                ? const Color(0xFF4D80E8)
-                : (isDark ? const Color(0xFF333133) : const Color(0xFFDFD9CE)),
-            width: selected ? 1.4 : 0.8,
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.05),
-              blurRadius: 6,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
+        width: double.infinity,
+        height: outerHeight,
+        decoration: isDark
+            ? BoxDecoration(
+                color: const Color(0xFF1F1D1F),
+                borderRadius: isTop
+                    ? const BorderRadius.vertical(top: Radius.circular(10))
+                    : const BorderRadius.vertical(bottom: Radius.circular(10)),
+                border: Border.all(color: const Color(0xFF302E30), width: 0.7),
+              )
+            : BoxDecoration(
+                image: SmartisanAssets.ninePatchDecoration(
+                  outerKey,
+                  isDark: false,
+                  scale: 3.0,
+                ),
+              ),
+        padding: EdgeInsets.fromLTRB(14, isTop ? 16 : 12, 14, 12),
         child: Stack(
           children: [
             Positioned.fill(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 14, 16, 42),
-                child: CustomPaint(
-                  painter: _MiniNotchedFramePainter(
-                    color: isDark ? const Color(0xFF3E3B3E) : const Color(0xFFDCD3C4),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Container(
-                          height: 4,
-                          width: 110,
-                          decoration: BoxDecoration(
-                            color: isDark ? const Color(0xFF3A373A) : const Color(0xFFE7E0D3),
-                            borderRadius: BorderRadius.circular(2),
-                          ),
+              child: Container(
+                height: 98,
+                decoration: isDark
+                    ? BoxDecoration(
+                        color: const Color(0xFF262426),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: const Color(0xFF3A373A), width: 0.8),
+                      )
+                    : BoxDecoration(
+                        image: SmartisanAssets.ninePatchDecoration(
+                          'footer_smartisan',
+                          isDark: false,
+                          scale: 3.0,
                         ),
-                        const SizedBox(height: 7),
-                        Container(
-                          height: 4,
-                          width: 170,
-                          decoration: BoxDecoration(
-                            color: isDark ? const Color(0xFF323032) : const Color(0xFFEEE8DC),
-                            borderRadius: BorderRadius.circular(2),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
+                      ),
+                alignment: Alignment.bottomLeft,
+                padding: const EdgeInsets.fromLTRB(26, 0, 26, 17),
+                child: Image(
+                  image: SmartisanAssets.imageProvider(senderAssetKey, isDark: false, scale: 3.0),
+                  height: 12,
+                  fit: BoxFit.contain,
+                  color: isDark ? const Color(0xFFA09A92) : null,
                 ),
-              ),
-            ),
-            Positioned(
-              left: 22,
-              bottom: 14,
-              child: Image(
-                image: SmartisanAssets.imageProvider(senderAssetKey, isDark: false, scale: 3.0),
-                height: 17,
-                fit: BoxFit.contain,
-                color: isDark ? const Color(0xFFA09A92) : null,
               ),
             ),
             if (selected)
               Positioned(
-                right: 12,
-                bottom: 10,
+                right: 14,
+                bottom: 12,
                 child: Image(
                   image: SmartisanAssets.imageProvider('footer_switch', isDark: false, scale: 3.0),
-                  width: 24,
-                  height: 24,
+                  width: 22,
+                  height: 22,
                 ),
               ),
           ],
@@ -572,43 +513,16 @@ class _FooterPreviewCard extends StatelessWidget {
   }
 }
 
-class _MiniNotchedFramePainter extends CustomPainter {
-  const _MiniNotchedFramePainter({required this.color});
-
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.85;
-    const n = 3.5;
-    final outer = Rect.fromLTWH(n, n, size.width - n * 2, size.height - n * 2);
-    canvas.drawRect(outer, paint);
-    canvas.drawRect(outer.deflate(2.5), paint);
-    canvas.drawRect(const Rect.fromLTWH(0, 0, n, n), paint);
-    canvas.drawRect(Rect.fromLTWH(size.width - n, 0, n, n), paint);
-    canvas.drawRect(Rect.fromLTWH(0, size.height - n, n, n), paint);
-    canvas.drawRect(Rect.fromLTWH(size.width - n, size.height - n, n, n), paint);
-  }
-
-  @override
-  bool shouldRepaint(covariant _MiniNotchedFramePainter oldDelegate) {
-    return oldDelegate.color != color;
-  }
-}
-
-class _VaultPasswordPage extends StatefulWidget {
-  const _VaultPasswordPage({required this.controller});
+class _AppEncryptionSettingsPage extends StatefulWidget {
+  const _AppEncryptionSettingsPage({required this.controller});
 
   final AppController controller;
 
   @override
-  State<_VaultPasswordPage> createState() => _VaultPasswordPageState();
+  State<_AppEncryptionSettingsPage> createState() => _AppEncryptionSettingsPageState();
 }
 
-class _VaultPasswordPageState extends State<_VaultPasswordPage> {
+class _AppEncryptionSettingsPageState extends State<_AppEncryptionSettingsPage> {
   bool _hasPassword = false;
   bool _loading = true;
 
@@ -627,40 +541,87 @@ class _VaultPasswordPageState extends State<_VaultPasswordPage> {
     });
   }
 
-  Future<void> _setupPassword() async {
+  Future<void> _toggleAppLock(bool nextValue) async {
+    final c = widget.controller;
+    if (nextValue) {
+      if (!_hasPassword) {
+        final pin = await Navigator.of(context).push<String>(
+          SmartisanPaperRoute<String>(
+            builder: (_) => SmartisanPinPage(
+              controller: c,
+              mode: SmartisanPinMode.setup,
+              title: '设置密码',
+            ),
+          ),
+        );
+        if (pin == null || pin.isEmpty || !mounted) return;
+        await RustCore.instance.setVaultPassphrase(pin);
+        c.setSessionVaultPassphrase(pin);
+        await c.setAppLockEnabled(true);
+        if (!mounted) return;
+        setState(() => _hasPassword = true);
+        showSmartisanToast(context, '应用启动密码已开启');
+      } else {
+        await c.setAppLockEnabled(true);
+        if (mounted) {
+          setState(() {});
+          showSmartisanToast(context, '应用启动密码已开启');
+        }
+      }
+    } else {
+      final verified = await Navigator.of(context).push<String>(
+        SmartisanPaperRoute<String>(
+          builder: (_) => SmartisanPinPage(
+            controller: c,
+            mode: SmartisanPinMode.verify,
+            title: '输入密码',
+            onVerify: (candidate) => RustCore.instance.verifyVaultPassphrase(candidate),
+          ),
+        ),
+      );
+      if (verified == null || verified.isEmpty || !mounted) return;
+      await c.setAppLockEnabled(false);
+      if (mounted) {
+        setState(() {});
+        showSmartisanToast(context, '已关闭应用启动密码');
+      }
+    }
+  }
+
+  Future<void> _setupVaultOnly() async {
+    final c = widget.controller;
     final pin = await Navigator.of(context).push<String>(
       SmartisanPaperRoute<String>(
         builder: (_) => SmartisanPinPage(
-          controller: widget.controller,
+          controller: c,
           mode: SmartisanPinMode.setup,
-          title: '开启私密密码',
+          title: '设置密码',
         ),
       ),
     );
     if (pin == null || pin.isEmpty || !mounted) return;
     await RustCore.instance.setVaultPassphrase(pin);
-    widget.controller.setSessionVaultPassphrase(pin);
+    c.setSessionVaultPassphrase(pin);
     if (!mounted) return;
     setState(() => _hasPassword = true);
-    showSmartisanToast(context, '私密密码已开启');
+    showSmartisanToast(context, '密码已设置');
   }
 
   Future<void> _changePassword() async {
+    final c = widget.controller;
     final pin = await Navigator.of(context).push<String>(
       SmartisanPaperRoute<String>(
         builder: (_) => SmartisanPinPage(
-          controller: widget.controller,
+          controller: c,
           mode: SmartisanPinMode.change,
-          title: '修改私密密码',
+          title: '更改密码',
           onVerify: (candidate) => RustCore.instance.verifyVaultPassphrase(candidate),
+          onChangeComplete: (oldPin, newPin) => c.changeMasterPassphrase(oldPin, newPin),
         ),
       ),
     );
     if (pin == null || pin.isEmpty || !mounted) return;
-    await RustCore.instance.setVaultPassphrase(pin);
-    widget.controller.setSessionVaultPassphrase(pin);
-    if (!mounted) return;
-    showSmartisanToast(context, '私密密码已修改');
+    showSmartisanToast(context, '密码已更改并同步重新加密私密便签');
   }
 
   @override
@@ -681,7 +642,7 @@ class _VaultPasswordPageState extends State<_VaultPasswordPage> {
               children: [
                 SmartisanSettingsTitleBar(
                   palette: p,
-                  title: '私密密码锁',
+                  title: '应用加密',
                   onBack: () => Navigator.of(ctx).maybePop(),
                 ),
                 Expanded(
@@ -693,28 +654,65 @@ class _VaultPasswordPageState extends State<_VaultPasswordPage> {
                             _SmartisanSettingsGroup(
                               isDark: isDark,
                               children: [
-                                if (!_hasPassword)
+                                Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    SizedBox(
+                                      height: 54,
+                                      child: Padding(
+                                        padding: const EdgeInsets.fromLTRB(18, 0, 14, 0),
+                                        child: Row(
+                                          children: [
+                                            Expanded(
+                                              child: Text(
+                                                '启用密码',
+                                                style: TextStyle(
+                                                  fontSize: SmartisanMetrics.settingItemTextSize,
+                                                  color: isDark
+                                                      ? const Color(0xFFDCDCDC)
+                                                      : const Color(0xFF333333),
+                                                ),
+                                              ),
+                                            ),
+                                            SmartisanSwitch(
+                                              key: const ValueKey('app_lock_switch'),
+                                              value: c.appLockEnabled,
+                                              isDark: isDark,
+                                              onChanged: _toggleAppLock,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                    Container(
+                                      height: 0.6,
+                                      margin: const EdgeInsets.only(left: 18),
+                                      color: isDark
+                                          ? const Color(0xFF2D2B2D)
+                                          : const Color(0xFFEAEAEA),
+                                    ),
+                                  ],
+                                ),
+                                if (_hasPassword)
                                   _SettingsNavRow(
                                     palette: p,
-                                    title: '开启私密密码',
+                                    title: '更改密码',
                                     showDivider: false,
-                                    onTap: _setupPassword,
+                                    onTap: _changePassword,
                                   )
                                 else
                                   _SettingsNavRow(
                                     palette: p,
-                                    title: '修改私密密码',
+                                    title: '仅设置单篇私密密码',
                                     showDivider: false,
-                                    onTap: _changePassword,
+                                    onTap: _setupVaultOnly,
                                   ),
                               ],
                             ),
                             Padding(
-                              padding: const EdgeInsets.fromLTRB(10, 12, 10, 0),
+                              padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
                               child: Text(
-                                _hasPassword
-                                    ? '私密密码已启用。可在任意便签右上角菜单中选择「私密加密此便签」以 Argon2id + ChaCha20-Poly1305 端到端加密保护。'
-                                    : '开启 4 位数字密码后，可对重要便签进行本地端到端加密保护，支持系统生物识别快速解锁。',
+                                '开启「启用密码」后，每次启动或返回锤子便签时均需验证密码。\n无论是否开启应用锁，您都可以点击任意便签顶部时间栏对单篇便签进行端到端私密加密。',
                                 style: TextStyle(
                                   fontSize: 12.5,
                                   height: 1.55,
@@ -906,7 +904,7 @@ class _WebDavSyncConfigPageState extends State<_WebDavSyncConfigPage> {
               children: [
                 SmartisanSettingsTitleBar(
                   palette: p,
-                  title: '坚果云同步',
+                  title: '坚果云 WebDAV 同步',
                   onBack: () => Navigator.of(ctx).maybePop(),
                 ),
                 Expanded(
@@ -1168,7 +1166,7 @@ class _AiConfigPageState extends State<_AiConfigPage> {
               children: [
                 SmartisanSettingsTitleBar(
                   palette: p,
-                  title: 'AI 写作接口',
+                  title: 'AI 写作接口配置',
                   onBack: () => Navigator.of(ctx).maybePop(),
                 ),
                 Expanded(
@@ -1467,7 +1465,7 @@ class _SettingsNavRow extends StatelessWidget {
           child: SizedBox(
             height: 54,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
+              padding: const EdgeInsets.fromLTRB(18, 0, 12, 0),
               child: Row(
                 children: [
                   Expanded(
@@ -1476,7 +1474,7 @@ class _SettingsNavRow extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 15.5,
+                        fontSize: SmartisanMetrics.settingItemTextSize,
                         color: palette.isDark ? const Color(0xFFDCDCDC) : const Color(0xFF333333),
                       ),
                     ),
@@ -1534,7 +1532,7 @@ class _SettingsCheckRow extends StatelessWidget {
           child: SizedBox(
             height: 54,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
+              padding: const EdgeInsets.fromLTRB(18, 0, 16, 0),
               child: Row(
                 children: [
                   if (leadingSwatch != null) ...[
@@ -1555,7 +1553,7 @@ class _SettingsCheckRow extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 15.5,
+                        fontSize: SmartisanMetrics.settingItemTextSize,
                         color: palette.isDark ? const Color(0xFFDCDCDC) : const Color(0xFF333333),
                       ),
                     ),

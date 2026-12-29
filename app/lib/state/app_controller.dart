@@ -17,6 +17,7 @@ class AppController {
   final ValueNotifier<bool> syncingNotifier = ValueNotifier(false);
   final ValueNotifier<String?> syncBannerNotifier = ValueNotifier(null);
   final ValueNotifier<String?> selectedNoteIdNotifier = ValueNotifier(null);
+  final ValueNotifier<bool> appLockedNotifier = ValueNotifier(false);
 
   AppThemePreference themePref = AppThemePreference.light;
   PaperStyle lightPaperStyle = PaperStyle.classic;
@@ -25,6 +26,7 @@ class AppController {
   String shareFooterText = '由锤子便签发送';
   String shareFooterStyle = 'smartisan';
   bool showShareFooter = true;
+  bool appLockEnabled = false;
 
   ActiveScopeKind scopeKind = ActiveScopeKind.all;
   String? activeFolderId;
@@ -150,6 +152,11 @@ class AppController {
 
     final sortStr = await _core.getSetting('sort_by');
     if (sortStr != null) sortBy = sortStr;
+
+    final appLockStr = await _core.getSetting('app_lock_enabled');
+    final hasPass = await _core.hasVaultPassphrase();
+    appLockEnabled = (appLockStr == 'true') && hasPass;
+    appLockedNotifier.value = appLockEnabled;
 
     syncConfig = await _core.getSyncConfig();
     final ai = await _core.getAiProfiles();
@@ -375,8 +382,70 @@ class AppController {
     scheduleAutoSync();
   }
 
+  Future<void> deleteFolders(Iterable<String> ids) async {
+    for (final id in ids) {
+      await _core.deleteFolder(id);
+      if (activeFolderId == id) {
+        scopeKind = ActiveScopeKind.all;
+        activeFolderId = null;
+      }
+    }
+    await refreshAll();
+    scheduleAutoSync();
+  }
+
   void setSessionVaultPassphrase(String? pass) {
     _sessionVaultPassphrase = pass;
+  }
+
+  Future<void> setAppLockEnabled(bool enabled) async {
+    appLockEnabled = enabled;
+    await _core.setSetting('app_lock_enabled', enabled ? 'true' : 'false');
+    if (!enabled) {
+      appLockedNotifier.value = false;
+    }
+    themeRevision.value++;
+  }
+
+  void lockAppIfEnabled() {
+    if (appLockEnabled) {
+      appLockedNotifier.value = true;
+    }
+  }
+
+  Future<bool> unlockApp(String pin) async {
+    final valid = await _core.verifyVaultPassphrase(pin);
+    if (valid) {
+      _sessionVaultPassphrase = pin;
+      appLockedNotifier.value = false;
+      return true;
+    }
+    return false;
+  }
+
+  void unlockAppWithBiometric() {
+    appLockedNotifier.value = false;
+  }
+
+  Future<void> changeMasterPassphrase(String oldPin, String newPin) async {
+    if (oldPin == newPin) {
+      _sessionVaultPassphrase = newPin;
+      return;
+    }
+    final activeLocked = await _core.listNotes(lockedOnly: true, sortBy: 'updated_desc');
+    final trashAll = await _core.listNotes(trashOnly: true, sortBy: 'updated_desc');
+    final allLockedIds = <String>{
+      ...activeLocked.map((e) => e.id),
+      ...trashAll.where((e) => e.isLocked).map((e) => e.id),
+    };
+    for (final id in allLockedIds) {
+      await _core.unlockNotePermanently(id, oldPin);
+      await _core.lockNote(id, newPin);
+    }
+    await _core.setVaultPassphrase(newPin);
+    _sessionVaultPassphrase = newPin;
+    await refreshAll();
+    scheduleAutoSync();
   }
 
   Future<void> saveSyncConfig(SyncConfigModel config) async {
@@ -448,5 +517,6 @@ class AppController {
     syncingNotifier.dispose();
     syncBannerNotifier.dispose();
     selectedNoteIdNotifier.dispose();
+    appLockedNotifier.dispose();
   }
 }

@@ -134,7 +134,7 @@ const List<AiFeatureSpec> _kAiFeatures = [
   ),
 ];
 
-const List<(String, String)> _kAiTones = [
+const List<(String, String)> kAiTones = [
   ('专业', '严谨干练、专业可靠'),
   ('友好', '温暖亲切、自然友好'),
   ('坦诚', '真诚直率、简明恳切'),
@@ -143,8 +143,8 @@ const List<(String, String)> _kAiTones = [
   ('现代诗', '意象凝练、富有韵律的现代诗'),
 ];
 
-class _SelectedAiAction {
-  const _SelectedAiAction({
+class SelectedAiAction {
+  const SelectedAiAction({
     required this.feature,
     this.toneLabel,
     this.toneDesc,
@@ -155,6 +155,100 @@ class _SelectedAiAction {
   final String? toneDesc;
 }
 
+Future<SelectedAiAction?> showSmartisanAiFeatureChooser({
+  required BuildContext context,
+  required bool isDark,
+}) {
+  return showModalBottomSheet<SelectedAiAction>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.transparent,
+    barrierColor: Colors.black.withValues(alpha: isDark ? 0.56 : 0.34),
+    sheetAnimationStyle: const AnimationStyle(
+      duration: SmartisanMotion.bottomSheet,
+      reverseDuration: SmartisanMotion.bottomSheet,
+      curve: SmartisanMotion.decelerateExpo,
+      reverseCurve: SmartisanMotion.decelerateQuint,
+    ),
+    builder: (ctx) => _AiFeatureChooserSheet(isDark: isDark),
+  );
+}
+
+dynamic buildSmartisanAiActionPayload({
+  required AiFeatureSpec feature,
+  String? topic,
+  String? toneDesc,
+  bool hasExistingOutput = false,
+}) {
+  if (toneDesc != null) {
+    if (feature.id == 'tone' || !hasExistingOutput) {
+      return {'change_tone': toneDesc};
+    }
+    return {
+      'custom':
+          '请结合以下内容，以「$toneDesc」的语气重写或创作，保留清晰 Markdown 排版，直接输出正文，不要附加解释。',
+    };
+  }
+
+  final topicText = topic?.trim() ?? '';
+  switch (feature.id) {
+    case 'free_prompt':
+      return {
+        'custom':
+            '请围绕主题「$topicText」撰写一篇结构清晰、文笔克制优雅的便签文章，使用合适的 Markdown 排版，直接输出正文。',
+      };
+    case 'continue':
+      return {
+        'custom': topicText.isNotEmpty
+            ? '请围绕「$topicText」自然续写后续段落，保持文风连贯，直接输出续写正文。'
+            : '请紧接以下便签内容自然续写后续段落，保持原有语境与文风连贯，直接输出续写正文。',
+      };
+    case 'make_longer':
+      return 'expand';
+    case 'make_shorter':
+      return {
+        'custom': '请精简以下内容，去除冗余表达，保留最核心的信息与逻辑，直接输出精简后的正文。',
+      };
+    case 'outline':
+      return {
+        'custom': topicText.isNotEmpty
+            ? '请围绕主题「$topicText」生成一份层次分明的 Markdown 大纲，使用标题与列表清晰呈现。'
+            : '请基于以下内容梳理生成一份层次分明的 Markdown 大纲，使用标题与列表清晰呈现。',
+      };
+    case 'brainstorm':
+      return {
+        'custom': topicText.isNotEmpty
+            ? '请围绕「$topicText」进行头脑风暴，从多个角度提出 6 到 8 条有启发性的点子，用清晰列表输出。'
+            : '请基于以下便签内容进行头脑风暴，拓展出 6 到 8 条有启发性的灵感与延伸思路，用清晰列表输出。',
+      };
+    case 'polish':
+      return 'polish';
+    case 'rectify':
+      return 'fix_grammar';
+    case 'typesetting':
+      return {
+        'custom':
+            '请保持原文意思不变，仅对以下内容进行精致排版（合理划分段落、添加标题、列表、引用或重点加粗），直接输出排版后的 Markdown 全文。',
+      };
+    case 'keypoint':
+      return 'summarize';
+    case 'ideas':
+      return {
+        'custom': topicText.isNotEmpty
+            ? '请围绕「$topicText」提供富有想象力与可执行性的创意方案，条理清晰地输出。'
+            : '请基于以下内容激发并整理 5 条富有新意的创意方向，条理清晰地输出。',
+      };
+    case 'ad':
+      return {
+        'custom': topicText.isNotEmpty
+            ? '请围绕「$topicText」创作 3 版不同风格的推广文案（含吸睛标题与正文），克制高级不浮夸。'
+            : '请基于以下内容创作 3 版不同风格的推广文案（含吸睛标题与正文），克制高级不浮夸。',
+      };
+    default:
+      return 'polish';
+  }
+}
+
 Future<AiApplyDecision?> openSmartisanAiFlow({
   required BuildContext context,
   required AppController controller,
@@ -163,13 +257,7 @@ Future<AiApplyDecision?> openSmartisanAiFlow({
 }) async {
   final isDark = controller.paletteFor(context).isDark;
 
-  final picked = await showModalBottomSheet<_SelectedAiAction>(
-    context: context,
-    isScrollControlled: true,
-    backgroundColor: Colors.transparent,
-    barrierColor: Colors.black.withValues(alpha: isDark ? 0.56 : 0.34),
-    builder: (ctx) => _AiFeatureChooserSheet(isDark: isDark),
-  );
+  final picked = await showSmartisanAiFeatureChooser(context: context, isDark: isDark);
   if (picked == null || !context.mounted) return null;
 
   final noteEmpty = selectedText.trim().isEmpty && fullContext.trim().isEmpty;
@@ -179,7 +267,7 @@ Future<AiApplyDecision?> openSmartisanAiFlow({
     topic = await showSmartisanAiTopicInputBar(
       context: context,
       isDark: isDark,
-      hintText: _topicHintFor(picked.feature.id),
+      hintText: aiTopicHintFor(picked.feature.id),
     );
     if (topic == null || topic.trim().isEmpty || !context.mounted) return null;
   } else if (noteEmpty) {
@@ -202,7 +290,7 @@ Future<AiApplyDecision?> openSmartisanAiFlow({
   );
 }
 
-String _topicHintFor(String id) {
+String aiTopicHintFor(String id) {
   switch (id) {
     case 'outline':
       return '请输入大纲主题，例如：年度产品复盘';
@@ -217,6 +305,338 @@ String _topicHintFor(String id) {
   }
 }
 
+class SmartisanAiInlineInputBar extends StatefulWidget {
+  const SmartisanAiInlineInputBar({
+    super.key,
+    required this.isDark,
+    required this.hintText,
+    required this.onSubmit,
+    required this.onClose,
+    this.initialValue = '',
+  });
+
+  final bool isDark;
+  final String hintText;
+  final ValueChanged<String> onSubmit;
+  final VoidCallback onClose;
+  final String initialValue;
+
+  @override
+  State<SmartisanAiInlineInputBar> createState() => _SmartisanAiInlineInputBarState();
+}
+
+class _SmartisanAiInlineInputBarState extends State<SmartisanAiInlineInputBar> {
+  late final TextEditingController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = TextEditingController(text: widget.initialValue);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final text = _ctrl.text.trim();
+    if (text.isEmpty) return;
+    HapticFeedback.lightImpact();
+    widget.onSubmit(text);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = widget.isDark;
+    final viewInsets = MediaQuery.viewInsetsOf(context).bottom;
+    final bottomPad = MediaQuery.paddingOf(context).bottom;
+    final barBg = isDark ? const Color(0xFF242224) : Colors.white;
+    final fieldBg = isDark ? const Color(0xFF191719) : const Color(0x0D000000);
+    final textColor = isDark ? const Color(0xFFE0E0E0) : const Color(0xFF333333);
+    final hintColor = isDark ? const Color(0xFF6B6B6B) : const Color(0x55000000);
+    final borderColor = isDark ? const Color(0xFF343234) : const Color(0x18000000);
+
+    return Container(
+      decoration: BoxDecoration(
+        color: barBg,
+        border: Border(top: BorderSide(color: borderColor, width: 0.7)),
+      ),
+      padding: EdgeInsets.fromLTRB(8, 9, 10, 9 + (viewInsets > 0 ? 0 : bottomPad)),
+      child: ValueListenableBuilder<TextEditingValue>(
+        valueListenable: _ctrl,
+        builder: (ctx, val, _) {
+          final hasText = val.text.trim().isNotEmpty;
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: widget.onClose,
+                child: Padding(
+                  padding: const EdgeInsets.all(6),
+                  child: Image(
+                    image: SmartisanAssets.imageProvider(
+                      'ai_close_icon',
+                      isDark: isDark,
+                      scale: 3.0,
+                    ),
+                    width: 20,
+                    height: 20,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Container(
+                  constraints: const BoxConstraints(minHeight: 36),
+                  padding: const EdgeInsets.fromLTRB(14, 0, 6, 0),
+                  decoration: BoxDecoration(
+                    color: fieldBg,
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _ctrl,
+                          autofocus: true,
+                          minLines: 1,
+                          maxLines: 3,
+                          textInputAction: TextInputAction.send,
+                          onSubmitted: (_) => _submit(),
+                          style: TextStyle(color: textColor, fontSize: 15, height: 1.35),
+                          decoration: InputDecoration(
+                            border: InputBorder.none,
+                            isDense: true,
+                            contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                            hintText: widget.hintText,
+                            hintStyle: TextStyle(color: hintColor, fontSize: 14.5),
+                          ),
+                        ),
+                      ),
+                      if (val.text.isNotEmpty)
+                        GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => _ctrl.clear(),
+                          child: Padding(
+                            padding: const EdgeInsets.all(5),
+                            child: Image(
+                              image: SmartisanAssets.imageProvider(
+                                'ai_input_close_ic',
+                                isDark: false,
+                                scale: 3.0,
+                              ),
+                              width: 18,
+                              height: 18,
+                              color: isDark ? const Color(0xFF8A8A8A) : null,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: hasText ? _submit : null,
+                child: Padding(
+                  padding: const EdgeInsets.all(2),
+                  child: Image(
+                    image: SmartisanAssets.imageProvider(
+                      hasText ? 'ai_input_go_icon' : 'ai_input_go_icon_disable',
+                      isDark: isDark,
+                      scale: 3.0,
+                    ),
+                    width: 30,
+                    height: 30,
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class SmartisanAiFloatingBar extends StatelessWidget {
+  const SmartisanAiFloatingBar({
+    super.key,
+    required this.isDark,
+    required this.streaming,
+    required this.needsConfig,
+    required this.hasOutput,
+    required this.showTopicAction,
+    required this.onStop,
+    required this.onApply,
+    required this.onRefresh,
+    required this.onEditTopic,
+    required this.onPickTone,
+    required this.onOpenConfig,
+    required this.onCancel,
+  });
+
+  final bool isDark;
+  final bool streaming;
+  final bool needsConfig;
+  final bool hasOutput;
+  final bool showTopicAction;
+  final VoidCallback onStop;
+  final VoidCallback onApply;
+  final VoidCallback onRefresh;
+  final VoidCallback onEditTopic;
+  final VoidCallback onPickTone;
+  final VoidCallback onOpenConfig;
+  final VoidCallback onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    final cardBg = isDark ? const Color(0xFF282628) : Colors.white;
+    final divider = isDark ? const Color(0xFF3A383A) : const Color(0x14000000);
+    final actionTextColor = isDark ? const Color(0xFFCBBBA8) : const Color(0xFF897661);
+
+    Widget wrapShadow(Widget child) {
+      return Container(
+        padding: const EdgeInsets.fromLTRB(9, 6, 9, 7),
+        decoration: BoxDecoration(
+          image: SmartisanAssets.ninePatchDecoration(
+            'ai_round_btn_shadow',
+            isDark: isDark,
+            scale: 3.0,
+          ),
+        ),
+        child: Container(
+          height: 46,
+          decoration: BoxDecoration(
+            color: cardBg,
+            borderRadius: BorderRadius.circular(10),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: child,
+        ),
+      );
+    }
+
+    if (streaming) {
+      return wrapShadow(
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onStop,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Image(
+                image: SmartisanAssets.imageProvider('ai_stop_ic', isDark: false, scale: 3.0),
+                width: 18,
+                height: 18,
+              ),
+              const SizedBox(width: 7),
+              const Text(
+                '停止生成',
+                style: TextStyle(
+                  color: Color(0xFFE65C53),
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (needsConfig && !hasOutput) {
+      return wrapShadow(
+        Row(
+          children: [
+            Expanded(
+              child: _AiResultBarBtn(
+                label: '去配置 AI 接口',
+                iconKey: 'ai_result_edit_icon',
+                isDark: isDark,
+                textColor: isDark ? const Color(0xFF7CA7FF) : const Color(0xFF3965CC),
+                onTap: onOpenConfig,
+              ),
+            ),
+            Container(width: 0.7, height: 22, color: divider),
+            Expanded(
+              child: _AiResultBarBtn(
+                label: '取消',
+                iconKey: 'ai_result_cancel_icon',
+                isDark: isDark,
+                textColor: actionTextColor,
+                onTap: onCancel,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final buttons = <Widget>[
+      if (hasOutput)
+        Expanded(
+          child: _AiResultBarBtn(
+            label: '应用',
+            iconKey: 'ai_result_apply_icon',
+            isDark: isDark,
+            textColor: actionTextColor,
+            onTap: onApply,
+          ),
+        ),
+      Expanded(
+        child: _AiResultBarBtn(
+          label: '重写',
+          iconKey: 'ai_result_refresh_icon',
+          isDark: isDark,
+          textColor: actionTextColor,
+          onTap: onRefresh,
+        ),
+      ),
+      if (showTopicAction)
+        Expanded(
+          child: _AiResultBarBtn(
+            label: '主题',
+            iconKey: 'ai_result_edit_icon',
+            isDark: isDark,
+            textColor: actionTextColor,
+            onTap: onEditTopic,
+          ),
+        ),
+      Expanded(
+        child: _AiResultBarBtn(
+          label: '语气',
+          iconKey: 'ai_result_tone_icon',
+          isDark: isDark,
+          textColor: actionTextColor,
+          tintIcon: true,
+          onTap: onPickTone,
+        ),
+      ),
+      Expanded(
+        child: _AiResultBarBtn(
+          label: '取消',
+          iconKey: 'ai_result_cancel_icon',
+          isDark: isDark,
+          textColor: actionTextColor,
+          onTap: onCancel,
+        ),
+      ),
+    ];
+
+    final separated = <Widget>[];
+    for (var i = 0; i < buttons.length; i++) {
+      if (i > 0) separated.add(Container(width: 0.7, height: 22, color: divider));
+      separated.add(buttons[i]);
+    }
+    return wrapShadow(Row(children: separated));
+  }
+}
+
 Future<String?> showSmartisanAiTopicInputBar({
   required BuildContext context,
   required bool isDark,
@@ -228,6 +648,12 @@ Future<String?> showSmartisanAiTopicInputBar({
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
     barrierColor: Colors.black.withValues(alpha: isDark ? 0.48 : 0.24),
+    sheetAnimationStyle: const AnimationStyle(
+      duration: SmartisanMotion.bottomSheet,
+      reverseDuration: SmartisanMotion.bottomSheet,
+      curve: SmartisanMotion.decelerateExpo,
+      reverseCurve: SmartisanMotion.decelerateQuint,
+    ),
     builder: (ctx) => _AiTopicInputBar(
       isDark: isDark,
       initialValue: initialValue,
@@ -341,7 +767,7 @@ class _AiFeatureChooserSheetState extends State<_AiFeatureChooserSheet> {
                       child: GridView.builder(
                         shrinkWrap: true,
                         physics: const NeverScrollableScrollPhysics(),
-                        itemCount: _kAiTones.length,
+                        itemCount: kAiTones.length,
                         gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                           crossAxisCount: 3,
                           mainAxisExtent: 64,
@@ -349,14 +775,14 @@ class _AiFeatureChooserSheetState extends State<_AiFeatureChooserSheet> {
                           mainAxisSpacing: 8,
                         ),
                         itemBuilder: (ctx, i) {
-                          final tone = _kAiTones[i];
+                          final tone = kAiTones[i];
                           return _AiToneCell(
                             label: tone.$1,
                             isDark: isDark,
                             onTap: () {
                               HapticFeedback.selectionClick();
                               Navigator.of(context).pop(
-                                _SelectedAiAction(
+                                SelectedAiAction(
                                   feature: _kAiFeatures.last,
                                   toneLabel: tone.$1,
                                   toneDesc: tone.$2,
@@ -388,7 +814,7 @@ class _AiFeatureChooserSheetState extends State<_AiFeatureChooserSheet> {
                               if (feat.id == 'tone') {
                                 setState(() => _inTonePicker = true);
                               } else {
-                                Navigator.of(context).pop(_SelectedAiAction(feature: feat));
+                                Navigator.of(context).pop(SelectedAiAction(feature: feat));
                               }
                             },
                           );
@@ -733,73 +1159,12 @@ class _AiDetailPageState extends State<AiDetailPage> {
   }
 
   dynamic _buildActionPayload() {
-    if (_toneDesc != null) {
-      if (widget.feature.id == 'tone' || _output.isEmpty) {
-        return {'change_tone': _toneDesc!};
-      }
-      return {
-        'custom':
-            '请结合以下内容，以「$_toneDesc」的语气重写或创作，保留清晰 Markdown 排版，直接输出正文，不要附加解释。',
-      };
-    }
-
-    final topicText = _topic?.trim() ?? '';
-    switch (widget.feature.id) {
-      case 'free_prompt':
-        return {
-          'custom':
-              '请围绕主题「$topicText」撰写一篇结构清晰、文笔克制优雅的便签文章，使用合适的 Markdown 排版，直接输出正文。',
-        };
-      case 'continue':
-        return {
-          'custom': topicText.isNotEmpty
-              ? '请围绕「$topicText」自然续写后续段落，保持文风连贯，直接输出续写正文。'
-              : '请紧接以下便签内容自然续写后续段落，保持原有语境与文风连贯，直接输出续写正文。',
-        };
-      case 'make_longer':
-        return 'expand';
-      case 'make_shorter':
-        return {
-          'custom': '请精简以下内容，去除冗余表达，保留最核心的信息与逻辑，直接输出精简后的正文。',
-        };
-      case 'outline':
-        return {
-          'custom': topicText.isNotEmpty
-              ? '请围绕主题「$topicText」生成一份层次分明的 Markdown 大纲，使用标题与列表清晰呈现。'
-              : '请基于以下内容梳理生成一份层次分明的 Markdown 大纲，使用标题与列表清晰呈现。',
-        };
-      case 'brainstorm':
-        return {
-          'custom': topicText.isNotEmpty
-              ? '请围绕「$topicText」进行头脑风暴，从多个角度提出 6 到 8 条有启发性的点子，用清晰列表输出。'
-              : '请基于以下便签内容进行头脑风暴，拓展出 6 到 8 条有启发性的灵感与延伸思路，用清晰列表输出。',
-        };
-      case 'polish':
-        return 'polish';
-      case 'rectify':
-        return 'fix_grammar';
-      case 'typesetting':
-        return {
-          'custom':
-              '请保持原文意思不变，仅对以下内容进行精致排版（合理划分段落、添加标题、列表、引用或重点加粗），直接输出排版后的 Markdown 全文。',
-        };
-      case 'keypoint':
-        return 'summarize';
-      case 'ideas':
-        return {
-          'custom': topicText.isNotEmpty
-              ? '请围绕「$topicText」提供富有想象力与可执行性的创意方案，条理清晰地输出。'
-              : '请基于以下内容激发并整理 5 条富有新意的创意方向，条理清晰地输出。',
-        };
-      case 'ad':
-        return {
-          'custom': topicText.isNotEmpty
-              ? '请围绕「$topicText」创作 3 版不同风格的推广文案（含吸睛标题与正文），克制高级不浮夸。'
-              : '请基于以下内容创作 3 版不同风格的推广文案（含吸睛标题与正文），克制高级不浮夸。',
-        };
-      default:
-        return 'polish';
-    }
+    return buildSmartisanAiActionPayload(
+      feature: widget.feature,
+      topic: _topic,
+      toneDesc: _toneDesc,
+      hasExistingOutput: _output.isNotEmpty,
+    );
   }
 
   void _startGeneration() {
@@ -877,7 +1242,7 @@ class _AiDetailPageState extends State<AiDetailPage> {
       context: context,
       isDark: isDark,
       initialValue: _topic ?? '',
-      hintText: _topicHintFor(widget.feature.id),
+      hintText: aiTopicHintFor(widget.feature.id),
     );
     if (nextTopic != null && nextTopic.trim().isNotEmpty && mounted) {
       setState(() => _topic = nextTopic.trim());
@@ -892,7 +1257,7 @@ class _AiDetailPageState extends State<AiDetailPage> {
       isDark: isDark,
       title: '切换语气',
       actions: [
-        for (final t in _kAiTones)
+        for (final t in kAiTones)
           SmartisanSheetAction(
             label: t.$1,
             subtitle: t.$2,

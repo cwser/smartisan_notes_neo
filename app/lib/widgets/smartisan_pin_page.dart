@@ -16,7 +16,10 @@ class SmartisanPinPage extends StatefulWidget {
     required this.controller,
     required this.mode,
     this.title,
+    this.allowBack = true,
     this.onVerify,
+    this.onUnlocked,
+    this.onChangeComplete,
     this.onBiometricTap,
     this.showBiometricKey = false,
   });
@@ -24,7 +27,10 @@ class SmartisanPinPage extends StatefulWidget {
   final AppController controller;
   final SmartisanPinMode mode;
   final String? title;
+  final bool allowBack;
   final Future<bool> Function(String pin)? onVerify;
+  final ValueChanged<String>? onUnlocked;
+  final Future<void> Function(String oldPin, String newPin)? onChangeComplete;
   final Future<bool> Function()? onBiometricTap;
   final bool showBiometricKey;
 
@@ -37,11 +43,40 @@ class _SmartisanPinPageState extends State<SmartisanPinPage>
   late final AnimationController _shakeCtrl;
 
   String _input = '';
+  String? _verifiedOldPin;
   String? _firstNewPin;
   int _step = 0;
   bool _errorState = false;
   String? _errorText;
   bool _busy = false;
+  bool _precachedKeys = false;
+
+  static const List<String> _keypadAssetKeys = [
+    'pin_key_0',
+    'pin_key_0_press',
+    'pin_key_1',
+    'pin_key_1_press',
+    'pin_key_2',
+    'pin_key_2_press',
+    'pin_key_3',
+    'pin_key_3_press',
+    'pin_key_4',
+    'pin_key_4_press',
+    'pin_key_5',
+    'pin_key_5_press',
+    'pin_key_6',
+    'pin_key_6_press',
+    'pin_key_7',
+    'pin_key_7_press',
+    'pin_key_8',
+    'pin_key_8_press',
+    'pin_key_9',
+    'pin_key_9_press',
+    'pin_key_blank',
+    'pin_key_blank_press',
+    'pin_key_del',
+    'pin_key_del_press',
+  ];
 
   @override
   void initState() {
@@ -50,6 +85,17 @@ class _SmartisanPinPageState extends State<SmartisanPinPage>
       vsync: this,
       duration: const Duration(milliseconds: 360),
     );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_precachedKeys) {
+      _precachedKeys = true;
+      for (final key in _keypadAssetKeys) {
+        precacheImage(AssetImage(SmartisanAssets.path(key, isDark: false)), context);
+      }
+    }
   }
 
   @override
@@ -62,11 +108,11 @@ class _SmartisanPinPageState extends State<SmartisanPinPage>
     if (widget.title != null) return widget.title!;
     switch (widget.mode) {
       case SmartisanPinMode.setup:
-        return '开启私密密码';
+        return '设置密码';
       case SmartisanPinMode.verify:
-        return '输入私密密码';
+        return '输入密码';
       case SmartisanPinMode.change:
-        return '修改私密密码';
+        return '更改密码';
     }
   }
 
@@ -74,7 +120,7 @@ class _SmartisanPinPageState extends State<SmartisanPinPage>
     if (_errorText != null) return _errorText!;
     switch (widget.mode) {
       case SmartisanPinMode.verify:
-        return '请输入 4 位数字密码';
+        return '请输入密码';
       case SmartisanPinMode.setup:
         return _step == 0 ? '请输入 4 位数字密码' : '请再次输入以确认密码';
       case SmartisanPinMode.change:
@@ -131,6 +177,14 @@ class _SmartisanPinPageState extends State<SmartisanPinPage>
     });
   }
 
+  void _finishVerify(String pin) {
+    if (widget.onUnlocked != null) {
+      widget.onUnlocked!(pin);
+    } else if (mounted) {
+      Navigator.of(context).pop(pin);
+    }
+  }
+
   Future<void> _handleComplete(String pin) async {
     setState(() => _busy = true);
     try {
@@ -139,7 +193,7 @@ class _SmartisanPinPageState extends State<SmartisanPinPage>
           final ok = widget.onVerify != null ? await widget.onVerify!(pin) : true;
           if (!mounted) return;
           if (ok) {
-            Navigator.of(context).pop(pin);
+            _finishVerify(pin);
           } else {
             setState(() => _busy = false);
             await _triggerError('密码错误，请重新输入');
@@ -176,6 +230,7 @@ class _SmartisanPinPageState extends State<SmartisanPinPage>
             if (!mounted) return;
             if (ok) {
               setState(() {
+                _verifiedOldPin = pin;
                 _step = 1;
                 _input = '';
                 _errorText = null;
@@ -198,7 +253,10 @@ class _SmartisanPinPageState extends State<SmartisanPinPage>
             return;
           } else {
             if (pin == _firstNewPin) {
-              Navigator.of(context).pop(pin);
+              if (widget.onChangeComplete != null && _verifiedOldPin != null) {
+                await widget.onChangeComplete!(_verifiedOldPin!, pin);
+              }
+              if (mounted) Navigator.of(context).pop(pin);
             } else {
               setState(() {
                 _firstNewPin = null;
@@ -221,7 +279,7 @@ class _SmartisanPinPageState extends State<SmartisanPinPage>
       context: context,
       isDark: isDark,
       title: '输入旧版字符密码',
-      hintText: '输入原私密密码',
+      hintText: '输入原密码',
       obscureText: true,
     );
     if (pass == null || pass.isEmpty || !mounted) return;
@@ -230,12 +288,13 @@ class _SmartisanPinPageState extends State<SmartisanPinPage>
     if (ok) {
       if (widget.mode == SmartisanPinMode.change && _step == 0) {
         setState(() {
+          _verifiedOldPin = pass;
           _step = 1;
           _input = '';
           _errorText = null;
         });
       } else {
-        Navigator.of(context).pop(pass);
+        _finishVerify(pass);
       }
     } else {
       showSmartisanToast(context, '密码不正确');
@@ -251,195 +310,174 @@ class _SmartisanPinPageState extends State<SmartisanPinPage>
         final p = c.paletteFor(ctx);
         final isDark = p.isDark;
         final bottomInset = MediaQuery.paddingOf(ctx).bottom;
+        final screenW = MediaQuery.sizeOf(ctx).width;
+        final keypadW = math.min(screenW, 460.0);
+        final keyRowH = ((keypadW / 3.0) * (222.0 / 360.0)).clamp(58.0, 74.0);
 
-        return Scaffold(
-          backgroundColor: p.settingsBg,
-          body: DecoratedBox(
-            decoration: isDark
-                ? BoxDecoration(color: p.settingsBg)
-                : BoxDecoration(
-                    color: p.settingsBg,
-                    image: DecorationImage(
-                      image: AssetImage(SmartisanAssets.path('settings_bg', isDark: false)),
-                      repeat: ImageRepeat.repeat,
-                      filterQuality: FilterQuality.low,
-                    ),
-                  ),
-            child: Column(
-              children: [
-                SmartisanSettingsTitleBar(
-                  palette: p,
-                  title: _pageTitle,
-                  onBack: () => Navigator.of(ctx).maybePop(),
-                ),
-                Expanded(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Text(
-                        _promptText,
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w500,
-                          color: _errorText != null
-                              ? p.warningRed
-                              : (isDark ? const Color(0xFFB8B8B8) : const Color(0xFF666666)),
-                        ),
+        return PopScope(
+          canPop: widget.allowBack,
+          child: Scaffold(
+            backgroundColor: p.settingsBg,
+            body: DecoratedBox(
+              decoration: isDark
+                  ? BoxDecoration(color: p.settingsBg)
+                  : BoxDecoration(
+                      color: p.settingsBg,
+                      image: DecorationImage(
+                        image: AssetImage(SmartisanAssets.path('settings_bg', isDark: false)),
+                        repeat: ImageRepeat.repeat,
+                        filterQuality: FilterQuality.low,
                       ),
-                      const SizedBox(height: 28),
-                      AnimatedBuilder(
-                        animation: _shakeCtrl,
-                        builder: (ctx, child) {
-                          final dx = math.sin(_shakeCtrl.value * math.pi * 6) *
-                              (1.0 - _shakeCtrl.value) *
-                              12.0;
-                          return Transform.translate(offset: Offset(dx, 0), child: child);
-                        },
-                        child: Container(
-                          width: 248,
-                          height: 56,
-                          padding: const EdgeInsets.symmetric(horizontal: 28),
-                          decoration: isDark
-                              ? BoxDecoration(
-                                  color: const Color(0xFF1F1D1F),
-                                  borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(
-                                    color: _errorState
-                                        ? p.warningRed
-                                        : const Color(0xFF363436),
-                                    width: 0.9,
-                                  ),
-                                )
-                              : BoxDecoration(
-                                  image: SmartisanAssets.ninePatchDecoration(
-                                    'pin_input_bg',
-                                    isDark: false,
-                                    scale: 3.0,
-                                  ),
-                                ),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: List.generate(4, (i) {
-                              final filled = i < _input.length;
-                              final key = _errorState
-                                  ? 'pin_dot_error'
-                                  : (filled ? 'pin_dot_full' : 'pin_dot_empty');
-                              return Image(
-                                image: SmartisanAssets.imageProvider(
-                                  key,
-                                  isDark: isDark,
-                                  scale: 3.0,
-                                ),
-                                width: 16,
-                                height: 16,
-                              );
-                            }),
+                    ),
+              child: Column(
+                children: [
+                  SmartisanSettingsTitleBar(
+                    palette: p,
+                    title: _pageTitle,
+                    onBack: widget.allowBack ? () => Navigator.of(ctx).maybePop() : null,
+                  ),
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text(
+                          _promptText,
+                          style: TextStyle(
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w500,
+                            color: _errorText != null
+                                ? p.warningRed
+                                : (isDark ? const Color(0xFFB8B8B8) : const Color(0xFF666666)),
                           ),
                         ),
-                      ),
-                      if (widget.mode == SmartisanPinMode.verify ||
-                          (widget.mode == SmartisanPinMode.change && _step == 0)) ...[
-                        const SizedBox(height: 18),
-                        GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () => _fallbackAlphanumeric(isDark),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                            child: Text(
-                              '使用字符密码',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                color: isDark ? const Color(0xFF7A9EE6) : const Color(0xFF4A74D4),
-                              ),
+                        const SizedBox(height: 26),
+                        AnimatedBuilder(
+                          animation: _shakeCtrl,
+                          builder: (ctx, child) {
+                            final dx = math.sin(_shakeCtrl.value * math.pi * 6) *
+                                (1.0 - _shakeCtrl.value) *
+                                12.0;
+                            return Transform.translate(offset: Offset(dx, 0), child: child);
+                          },
+                          child: Container(
+                            width: 248,
+                            height: 56,
+                            padding: const EdgeInsets.symmetric(horizontal: 28),
+                            decoration: isDark
+                                ? BoxDecoration(
+                                    color: const Color(0xFF1F1D1F),
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(
+                                      color: _errorState
+                                          ? p.warningRed
+                                          : const Color(0xFF363436),
+                                      width: 0.9,
+                                    ),
+                                  )
+                                : BoxDecoration(
+                                    image: SmartisanAssets.ninePatchDecoration(
+                                      'pin_input_bg',
+                                      isDark: false,
+                                      scale: 3.0,
+                                    ),
+                                  ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: List.generate(4, (i) {
+                                final filled = i < _input.length;
+                                final key = _errorState
+                                    ? 'pin_dot_error'
+                                    : (filled ? 'pin_dot_full' : 'pin_dot_empty');
+                                return Image(
+                                  image: SmartisanAssets.imageProvider(
+                                    key,
+                                    isDark: isDark,
+                                    scale: 3.0,
+                                  ),
+                                  width: 16,
+                                  height: 16,
+                                );
+                              }),
                             ),
                           ),
                         ),
+                        if (widget.mode == SmartisanPinMode.verify ||
+                            (widget.mode == SmartisanPinMode.change && _step == 0)) ...[
+                          const SizedBox(height: 18),
+                          GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () => _fallbackAlphanumeric(isDark),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                              child: Text(
+                                '使用字符密码',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: isDark ? const Color(0xFF7A9EE6) : const Color(0xFF4A74D4),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
-                ),
-                SizedBox(
-                  width: double.infinity,
-                  height: 8,
-                  child: isDark
-                      ? DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: [
-                                Colors.transparent,
-                                Colors.black.withValues(alpha: 0.45),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 8,
+                    child: Image(
+                      image: AssetImage(SmartisanAssets.path('keypad_shadow', isDark: false)),
+                      fit: BoxFit.fill,
+                    ),
+                  ),
+                  Container(
+                    width: double.infinity,
+                    color: const Color(0xFF232323),
+                    padding: EdgeInsets.only(bottom: bottomInset),
+                    alignment: Alignment.center,
+                    child: SizedBox(
+                      width: keypadW,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _buildBitmapRow(['1', '2', '3'], keyRowH),
+                          _buildBitmapRow(['4', '5', '6'], keyRowH),
+                          _buildBitmapRow(['7', '8', '9'], keyRowH),
+                          SizedBox(
+                            height: keyRowH,
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: _buildBottomLeftKey(ctx),
+                                ),
+                                Expanded(
+                                  child: _SmartisanBitmapPinKey(
+                                    key: const ValueKey('pin_key_0'),
+                                    normalKey: 'pin_key_0',
+                                    pressKey: 'pin_key_0_press',
+                                    semanticLabel: '0',
+                                    onTap: () => _onDigit('0'),
+                                  ),
+                                ),
+                                Expanded(
+                                  child: _SmartisanBitmapPinKey(
+                                    key: const ValueKey('pin_key_del'),
+                                    normalKey: 'pin_key_del',
+                                    pressKey: 'pin_key_del_press',
+                                    semanticLabel: '删除',
+                                    onTap: _onBackspace,
+                                    onLongPress: _onClear,
+                                  ),
+                                ),
                               ],
                             ),
                           ),
-                        )
-                      : Image(
-                          image: AssetImage(SmartisanAssets.path('keypad_shadow', isDark: false)),
-                          fit: BoxFit.fill,
-                        ),
-                ),
-                Container(
-                  color: isDark ? const Color(0xFF1A181A) : const Color(0xFFFAFAFA),
-                  padding: EdgeInsets.only(bottom: bottomInset),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _buildKeyRow(['1', '2', '3'], isDark),
-                      _buildKeyDivider(isDark),
-                      _buildKeyRow(['4', '5', '6'], isDark),
-                      _buildKeyDivider(isDark),
-                      _buildKeyRow(['7', '8', '9'], isDark),
-                      _buildKeyDivider(isDark),
-                      SizedBox(
-                        height: 62,
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: widget.showBiometricKey &&
-                                      widget.onBiometricTap != null &&
-                                      _input.isEmpty
-                                  ? _PinActionKey(
-                                      isDark: isDark,
-                                      icon: Icons.fingerprint_rounded,
-                                      onTap: () async {
-                                        final ok = await widget.onBiometricTap!();
-                                        if (ok && ctx.mounted) {
-                                          Navigator.of(ctx).pop('__biometric__');
-                                        }
-                                      },
-                                    )
-                                  : _PinActionKey(
-                                      isDark: isDark,
-                                      label: '清空',
-                                      enabled: _input.isNotEmpty,
-                                      onTap: _onClear,
-                                    ),
-                            ),
-                            _buildVertDivider(isDark),
-                            Expanded(
-                              child: _PinDigitKey(
-                                digit: '0',
-                                isDark: isDark,
-                                onTap: () => _onDigit('0'),
-                              ),
-                            ),
-                            _buildVertDivider(isDark),
-                            Expanded(
-                              child: _PinActionKey(
-                                isDark: isDark,
-                                icon: Icons.backspace_outlined,
-                                enabled: _input.isNotEmpty,
-                                onTap: _onBackspace,
-                              ),
-                            ),
-                          ],
-                        ),
+                        ],
                       ),
-                    ],
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         );
@@ -447,138 +485,131 @@ class _SmartisanPinPageState extends State<SmartisanPinPage>
     );
   }
 
-  Widget _buildKeyDivider(bool isDark) {
-    return Container(
-      height: 0.6,
-      color: isDark ? const Color(0xFF2B292B) : const Color(0xFFE5E5E5),
+  Widget _buildBottomLeftKey(BuildContext ctx) {
+    final canBiometric =
+        widget.showBiometricKey && widget.onBiometricTap != null && _input.isEmpty;
+    if (canBiometric) {
+      return _SmartisanBitmapPinKey(
+        key: const ValueKey('pin_key_biometric'),
+        normalKey: 'pin_key_blank',
+        pressKey: 'pin_key_blank_press',
+        semanticLabel: '生物识别解锁',
+        onTap: () async {
+          final ok = await widget.onBiometricTap!();
+          if (ok && ctx.mounted) {
+            _finishVerify('__biometric__');
+          }
+        },
+        overlay: const Icon(
+          Icons.fingerprint_rounded,
+          size: 28,
+          color: Color(0xFFDCDCDC),
+        ),
+      );
+    }
+    return _SmartisanBitmapPinKey(
+      key: const ValueKey('pin_key_blank'),
+      normalKey: 'pin_key_blank',
+      pressKey: 'pin_key_blank_press',
+      semanticLabel: '清空',
+      enabled: _input.isNotEmpty,
+      onTap: _onClear,
+      overlay: _input.isNotEmpty
+          ? const Text(
+              '清空',
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w500,
+                color: Color(0xFFD2D2D2),
+              ),
+            )
+          : null,
     );
   }
 
-  Widget _buildVertDivider(bool isDark) {
-    return Container(
-      width: 0.6,
-      color: isDark ? const Color(0xFF2B292B) : const Color(0xFFE5E5E5),
-    );
-  }
-
-  Widget _buildKeyRow(List<String> digits, bool isDark) {
+  Widget _buildBitmapRow(List<String> digits, double rowHeight) {
     return SizedBox(
-      height: 62,
+      height: rowHeight,
       child: Row(
         children: [
-          for (var i = 0; i < digits.length; i++) ...[
-            if (i > 0) _buildVertDivider(isDark),
+          for (final d in digits)
             Expanded(
-              child: _PinDigitKey(
-                digit: digits[i],
-                isDark: isDark,
-                onTap: () => _onDigit(digits[i]),
+              child: _SmartisanBitmapPinKey(
+                key: ValueKey('pin_key_$d'),
+                normalKey: 'pin_key_$d',
+                pressKey: 'pin_key_${d}_press',
+                semanticLabel: d,
+                onTap: () => _onDigit(d),
               ),
             ),
-          ],
         ],
       ),
     );
   }
 }
 
-class _PinDigitKey extends StatefulWidget {
-  const _PinDigitKey({
-    required this.digit,
-    required this.isDark,
+class _SmartisanBitmapPinKey extends StatefulWidget {
+  const _SmartisanBitmapPinKey({
+    super.key,
+    required this.normalKey,
+    required this.pressKey,
+    required this.semanticLabel,
     required this.onTap,
-  });
-
-  final String digit;
-  final bool isDark;
-  final VoidCallback onTap;
-
-  @override
-  State<_PinDigitKey> createState() => _PinDigitKeyState();
-}
-
-class _PinDigitKeyState extends State<_PinDigitKey> {
-  bool _down = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final bg = _down
-        ? (widget.isDark ? const Color(0xFF292729) : const Color(0xFFE8E8E8))
-        : Colors.transparent;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTapDown: (_) => setState(() => _down = true),
-      onTapCancel: () => setState(() => _down = false),
-      onTapUp: (_) {
-        setState(() => _down = false);
-        widget.onTap();
-      },
-      child: Container(
-        color: bg,
-        alignment: Alignment.center,
-        child: Text(
-          widget.digit,
-          style: TextStyle(
-            fontSize: 27,
-            fontWeight: FontWeight.w400,
-            color: widget.isDark ? const Color(0xFFE0E0E0) : const Color(0xFF333333),
-            fontFeatures: const [FontFeature.tabularFigures()],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _PinActionKey extends StatefulWidget {
-  const _PinActionKey({
-    required this.isDark,
-    required this.onTap,
-    this.label,
-    this.icon,
+    this.onLongPress,
+    this.overlay,
     this.enabled = true,
   });
 
-  final bool isDark;
+  final String normalKey;
+  final String pressKey;
+  final String semanticLabel;
   final VoidCallback onTap;
-  final String? label;
-  final IconData? icon;
+  final VoidCallback? onLongPress;
+  final Widget? overlay;
   final bool enabled;
 
   @override
-  State<_PinActionKey> createState() => _PinActionKeyState();
+  State<_SmartisanBitmapPinKey> createState() => _SmartisanBitmapPinKeyState();
 }
 
-class _PinActionKeyState extends State<_PinActionKey> {
+class _SmartisanBitmapPinKeyState extends State<_SmartisanBitmapPinKey> {
   bool _down = false;
 
   @override
   Widget build(BuildContext context) {
-    final bg = _down
-        ? (widget.isDark ? const Color(0xFF292729) : const Color(0xFFE8E8E8))
-        : (widget.isDark ? const Color(0xFF161416) : const Color(0xFFF3F3F3));
-    final fg = (widget.isDark ? const Color(0xFFB4B4B4) : const Color(0xFF555555))
-        .withValues(alpha: widget.enabled ? 1.0 : 0.35);
-
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTapDown: widget.enabled ? (_) => setState(() => _down = true) : null,
-      onTapCancel: widget.enabled ? () => setState(() => _down = false) : null,
-      onTapUp: widget.enabled
-          ? (_) {
-              setState(() => _down = false);
-              widget.onTap();
-            }
-          : null,
-      child: Container(
-        color: bg,
-        alignment: Alignment.center,
-        child: widget.icon != null
-            ? Icon(widget.icon, size: 22, color: fg)
-            : Text(
-                widget.label ?? '',
-                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500, color: fg),
-              ),
+    final keyName = _down && widget.enabled ? widget.pressKey : widget.normalKey;
+    return Semantics(
+      button: true,
+      label: widget.semanticLabel,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: widget.enabled ? (_) => setState(() => _down = true) : null,
+        onTapCancel: widget.enabled ? () => setState(() => _down = false) : null,
+        onTapUp: widget.enabled
+            ? (_) {
+                setState(() => _down = false);
+                widget.onTap();
+              }
+            : null,
+        onLongPress: widget.enabled && widget.onLongPress != null
+            ? () {
+                setState(() => _down = false);
+                widget.onLongPress!();
+              }
+            : null,
+        child: Stack(
+          fit: StackFit.expand,
+          alignment: Alignment.center,
+          children: [
+            Image.asset(
+              SmartisanAssets.path(keyName, isDark: false),
+              fit: BoxFit.fill,
+              gaplessPlayback: true,
+              filterQuality: FilterQuality.medium,
+            ),
+            if (widget.overlay != null) Center(child: widget.overlay!),
+          ],
+        ),
       ),
     );
   }

@@ -360,10 +360,12 @@ class SmartisanTrashAnimButton extends StatefulWidget {
     super.key,
     required this.isDark,
     required this.onDeleteConfirmed,
+    this.onDeleteStart,
   });
 
   final bool isDark;
   final Future<void> Function() onDeleteConfirmed;
+  final VoidCallback? onDeleteStart;
 
   @override
   State<SmartisanTrashAnimButton> createState() => _SmartisanTrashAnimButtonState();
@@ -393,6 +395,7 @@ class _SmartisanTrashAnimButtonState extends State<SmartisanTrashAnimButton>
     if (_playing) return;
     HapticFeedback.mediumImpact();
     setState(() => _playing = true);
+    widget.onDeleteStart?.call();
     await _ctrl.forward(from: 0);
     await widget.onDeleteConfirmed();
     if (mounted) {

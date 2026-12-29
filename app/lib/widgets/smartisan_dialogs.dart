@@ -337,137 +337,22 @@ Future<String?> showSmartisanInputDialog({
   String cancelText = '取消',
   String confirmText = '确定',
   bool obscureText = false,
-}) async {
-  final ctrl = TextEditingController(text: initialValue);
-  final result = await showGeneralDialog<String>(
+}) {
+  return showGeneralDialog<String>(
     context: context,
     barrierDismissible: true,
     barrierLabel: 'smartisan_input_dialog',
     barrierColor: Colors.black.withValues(alpha: isDark ? 0.60 : 0.36),
     transitionDuration: SmartisanMotion.popupEnter,
-    pageBuilder: (ctx, _, __) {
-      final cardBg = isDark ? const Color(0xFF262426) : const Color(0xFFFAFAFA);
-      final titleColor = isDark ? const Color(0xFFE2E2E2) : const Color(0xFF333333);
-      final inputBg = isDark ? const Color(0xFF1A181A) : const Color(0xFFF0F0F0);
-      final inputBorder = isDark ? const Color(0xFF3A383A) : const Color(0xFFE0E0E0);
-      final divider = isDark ? const Color(0xFF363436) : const Color(0xFFE6E6E6);
-      final cancelColor = isDark ? const Color(0xFF9C9C9C) : const Color(0x99000000);
-      final confirmColor = isDark ? const Color(0xFF6B9DFF) : const Color(0xFF3965CC);
-
-      return AnimatedPadding(
-        duration: const Duration(milliseconds: 120),
-        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
-        child: Center(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 32),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 316),
-              child: Material(
-                color: Colors.transparent,
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: cardBg,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: isDark ? const Color(0xFF3A383A) : const Color(0x14000000),
-                      width: 0.7,
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: isDark ? 0.50 : 0.22),
-                        blurRadius: 24,
-                        offset: const Offset(0, 8),
-                      ),
-                    ],
-                  ),
-                  clipBehavior: Clip.antiAlias,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(20, 20, 20, 18),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              title,
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                color: titleColor,
-                                fontSize: 16.5,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            const SizedBox(height: 16),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: inputBg,
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(color: inputBorder, width: 0.7),
-                              ),
-                              child: TextField(
-                                controller: ctrl,
-                                autofocus: true,
-                                obscureText: obscureText,
-                                style: TextStyle(
-                                  color: titleColor,
-                                  fontSize: 15,
-                                ),
-                                decoration: InputDecoration(
-                                  border: InputBorder.none,
-                                  isDense: true,
-                                  contentPadding: const EdgeInsets.symmetric(vertical: 9),
-                                  hintText: hintText,
-                                  hintStyle: TextStyle(
-                                    color: isDark
-                                        ? const Color(0xFF6B6B6B)
-                                        : const Color(0x55000000),
-                                    fontSize: 14.5,
-                                  ),
-                                ),
-                                onSubmitted: (v) => Navigator.of(ctx).pop(v.trim()),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Container(height: 0.6, color: divider),
-                      SizedBox(
-                        height: 48,
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: _SmartisanDialogButton(
-                                label: cancelText,
-                                color: cancelColor,
-                                fontWeight: FontWeight.w500,
-                                isDark: isDark,
-                                onTap: () => Navigator.of(ctx).pop(),
-                              ),
-                            ),
-                            Container(width: 0.6, color: divider),
-                            Expanded(
-                              child: _SmartisanDialogButton(
-                                label: confirmText,
-                                color: confirmColor,
-                                fontWeight: FontWeight.w600,
-                                isDark: isDark,
-                                onTap: () => Navigator.of(ctx).pop(ctrl.text.trim()),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-    },
+    pageBuilder: (ctx, _, __) => _SmartisanInputDialogBody(
+      isDark: isDark,
+      title: title,
+      initialValue: initialValue,
+      hintText: hintText,
+      cancelText: cancelText,
+      confirmText: confirmText,
+      obscureText: obscureText,
+    ),
     transitionBuilder: (ctx, anim, _, child) {
       final curved = CurvedAnimation(parent: anim, curve: SmartisanMotion.decelerateQuint);
       return FadeTransition(
@@ -479,8 +364,171 @@ Future<String?> showSmartisanInputDialog({
       );
     },
   );
-  ctrl.dispose();
-  return result;
+}
+
+class _SmartisanInputDialogBody extends StatefulWidget {
+  const _SmartisanInputDialogBody({
+    required this.isDark,
+    required this.title,
+    required this.initialValue,
+    required this.hintText,
+    required this.cancelText,
+    required this.confirmText,
+    required this.obscureText,
+  });
+
+  final bool isDark;
+  final String title;
+  final String initialValue;
+  final String hintText;
+  final String cancelText;
+  final String confirmText;
+  final bool obscureText;
+
+  @override
+  State<_SmartisanInputDialogBody> createState() => _SmartisanInputDialogBodyState();
+}
+
+class _SmartisanInputDialogBodyState extends State<_SmartisanInputDialogBody> {
+  late final TextEditingController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = TextEditingController(text: widget.initialValue);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = widget.isDark;
+    final cardBg = isDark ? const Color(0xFF262426) : const Color(0xFFFAFAFA);
+    final titleColor = isDark ? const Color(0xFFE2E2E2) : const Color(0xFF333333);
+    final inputBg = isDark ? const Color(0xFF1A181A) : const Color(0xFFF0F0F0);
+    final inputBorder = isDark ? const Color(0xFF3A383A) : const Color(0xFFE0E0E0);
+    final divider = isDark ? const Color(0xFF363436) : const Color(0xFFE6E6E6);
+    final cancelColor = isDark ? const Color(0xFF9C9C9C) : const Color(0x99000000);
+    final confirmColor = isDark ? const Color(0xFF6B9DFF) : const Color(0xFF3965CC);
+
+    return AnimatedPadding(
+      duration: const Duration(milliseconds: 120),
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 32),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 316),
+            child: Material(
+              color: Colors.transparent,
+              child: Container(
+                decoration: BoxDecoration(
+                  color: cardBg,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: isDark ? const Color(0xFF3A383A) : const Color(0x14000000),
+                    width: 0.7,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: isDark ? 0.50 : 0.22),
+                      blurRadius: 24,
+                      offset: const Offset(0, 8),
+                    ),
+                  ],
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 20, 20, 18),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            widget.title,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: titleColor,
+                              fontSize: 16.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: inputBg,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: inputBorder, width: 0.7),
+                            ),
+                            child: TextField(
+                              controller: _ctrl,
+                              autofocus: true,
+                              obscureText: widget.obscureText,
+                              style: TextStyle(
+                                color: titleColor,
+                                fontSize: 15,
+                              ),
+                              decoration: InputDecoration(
+                                border: InputBorder.none,
+                                isDense: true,
+                                contentPadding: const EdgeInsets.symmetric(vertical: 9),
+                                hintText: widget.hintText,
+                                hintStyle: TextStyle(
+                                  color: isDark
+                                      ? const Color(0xFF6B6B6B)
+                                      : const Color(0x55000000),
+                                  fontSize: 14.5,
+                                ),
+                              ),
+                              onSubmitted: (v) => Navigator.of(context).pop(v.trim()),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Container(height: 0.6, color: divider),
+                    SizedBox(
+                      height: 48,
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: _SmartisanDialogButton(
+                              label: widget.cancelText,
+                              color: cancelColor,
+                              fontWeight: FontWeight.w500,
+                              isDark: isDark,
+                              onTap: () => Navigator.of(context).pop(),
+                            ),
+                          ),
+                          Container(width: 0.6, color: divider),
+                          Expanded(
+                            child: _SmartisanDialogButton(
+                              label: widget.confirmText,
+                              color: confirmColor,
+                              fontWeight: FontWeight.w600,
+                              isDark: isDark,
+                              onTap: () => Navigator.of(context).pop(_ctrl.text.trim()),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class SmartisanSheetAction<T> {
@@ -511,6 +559,12 @@ Future<T?> showSmartisanActionSheet<T>({
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
     barrierColor: Colors.black.withValues(alpha: isDark ? 0.56 : 0.34),
+    sheetAnimationStyle: const AnimationStyle(
+      duration: SmartisanMotion.bottomSheet,
+      reverseDuration: SmartisanMotion.bottomSheet,
+      curve: SmartisanMotion.decelerateExpo,
+      reverseCurve: SmartisanMotion.decelerateQuint,
+    ),
     builder: (ctx) {
       final bg = isDark ? const Color(0xFF1C1A1C) : const Color(0xFFF7F7F7);
       final rowBg = isDark ? const Color(0xFF232123) : Colors.white;
@@ -858,6 +912,12 @@ Future<T?> showSmartisanMenuDialog<T>({
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
     barrierColor: Colors.black.withValues(alpha: isDark ? 0.56 : 0.42),
+    sheetAnimationStyle: const AnimationStyle(
+      duration: SmartisanMotion.bottomSheet,
+      reverseDuration: SmartisanMotion.bottomSheet,
+      curve: SmartisanMotion.decelerateExpo,
+      reverseCurve: SmartisanMotion.decelerateQuint,
+    ),
     builder: (ctx) {
       final bodyBg = isDark ? const Color(0xFF1F1D1F) : const Color(0xFFF5F5F5);
       final titleColor = isDark ? const Color(0xFFD0D0D0) : const Color(0x9A000000);

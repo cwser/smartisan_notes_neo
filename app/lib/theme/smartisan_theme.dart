@@ -41,11 +41,11 @@ enum PaperStyle {
   String get displayName {
     switch (this) {
       case PaperStyle.light:
-        return '浅色';
+        return '浅';
       case PaperStyle.classic:
         return '默认';
       case PaperStyle.warm:
-        return '深色';
+        return '深';
       case PaperStyle.vintage:
         return '最深';
       case PaperStyle.dark:
@@ -122,11 +122,11 @@ enum EditorFormatMode {
   String get displayName {
     switch (this) {
       case EditorFormatMode.plain:
-        return '纯文本';
+        return '无';
       case EditorFormatMode.richText:
-        return '富文本';
+        return '富文本模式';
       case EditorFormatMode.markdown:
-        return 'Markdown';
+        return 'Markdown 模式';
     }
   }
 
@@ -307,7 +307,7 @@ class SmartisanMotion {
   static const Duration pageReverse = Duration(milliseconds: 280);
   static const Duration popupEnter = Duration(milliseconds: 150);
   static const Duration popupExit = Duration(milliseconds: 100);
-  static const Duration bottomSheet = Duration(milliseconds: 150);
+  static const Duration bottomSheet = Duration(milliseconds: 300);
   static const Duration navTransit = Duration(milliseconds: 150);
   static const Duration slideReveal = Duration(milliseconds: 200);
 
@@ -316,15 +316,17 @@ class SmartisanMotion {
 }
 
 class SmartisanMetrics {
-  static const double titleBarHeight = 50.0;
-  static const double detailHeaderHeight = 51.0;
-  static const double quickInputBarHeight = 48.0;
+  static const double titleBarHeight = 48.0;
+  static const double detailHeaderHeight = 50.5;
+  static const double quickInputBarHeight = 42.66;
+  static const double pullSyncHeaderHeight = 80.0;
   static const double detailPaddingLeft = 42.0;
   static const double detailPaddingRight = 18.0;
   static const double listTitleSize = 16.5;
   static const double detailBodySize = 16.0;
   static const double detailQuoteSize = 14.0;
   static const double detailCaptionSize = 14.5;
+  static const double settingItemTextSize = 17.5;
 }
 
 ThemeData buildSmartisanThemeData(SmartisanPalette p, {double fontScale = 1.0}) {

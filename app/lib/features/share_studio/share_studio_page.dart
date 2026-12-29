@@ -235,7 +235,7 @@ class _ShareStudioPageState extends State<ShareStudioPage> {
                     tooltip: '保存长图',
                     onTap: _exporting ? () {} : _exportLongImage,
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 4),
                   SmartisanTitleBarIconButton(
                     isDark: isDark,
                     assetKey: 'btn_share',
@@ -413,9 +413,9 @@ class _LongImageContent extends StatelessWidget {
               line.substring(2),
               TextStyle(
                 color: palette.listTitle,
-                fontSize: 19.5,
+                fontSize: 18.0,
                 fontWeight: FontWeight.w700,
-                height: 1.45,
+                height: 1.52,
               ),
             ),
           ),
@@ -428,8 +428,9 @@ class _LongImageContent extends StatelessWidget {
               line.substring(3),
               TextStyle(
                 color: palette.listTitle,
-                fontSize: 17.5,
+                fontSize: 16.66,
                 fontWeight: FontWeight.w700,
+                height: 1.55,
               ),
             ),
           ),
@@ -571,7 +572,7 @@ class _LongImageContent extends StatelessWidget {
             padding: const EdgeInsets.symmetric(vertical: 2),
             child: _styledText(
               line,
-              TextStyle(color: palette.bodyText, fontSize: 15.5, height: 1.8),
+              TextStyle(color: palette.bodyText, fontSize: 15.5, height: 1.72),
             ),
           ),
         );

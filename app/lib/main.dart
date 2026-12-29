@@ -13,6 +13,7 @@ import 'theme/smartisan_assets.dart';
 import 'theme/smartisan_theme.dart';
 import 'widgets/smartisan_app_bar.dart';
 import 'widgets/smartisan_dialogs.dart';
+import 'widgets/smartisan_pin_page.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -26,15 +27,31 @@ class SmartisanNotesNeoApp extends StatefulWidget {
   State<SmartisanNotesNeoApp> createState() => _SmartisanNotesNeoAppState();
 }
 
-class _SmartisanNotesNeoAppState extends State<SmartisanNotesNeoApp> {
+class _SmartisanNotesNeoAppState extends State<SmartisanNotesNeoApp>
+    with WidgetsBindingObserver {
   final AppController _controller = AppController();
   String? _bootError;
   bool _precached = false;
+  DateTime? _pausedAt;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _boot();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) {
+      _pausedAt = DateTime.now();
+    } else if (state == AppLifecycleState.resumed) {
+      final paused = _pausedAt;
+      _pausedAt = null;
+      if (paused != null && DateTime.now().difference(paused) >= const Duration(seconds: 2)) {
+        _controller.lockAppIfEnabled();
+      }
+    }
   }
 
   Future<void> _boot() async {
@@ -61,6 +78,7 @@ class _SmartisanNotesNeoAppState extends State<SmartisanNotesNeoApp> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _controller.dispose();
     super.dispose();
   }
@@ -100,7 +118,30 @@ class _SmartisanNotesNeoAppState extends State<SmartisanNotesNeoApp> {
                   body: const SizedBox.expand(),
                 );
               }
-              return _WorkspaceShell(controller: _controller);
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  _WorkspaceShell(
+                    key: const ValueKey('workspace_shell'),
+                    controller: _controller,
+                  ),
+                  ValueListenableBuilder<bool>(
+                    valueListenable: _controller.appLockedNotifier,
+                    builder: (lockCtx, locked, _) {
+                      if (!locked) return const SizedBox.shrink();
+                      return SmartisanPinPage(
+                        key: const ValueKey('app_startup_lock'),
+                        controller: _controller,
+                        mode: SmartisanPinMode.verify,
+                        title: '输入密码',
+                        allowBack: false,
+                        onVerify: _controller.unlockApp,
+                        onUnlocked: (_) {},
+                      );
+                    },
+                  ),
+                ],
+              );
             },
           ),
         );
@@ -146,7 +187,7 @@ class _BootErrorView extends StatelessWidget {
 }
 
 class _WorkspaceShell extends StatefulWidget {
-  const _WorkspaceShell({required this.controller});
+  const _WorkspaceShell({super.key, required this.controller});
 
   final AppController controller;
 
@@ -162,6 +203,7 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
   String? _activeDetailNoteId;
   Future<NoteDetailModel?>? _activeDetailPrefetch;
   bool _activeDetailIsNew = false;
+  double _detailOriginY = 0.0;
   bool _detailOpen = false;
   bool _closingDetail = false;
   bool _creatingNote = false;
@@ -173,8 +215,8 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
     super.initState();
     _detailTransitCtrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 450),
-      reverseDuration: const Duration(milliseconds: 300),
+      duration: const Duration(milliseconds: 320),
+      reverseDuration: SmartisanMotion.pageReverse,
     );
     _popoverAnim = AnimationController(
       vsync: this,
@@ -195,6 +237,7 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
     String noteId, {
     bool isNewNote = false,
     NoteDetailModel? preloadedNote,
+    double? cardCenterY,
   }) {
     FocusScope.of(context).unfocus();
     widget.controller.selectedNoteIdNotifier.value = noteId;
@@ -203,11 +246,19 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
       _popoverAnim.reverse();
       _folderPopoverOpen = false;
     }
+    var originY = 0.0;
+    if (cardCenterY != null) {
+      final h = MediaQuery.sizeOf(context).height;
+      final topBar = MediaQuery.paddingOf(context).top + SmartisanMetrics.titleBarHeight;
+      final bodyH = (h - topBar).clamp(200.0, 4000.0);
+      originY = (((cardCenterY - topBar) / bodyH) * 2.0 - 1.0).clamp(-0.82, 0.82);
+    }
     setState(() {
       _activeDetailNoteId = noteId;
       _activeDetailPrefetch =
           preloadedNote != null ? Future.value(preloadedNote) : RustCore.instance.getNote(noteId);
       _activeDetailIsNew = isNewNote;
+      _detailOriginY = originY;
       _detailOpen = true;
     });
     _detailTransitCtrl.forward(from: 0);
@@ -302,18 +353,22 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
     }
   }
 
-  Future<void> _confirmDeleteFolder(FolderModel folder) async {
+  Future<void> _confirmDeleteFolders(List<FolderModel> targets) async {
+    if (targets.isEmpty) return;
     final isDark = widget.controller.paletteFor(context).isDark;
+    final title = targets.length == 1
+        ? '删除「${targets.first.name}」？'
+        : '删除选中的 ${targets.length} 个文件夹？';
     final ok = await showSmartisanDialog(
       context: context,
       isDark: isDark,
-      title: '删除「${folder.name}」？',
+      title: title,
       message: '文件夹内的便签将保留在「全部便签」中。',
       confirmText: '删除',
       destructive: true,
     );
     if (ok == true) {
-      await widget.controller.deleteFolder(folder.id);
+      await widget.controller.deleteFolders(targets.map((e) => e.id));
     }
   }
 
@@ -387,18 +442,19 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
 
                             double slideT;
                             double detailScale;
+                            double listScale;
                             if (_draggingDetailBack) {
                               slideT = v;
                               detailScale = 0.96 + 0.04 * slideT;
+                              listScale = 1.0 - 0.025 * slideT;
                             } else if (isReversing) {
-                              slideT = 1.0 - SmartisanMotion.decelerateQuint.transform(1.0 - v);
-                              detailScale = 0.96 + 0.04 * slideT;
+                              slideT = 1.0 - SmartisanMotion.decelerateExpo.transform(1.0 - v);
+                              detailScale = 0.95 + 0.05 * slideT;
+                              listScale = 1.0 - 0.025 * slideT;
                             } else {
-                              final rawSlide = (v / 0.67).clamp(0.0, 1.0);
-                              slideT = Curves.easeInOutCubic.transform(rawSlide);
-                              final rawScale = ((v - 0.67) / 0.33).clamp(0.0, 1.0);
-                              detailScale =
-                                  0.933 + 0.067 * SmartisanMotion.decelerateQuint.transform(rawScale);
+                              slideT = SmartisanMotion.decelerateExpo.transform(v);
+                              detailScale = 0.935 + 0.065 * slideT;
+                              listScale = 1.0 - 0.025 * slideT;
                             }
 
                             final showList = slideT < 0.999 || _activeDetailNoteId == null;
@@ -412,16 +468,21 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
                                   key: const ValueKey('mobile_list_pane'),
                                   offstage: !showList,
                                   child: Transform.translate(
-                                    offset: Offset(-slideT * w, 0),
-                                    child: IgnorePointer(
-                                      ignoring: _detailOpen,
-                                      child: NotesListView(
-                                        controller: c,
-                                        palette: p,
-                                        externalTitleBar: true,
-                                        onOpenNote: (NoteSummaryModel n) => _openNoteMobile(n.id),
-                                        onCreateNote: () => _createAndOpen(isWide: false),
-                                        onOpenSettings: _openSettings,
+                                    offset: Offset(-slideT * w * 0.28, 0),
+                                    child: Transform.scale(
+                                      scale: listScale,
+                                      alignment: Alignment(0.0, _detailOriginY),
+                                      child: IgnorePointer(
+                                        ignoring: _detailOpen,
+                                        child: NotesListView(
+                                          controller: c,
+                                          palette: p,
+                                          externalTitleBar: true,
+                                          onOpenNote: (NoteSummaryModel n, {double? cardCenterY}) =>
+                                              _openNoteMobile(n.id, cardCenterY: cardCenterY),
+                                          onCreateNote: () => _createAndOpen(isWide: false),
+                                          onOpenSettings: _openSettings,
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -432,7 +493,7 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
                                     offset: Offset((1.0 - slideT) * w, 0),
                                     child: Transform.scale(
                                       scale: detailScale,
-                                      alignment: Alignment.center,
+                                      alignment: Alignment(0.0, _detailOriginY),
                                       child: NoteEditorPage(
                                         key: ValueKey(_activeDetailNoteId),
                                         controller: c,
@@ -501,7 +562,7 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
                 onClose: _toggleFolderPopover,
                 onCreateFolder: _showCreateFolderDialog,
                 onRenameFolder: _showRenameFolderDialog,
-                onDeleteFolder: _confirmDeleteFolder,
+                onDeleteFolders: _confirmDeleteFolders,
               ),
           ],
         ),
@@ -629,6 +690,7 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
                                       const SizedBox(width: 4),
                                       SmartisanTrashAnimButton(
                                         isDark: isDark,
+                                        onDeleteStart: _editorHandle.startDeleteAnim,
                                         onDeleteConfirmed: _editorHandle.softDelete,
                                       ),
                                       const SizedBox(width: 4),
@@ -692,7 +754,8 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
             child: NotesListView(
               controller: c,
               palette: p,
-              onOpenNote: (n) => c.selectedNoteIdNotifier.value = n.id,
+              onOpenNote: (NoteSummaryModel n, {double? cardCenterY}) =>
+                  c.selectedNoteIdNotifier.value = n.id,
               onCreateNote: () => _createAndOpen(isWide: true),
               onOpenSettings: _openSettings,
             ),

@@ -8,6 +8,39 @@ import 'package:smartisan_notes_neo/widgets/smartisan_app_bar.dart';
 import 'package:smartisan_notes_neo/widgets/smartisan_icons.dart';
 
 void main() {
+  test('Smartisan v6 extracted assets and display labels match APK parity specs', () {
+    expect(SmartisanAssets.pullSyncKeys.length, 70);
+    expect(SmartisanAssets.trashAnimFrames.length, 15);
+    for (var d = 0; d <= 9; d++) {
+      expect(SmartisanAssets.path('pin_key_$d', isDark: false), contains('pin_key_$d.png'));
+      expect(
+        SmartisanAssets.path('pin_key_${d}_press', isDark: false),
+        contains('pin_key_${d}_press.png'),
+      );
+    }
+    expect(SmartisanAssets.path('pin_key_blank', isDark: false), contains('pin_key_blank.png'));
+    expect(SmartisanAssets.path('pin_key_del', isDark: false), contains('pin_key_del.png'));
+    expect(SmartisanAssets.path('folder_checked', isDark: false), contains('folder_checked.png'));
+    expect(
+      SmartisanAssets.path('folder_unchecked', isDark: false),
+      contains('folder_unchecked.png'),
+    );
+    expect(SmartisanAssets.path('img_btn_edit', isDark: false), contains('img_btn_edit.png'));
+    expect(SmartisanAssets.path('dslv_item_shadow', isDark: false), contains('dslv_item_shadow.png'));
+
+    expect(EditorFormatMode.plain.displayName, '无');
+    expect(EditorFormatMode.richText.displayName, '富文本模式');
+    expect(EditorFormatMode.markdown.displayName, 'Markdown 模式');
+    expect(PaperStyle.light.displayName, '浅');
+    expect(PaperStyle.classic.displayName, '默认');
+    expect(PaperStyle.warm.displayName, '深');
+    expect(PaperStyle.vintage.displayName, '最深');
+    expect(SmartisanMetrics.titleBarHeight, 48.0);
+    expect(SmartisanMetrics.detailHeaderHeight, 50.5);
+    expect(SmartisanMetrics.quickInputBarHeight, 42.66);
+    expect(SmartisanMotion.bottomSheet, const Duration(milliseconds: 300));
+  });
+
   testWidgets('All Smartisan 9-patch cards, papers, buttons and skins render without assertions',
       (tester) async {
     for (final isDark in [false, true]) {
@@ -83,7 +116,7 @@ void main() {
                         ),
                       ),
                       Container(
-                        height: 51,
+                        height: SmartisanMetrics.detailHeaderHeight,
                         decoration: BoxDecoration(
                           image: SmartisanAssets.ninePatchDecoration(
                             paper.headerAssetKey,
@@ -120,22 +153,42 @@ void main() {
                         ),
                       ),
                       Container(
-                        width: 72,
-                        height: 48,
+                        width: 280,
+                        height: 80,
                         decoration: BoxDecoration(
                           image: SmartisanAssets.ninePatchDecoration(
-                            'small_btn_normal',
+                            'dslv_item_shadow',
                             isDark: isDark,
                           ),
                         ),
                       ),
                       Container(
-                        width: 280,
-                        height: 48,
+                        width: 300,
+                        height: 134,
                         decoration: BoxDecoration(
                           image: SmartisanAssets.ninePatchDecoration(
-                            'long_btn_gray',
-                            isDark: isDark,
+                            'footer_item_bg_top',
+                            isDark: false,
+                          ),
+                        ),
+                      ),
+                      Container(
+                        width: 300,
+                        height: 124,
+                        decoration: BoxDecoration(
+                          image: SmartisanAssets.ninePatchDecoration(
+                            'footer_item_bg_bottom',
+                            isDark: false,
+                          ),
+                        ),
+                      ),
+                      Container(
+                        width: 260,
+                        height: 98,
+                        decoration: BoxDecoration(
+                          image: SmartisanAssets.ninePatchDecoration(
+                            'footer_smartisan',
+                            isDark: false,
                           ),
                         ),
                       ),
@@ -160,7 +213,7 @@ void main() {
                         ),
                       ),
                       Container(
-                        width: 220,
+                        width: 218,
                         height: 180,
                         decoration: BoxDecoration(
                           image: SmartisanAssets.ninePatchDecoration(
@@ -257,8 +310,8 @@ void main() {
     expect(nodes.first.textCtrl!.ruledLineHeight, 42.0);
     nodes.first.textCtrl!.fontScale = 0.85;
     expect(nodes.first.textCtrl!.ruledLineHeight, 42.0);
-    nodes.first.textCtrl!.fontScale = 1.25;
-    expect(nodes.first.textCtrl!.ruledLineHeight, 52.5);
+    nodes.first.textCtrl!.fontScale = 1.18;
+    expect(nodes.first.textCtrl!.ruledLineHeight, closeTo(49.56, 0.01));
     for (final n in nodes) {
       n.dispose();
     }
