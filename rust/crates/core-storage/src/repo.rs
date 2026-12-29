@@ -326,13 +326,25 @@ impl NoteStore {
     }
 
     pub fn update_note(&self, note: &Note, mark_dirty: bool) -> Result<Note> {
+        self.update_note_with_options(note, mark_dirty, true, true)
+    }
+
+    pub fn update_note_with_options(
+        &self,
+        note: &Note,
+        mark_dirty: bool,
+        touch_updated_at: bool,
+        record_version: bool,
+    ) -> Result<Note> {
         let mut updated = note.clone();
         updated.refresh_derived_fields();
-        updated.updated_at = Utc::now();
+        if touch_updated_at {
+            updated.updated_at = Utc::now();
+        }
         updated.rev += 1;
 
         let conn = self.lock_conn();
-        Self::save_note_tx(&conn, &updated, mark_dirty, true)?;
+        Self::save_note_tx(&conn, &updated, mark_dirty, record_version)?;
         Ok(updated)
     }
 
@@ -529,7 +541,9 @@ impl NoteStore {
         let order_clause = match filter.sort_by {
             NoteSortBy::Manual => "n.is_pinned DESC, n.sort_order DESC, n.updated_at DESC",
             NoteSortBy::UpdatedDesc => "n.is_pinned DESC, n.updated_at DESC",
+            NoteSortBy::UpdatedAsc => "n.is_pinned DESC, n.updated_at ASC",
             NoteSortBy::CreatedDesc => "n.is_pinned DESC, n.created_at DESC",
+            NoteSortBy::CreatedAsc => "n.is_pinned DESC, n.created_at ASC",
             NoteSortBy::TitleAsc => "n.is_pinned DESC, n.title COLLATE NOCASE ASC",
         };
 

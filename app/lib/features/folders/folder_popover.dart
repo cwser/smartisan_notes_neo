@@ -87,155 +87,61 @@ class _FolderPopoverPanelState extends State<FolderPopoverPanel> {
                     ),
                     child: Material(
                       color: Colors.transparent,
-                      child: Container(
-                        padding: isDark
-                            ? EdgeInsets.zero
-                            : const EdgeInsets.fromLTRB(24, 17, 24, 27),
-                        decoration: BoxDecoration(
-                          image: isDark
-                              ? null
-                              : SmartisanAssets.ninePatchDecoration(
+                      child: isDark
+                          ? Stack(
+                              clipBehavior: Clip.none,
+                              alignment: Alignment.topCenter,
+                              children: [
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 8.5),
+                                  child: Container(
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFF262426),
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(
+                                        color: const Color(0xFF3A373A),
+                                        width: 0.8,
+                                      ),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: Colors.black.withValues(alpha: 0.48),
+                                          blurRadius: 18,
+                                          offset: const Offset(0, 8),
+                                        ),
+                                      ],
+                                    ),
+                                    child: ClipRRect(
+                                      borderRadius: BorderRadius.circular(10),
+                                      child: _buildPopoverInnerColumn(c, isDark, syncText),
+                                    ),
+                                  ),
+                                ),
+                                Positioned(
+                                  top: 0.8,
+                                  child: CustomPaint(
+                                    size: const Size(18, 9),
+                                    painter: const _DarkPopoverArrowPainter(
+                                      fill: Color(0xFF262426),
+                                      border: Color(0xFF3A373A),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            )
+                          : Container(
+                              padding: const EdgeInsets.fromLTRB(24, 17, 24, 27),
+                              decoration: BoxDecoration(
+                                image: SmartisanAssets.ninePatchDecoration(
                                   'popup_window_bg',
                                   isDark: false,
                                   scale: 3.0,
                                 ),
-                          color: isDark ? const Color(0xFF262426) : null,
-                          borderRadius: isDark ? BorderRadius.circular(10) : null,
-                          border: isDark ? Border.all(color: const Color(0xFF3A373A)) : null,
-                        ),
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(isDark ? 10 : 6),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Flexible(
-                                child: ListView(
-                                  shrinkWrap: true,
-                                  padding: EdgeInsets.zero,
-                                  children: [
-                                    _FolderItemRow(
-                                      isDark: isDark,
-                                      iconKey: 'folder_all',
-                                      name: '全部便签',
-                                      count: c.stats.all,
-                                      selected: c.scopeKind == ActiveScopeKind.all,
-                                      onTap: () {
-                                        c.selectScope(ActiveScopeKind.all);
-                                        widget.onClose();
-                                      },
-                                    ),
-                                    _FolderItemRow(
-                                      isDark: isDark,
-                                      iconKey: 'folder_fav',
-                                      name: '星标便签',
-                                      count: c.stats.starred,
-                                      selected: c.scopeKind == ActiveScopeKind.starred,
-                                      onTap: () {
-                                        c.selectScope(ActiveScopeKind.starred);
-                                        widget.onClose();
-                                      },
-                                    ),
-                                    for (final f in c.folders)
-                                      _FolderItemRow(
-                                        isDark: isDark,
-                                        iconKey: 'folder_doc',
-                                        name: f.name,
-                                        count: f.noteCount,
-                                        selected: c.scopeKind == ActiveScopeKind.folder &&
-                                            c.activeFolderId == f.id,
-                                        editMode: _editMode,
-                                        onTap: () {
-                                          if (_editMode) {
-                                            widget.onClose();
-                                            widget.onRenameFolder(f);
-                                          } else {
-                                            c.selectScope(ActiveScopeKind.folder, folderId: f.id);
-                                            widget.onClose();
-                                          }
-                                        },
-                                        onDelete: () {
-                                          widget.onClose();
-                                          widget.onDeleteFolder(f);
-                                        },
-                                      ),
-                                    _FolderItemRow(
-                                      isDark: isDark,
-                                      iconKey: 'folder_doc',
-                                      name: '私密便签',
-                                      count: c.stats.locked,
-                                      selected: c.scopeKind == ActiveScopeKind.locked,
-                                      leadingOverride: Icon(
-                                        Icons.lock_outline_rounded,
-                                        size: 18,
-                                        color: isDark
-                                            ? const Color(0xFF9A9A9A)
-                                            : const Color(0xFF7A7A7A),
-                                      ),
-                                      onTap: () {
-                                        c.selectScope(ActiveScopeKind.locked);
-                                        widget.onClose();
-                                      },
-                                    ),
-                                    _FolderItemRow(
-                                      isDark: isDark,
-                                      iconKey: 'folder_trash',
-                                      name: '回收站',
-                                      count: c.stats.trash,
-                                      selected: c.scopeKind == ActiveScopeKind.trash,
-                                      showDivider: false,
-                                      onTap: () {
-                                        c.selectScope(ActiveScopeKind.trash);
-                                        widget.onClose();
-                                      },
-                                    ),
-                                  ],
-                                ),
                               ),
-                              Container(
-                                height: 0.7,
-                                color: isDark ? const Color(0xFF3A373A) : const Color(0xFFE9E9E9),
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(6),
+                                child: _buildPopoverInnerColumn(c, isDark, syncText),
                               ),
-                              Container(
-                                height: 48,
-                                padding: const EdgeInsets.symmetric(horizontal: 6),
-                                color: isDark ? const Color(0xFF2B292B) : const Color(0xFFF6F6F6),
-                                child: Row(
-                                  children: [
-                                    _PopupBottomBtn(
-                                      isDark: isDark,
-                                      label: _editMode ? '完成' : '编辑',
-                                      onTap: () => setState(() => _editMode = !_editMode),
-                                    ),
-                                    Expanded(
-                                      child: Center(
-                                        child: Text(
-                                          syncText,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 9.5,
-                                            color: isDark
-                                                ? const Color(0xFF8E8E8E)
-                                                : const Color(0xFF999999),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                    _PopupBottomBtn(
-                                      isDark: isDark,
-                                      label: '新建文件夹',
-                                      onTap: () {
-                                        widget.onClose();
-                                        widget.onCreateFolder();
-                                      },
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
+                            ),
                     ),
                   ),
                 ),
@@ -245,6 +151,166 @@ class _FolderPopoverPanelState extends State<FolderPopoverPanel> {
         ),
       ],
     );
+  }
+
+  Widget _buildPopoverInnerColumn(AppController c, bool isDark, String syncText) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(
+          child: ListView(
+            shrinkWrap: true,
+            padding: EdgeInsets.zero,
+            children: [
+              _FolderItemRow(
+                isDark: isDark,
+                iconKey: 'folder_all',
+                name: '全部便签',
+                count: c.stats.all,
+                selected: c.scopeKind == ActiveScopeKind.all,
+                onTap: () {
+                  c.selectScope(ActiveScopeKind.all);
+                  widget.onClose();
+                },
+              ),
+              _FolderItemRow(
+                isDark: isDark,
+                iconKey: 'folder_fav',
+                name: '星标便签',
+                count: c.stats.starred,
+                selected: c.scopeKind == ActiveScopeKind.starred,
+                onTap: () {
+                  c.selectScope(ActiveScopeKind.starred);
+                  widget.onClose();
+                },
+              ),
+              for (final f in c.folders)
+                _FolderItemRow(
+                  isDark: isDark,
+                  iconKey: 'folder_doc',
+                  name: f.name,
+                  count: f.noteCount,
+                  selected: c.scopeKind == ActiveScopeKind.folder && c.activeFolderId == f.id,
+                  editMode: _editMode,
+                  onTap: () {
+                    if (_editMode) {
+                      widget.onClose();
+                      widget.onRenameFolder(f);
+                    } else {
+                      c.selectScope(ActiveScopeKind.folder, folderId: f.id);
+                      widget.onClose();
+                    }
+                  },
+                  onDelete: () {
+                    widget.onClose();
+                    widget.onDeleteFolder(f);
+                  },
+                ),
+              _FolderItemRow(
+                isDark: isDark,
+                iconKey: 'folder_doc',
+                name: '私密便签',
+                count: c.stats.locked,
+                selected: c.scopeKind == ActiveScopeKind.locked,
+                leadingOverride: Icon(
+                  Icons.lock_outline_rounded,
+                  size: 18,
+                  color: isDark ? const Color(0xFF9A9A9A) : const Color(0xFF7A7A7A),
+                ),
+                onTap: () {
+                  c.selectScope(ActiveScopeKind.locked);
+                  widget.onClose();
+                },
+              ),
+              _FolderItemRow(
+                isDark: isDark,
+                iconKey: 'folder_trash',
+                name: '回收站',
+                count: c.stats.trash,
+                selected: c.scopeKind == ActiveScopeKind.trash,
+                showDivider: false,
+                onTap: () {
+                  c.selectScope(ActiveScopeKind.trash);
+                  widget.onClose();
+                },
+              ),
+            ],
+          ),
+        ),
+        Container(
+          height: 0.7,
+          color: isDark ? const Color(0xFF3A373A) : const Color(0xFFE9E9E9),
+        ),
+        Container(
+          height: 48,
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          color: isDark ? const Color(0xFF2B292B) : const Color(0xFFF6F6F6),
+          child: Row(
+            children: [
+              _PopupBottomBtn(
+                isDark: isDark,
+                label: _editMode ? '完成' : '编辑',
+                onTap: () => setState(() => _editMode = !_editMode),
+              ),
+              Expanded(
+                child: Center(
+                  child: Text(
+                    syncText,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 9.5,
+                      color: isDark ? const Color(0xFF8E8E8E) : const Color(0xFF999999),
+                    ),
+                  ),
+                ),
+              ),
+              _PopupBottomBtn(
+                isDark: isDark,
+                label: '新建文件夹',
+                onTap: () {
+                  widget.onClose();
+                  widget.onCreateFolder();
+                },
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _DarkPopoverArrowPainter extends CustomPainter {
+  const _DarkPopoverArrowPainter({required this.fill, required this.border});
+
+  final Color fill;
+  final Color border;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = Path()
+      ..moveTo(0, size.height)
+      ..lineTo(size.width / 2, 0)
+      ..lineTo(size.width, size.height)
+      ..close();
+    canvas.drawPath(path, Paint()..color = fill);
+    final stroke = Path()
+      ..moveTo(0, size.height)
+      ..lineTo(size.width / 2, 0)
+      ..lineTo(size.width, size.height);
+    canvas.drawPath(
+      stroke,
+      Paint()
+        ..color = border
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.8,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _DarkPopoverArrowPainter oldDelegate) {
+    return oldDelegate.fill != fill || oldDelegate.border != border;
   }
 }
 

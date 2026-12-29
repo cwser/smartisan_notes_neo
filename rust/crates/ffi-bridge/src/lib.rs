@@ -239,11 +239,17 @@ fn dispatch_call(app: &AppRuntime, method: &str, p: Value) -> Result<Value> {
             let mut note = store
                 .get_note(&id)?
                 .ok_or_else(|| anyhow!("Note not found: {id}"))?;
+            let mut content_changed = false;
+            let mut folder_changed = false;
             if let Some(content) = p.get("content").and_then(|v| v.as_str()) {
-                note.content = content.to_string();
+                if note.content != content {
+                    note.content = content.to_string();
+                    content_changed = true;
+                }
             }
             if let Some(folder_val) = p.get("folder_id") {
                 note.folder_id = folder_val.as_str().map(|s| s.to_string());
+                folder_changed = true;
             }
             if let Some(style) = p.get("paper_style").and_then(|v| v.as_str()) {
                 note.paper_style = PaperStyle::parse(style);
@@ -254,7 +260,12 @@ fn dispatch_call(app: &AppRuntime, method: &str, p: Value) -> Result<Value> {
             if let Some(starred) = p.get("is_starred").and_then(|v| v.as_bool()) {
                 note.is_starred = starred;
             }
-            let updated = store.update_note(&note, true)?;
+            let updated = store.update_note_with_options(
+                &note,
+                true,
+                content_changed || folder_changed,
+                content_changed,
+            )?;
             Ok(serde_json::to_value(updated)?)
         }
         "notes.reorder" => {

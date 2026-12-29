@@ -13,6 +13,16 @@ import '../../state/app_controller.dart';
 import '../../theme/smartisan_assets.dart';
 import '../../theme/smartisan_theme.dart';
 import '../../widgets/smartisan_app_bar.dart';
+import '../../widgets/smartisan_dialogs.dart';
+
+enum _ShareMenuAction {
+  shareLongImage,
+  shareNineGrid,
+  exportPdf,
+  exportMarkdown,
+  toggleCardTheme,
+  toggleFooter,
+}
 
 class ShareStudioPage extends StatefulWidget {
   const ShareStudioPage({
@@ -32,6 +42,7 @@ class _ShareStudioPageState extends State<ShareStudioPage> {
   final GlobalKey _captureKey = GlobalKey();
   late bool _cardDark;
   late bool _showFooter;
+  late String _footerStyle;
   bool _exporting = false;
 
   @override
@@ -39,6 +50,7 @@ class _ShareStudioPageState extends State<ShareStudioPage> {
     super.initState();
     _cardDark = false;
     _showFooter = widget.controller.showShareFooter;
+    _footerStyle = widget.controller.shareFooterStyle;
   }
 
   Future<ui.Image> _captureCardImage({double pixelRatio = 3.0}) async {
@@ -47,6 +59,7 @@ class _ShareStudioPageState extends State<ShareStudioPage> {
   }
 
   Future<void> _exportLongImage() async {
+    if (_exporting) return;
     setState(() => _exporting = true);
     try {
       final image = await _captureCardImage(pixelRatio: 3.0);
@@ -56,12 +69,15 @@ class _ShareStudioPageState extends State<ShareStudioPage> {
       final file = File('${dir.path}/smartisan_${DateTime.now().millisecondsSinceEpoch}.png');
       await file.writeAsBytes(byteData.buffer.asUint8List());
       await Share.shareXFiles([XFile(file.path)], text: widget.note.title);
+    } catch (_) {
+      if (mounted) showSmartisanToast(context, '生成长图失败');
     } finally {
       if (mounted) setState(() => _exporting = false);
     }
   }
 
   Future<void> _exportNineGrid() async {
+    if (_exporting) return;
     setState(() => _exporting = true);
     try {
       final fullImage = await _captureCardImage(pixelRatio: 2.5);
@@ -100,6 +116,7 @@ class _ShareStudioPageState extends State<ShareStudioPage> {
   }
 
   Future<void> _exportPdf() async {
+    if (_exporting) return;
     setState(() => _exporting = true);
     try {
       final image = await _captureCardImage(pixelRatio: 2.5);
@@ -130,13 +147,69 @@ class _ShareStudioPageState extends State<ShareStudioPage> {
     await Share.shareXFiles([XFile(file.path)], text: widget.note.title);
   }
 
+  Future<void> _openShareActionSheet(bool isDark) async {
+    final choice = await showSmartisanActionSheet<_ShareMenuAction>(
+      context: context,
+      isDark: isDark,
+      title: '以图片形式分享',
+      actions: [
+        const SmartisanSheetAction(
+          label: '分享长图',
+          value: _ShareMenuAction.shareLongImage,
+        ),
+        const SmartisanSheetAction(
+          label: '切分九宫格分享',
+          value: _ShareMenuAction.shareNineGrid,
+        ),
+        const SmartisanSheetAction(
+          label: '导出 PDF 文档',
+          value: _ShareMenuAction.exportPdf,
+        ),
+        const SmartisanSheetAction(
+          label: '导出 Markdown 文件',
+          value: _ShareMenuAction.exportMarkdown,
+        ),
+        SmartisanSheetAction(
+          label: _cardDark ? '切换为浅色信纸' : '切换为深色信纸',
+          value: _ShareMenuAction.toggleCardTheme,
+        ),
+        SmartisanSheetAction(
+          label: _showFooter ? '隐藏页脚落款' : '显示页脚落款',
+          value: _ShareMenuAction.toggleFooter,
+        ),
+      ],
+    );
+    if (choice == null || !mounted) return;
+    switch (choice) {
+      case _ShareMenuAction.shareLongImage:
+        await _exportLongImage();
+        break;
+      case _ShareMenuAction.shareNineGrid:
+        await _exportNineGrid();
+        break;
+      case _ShareMenuAction.exportPdf:
+        await _exportPdf();
+        break;
+      case _ShareMenuAction.exportMarkdown:
+        await _exportMarkdown();
+        break;
+      case _ShareMenuAction.toggleCardTheme:
+        setState(() => _cardDark = !_cardDark);
+        break;
+      case _ShareMenuAction.toggleFooter:
+        final next = !_showFooter;
+        setState(() => _showFooter = next);
+        await widget.controller.setShareFooter(show: next);
+        break;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = widget.controller.paletteFor(context);
     final isDark = p.isDark;
     final cardPalette = SmartisanPalette.resolve(isDark: _cardDark);
-    final cardPaperColor = _cardDark ? const Color(0xFF1E1D1F) : const Color(0xFFFDFBF6);
-    final frameLineColor = _cardDark ? const Color(0xFF3E3B3E) : const Color(0xFFD9CFBF);
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
 
     return Scaffold(
       backgroundColor: p.windowBg,
@@ -166,175 +239,121 @@ class _ShareStudioPageState extends State<ShareStudioPage> {
                   SmartisanTitleBarIconButton(
                     isDark: isDark,
                     assetKey: 'btn_share',
-                    tooltip: '分享长图',
-                    onTap: _exporting ? () {} : _exportLongImage,
+                    tooltip: '分享与导出',
+                    onTap: _exporting ? () {} : () => _openShareActionSheet(isDark),
                   ),
                 ],
               ),
             ),
             Expanded(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(12, 16, 12, 24),
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 400),
-                    child: RepaintBoundary(
-                      key: _captureKey,
-                      child: Container(
-                        width: double.infinity,
-                        color: cardPaperColor,
-                        padding: const EdgeInsets.fromLTRB(16, 22, 16, 26),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            CustomPaint(
-                              painter: _NotchedCalligraphyFramePainter(lineColor: frameLineColor),
-                              child: Padding(
-                                padding: const EdgeInsets.fromLTRB(22, 24, 22, 26),
-                                child: _LongImageContent(
-                                  content: widget.note.content,
-                                  palette: cardPalette,
-                                ),
-                              ),
-                            ),
-                            if (_showFooter) ...[
-                              const SizedBox(height: 18),
-                              Padding(
-                                padding: const EdgeInsets.only(left: 12),
-                                child: Row(
-                                  children: [
-                                    Container(
-                                      width: 18,
-                                      height: 18,
-                                      decoration: BoxDecoration(
-                                        color: frameLineColor,
-                                        shape: BoxShape.circle,
-                                      ),
-                                      alignment: Alignment.center,
-                                      child: Text(
-                                        'T',
-                                        style: TextStyle(
-                                          color: cardPaperColor,
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w700,
-                                          height: 1.0,
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      widget.controller.shareFooterText,
-                                      style: TextStyle(
-                                        color: cardPalette.timeText,
-                                        fontSize: 12.5,
-                                        letterSpacing: 0.6,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ],
+              child: LayoutBuilder(
+                builder: (ctx, box) {
+                  final cardWidth = (box.maxWidth - 20).clamp(280.0, 404.0);
+                  return SingleChildScrollView(
+                    physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+                    padding: EdgeInsets.fromLTRB(10, 14, 10, 28 + bottomInset),
+                    child: Center(
+                      child: SizedBox(
+                        width: cardWidth,
+                        child: RepaintBoundary(
+                          key: _captureKey,
+                          child: _buildAuthenticStationeryCard(cardPalette, isDark),
                         ),
                       ),
                     ),
-                  ),
-                ),
-              ),
-            ),
-            Container(
-              padding: EdgeInsets.fromLTRB(
-                14,
-                10,
-                14,
-                MediaQuery.paddingOf(context).bottom + 10,
-              ),
-              decoration: BoxDecoration(
-                color: isDark ? const Color(0xFF1F1D1F) : const Color(0xFFF9F4EA),
-                border: Border(top: BorderSide(color: p.dividerDark)),
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    children: [
-                      _ShareTogglePill(
-                        label: '浅色信纸',
-                        selected: !_cardDark,
-                        isDark: isDark,
-                        onTap: () => setState(() => _cardDark = false),
-                      ),
-                      const SizedBox(width: 8),
-                      _ShareTogglePill(
-                        label: '深色信纸',
-                        selected: _cardDark,
-                        isDark: isDark,
-                        onTap: () => setState(() => _cardDark = true),
-                      ),
-                      const Spacer(),
-                      _ShareTogglePill(
-                        label: '页脚落款',
-                        selected: _showFooter,
-                        isDark: isDark,
-                        onTap: () {
-                          final next = !_showFooter;
-                          setState(() => _showFooter = next);
-                          widget.controller.setShareFooter(show: next);
-                        },
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: FilledButton(
-                          onPressed: _exporting ? null : _exportLongImage,
-                          style: FilledButton.styleFrom(
-                            backgroundColor: p.titleBarColor,
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                          ),
-                          child: const Text('分享长图', maxLines: 1, softWrap: false),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      OutlinedButton(
-                        onPressed: _exporting ? null : _exportNineGrid,
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: p.listTitle,
-                          side: BorderSide(color: p.dividerDark),
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                        ),
-                        child: const Text('九宫格', maxLines: 1, softWrap: false),
-                      ),
-                      const SizedBox(width: 6),
-                      IconButton.outlined(
-                        onPressed: _exporting ? null : _exportPdf,
-                        tooltip: '导出 PDF',
-                        style: IconButton.styleFrom(
-                          foregroundColor: p.listTitle,
-                          side: BorderSide(color: p.dividerDark),
-                        ),
-                        icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
-                      ),
-                      const SizedBox(width: 4),
-                      IconButton.outlined(
-                        onPressed: _exporting ? null : _exportMarkdown,
-                        tooltip: '导出 Markdown',
-                        style: IconButton.styleFrom(
-                          foregroundColor: p.listTitle,
-                          side: BorderSide(color: p.dividerDark),
-                        ),
-                        icon: const Icon(Icons.description_outlined, size: 18),
-                      ),
-                    ],
-                  ),
-                ],
+                  );
+                },
               ),
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildAuthenticStationeryCard(SmartisanPalette cardPalette, bool hostDark) {
+    final cardPaperColor = _cardDark ? const Color(0xFF1F1E20) : const Color(0xFFFDFBF5);
+    final frameLineColor = _cardDark ? const Color(0xFF3E3B3E) : const Color(0xFFDAD1C2);
+
+    return Container(
+      decoration: BoxDecoration(
+        color: cardPaperColor,
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: hostDark ? 0.36 : 0.14),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      padding: EdgeInsets.fromLTRB(14, 22, 14, _showFooter ? 28 : 22),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          CustomPaint(
+            painter: _NotchedCalligraphyFramePainter(lineColor: frameLineColor),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(22, 24, 22, 28),
+              child: _LongImageContent(
+                content: widget.note.content,
+                palette: cardPalette,
+              ),
+            ),
+          ),
+          if (_showFooter) ...[
+            const SizedBox(height: 18),
+            Padding(
+              padding: const EdgeInsets.only(left: 10),
+              child: (_footerStyle == 'smartisan' || _footerStyle == 'some')
+                  ? Align(
+                      alignment: Alignment.centerLeft,
+                      child: Image(
+                        image: SmartisanAssets.imageProvider(
+                          _footerStyle == 'some'
+                              ? 'footer_sender_some'
+                              : 'footer_sender_smartisan',
+                          isDark: false,
+                          scale: 3.0,
+                        ),
+                        height: 18,
+                        fit: BoxFit.contain,
+                        color: _cardDark ? const Color(0xFF8C8680) : null,
+                      ),
+                    )
+                  : Row(
+                      children: [
+                        Container(
+                          width: 18,
+                          height: 18,
+                          decoration: BoxDecoration(
+                            color: frameLineColor,
+                            shape: BoxShape.circle,
+                          ),
+                          alignment: Alignment.center,
+                          child: Text(
+                            'T',
+                            style: TextStyle(
+                              color: cardPaperColor,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              height: 1.0,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          widget.controller.shareFooterText,
+                          style: TextStyle(
+                            color: cardPalette.timeText,
+                            fontSize: 12.5,
+                            letterSpacing: 0.6,
+                          ),
+                        ),
+                      ],
+                    ),
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -350,6 +369,7 @@ class _LongImageContent extends StatelessWidget {
   final SmartisanPalette palette;
 
   static final RegExp _imgRe = RegExp(r'^!\[([^\]]*)\]\(attachment://([a-fA-F0-9]{64})\)$');
+  static final RegExp _boldRe = RegExp(r'\*\*([^*\n]+)\*\*');
 
   @override
   Widget build(BuildContext context) {
@@ -359,148 +379,226 @@ class _LongImageContent extends StatelessWidget {
       final line = raw.trimRight();
       final m = _imgRe.firstMatch(line.trim());
       if (m != null) {
+        final cap = (m.group(1) ?? '').trim();
         final path = RustCore.instance.cachedAttachmentPath(m.group(2)!);
         if (path != null) {
-          children.add(Padding(
-            padding: const EdgeInsets.symmetric(vertical: 10),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(3),
-              child: Image.file(File(path), fit: BoxFit.cover),
+          children.add(
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(3),
+                    child: Image.file(File(path), fit: BoxFit.cover),
+                  ),
+                  if (cap.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      cap,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: palette.quoteText, fontSize: 13),
+                    ),
+                  ],
+                ],
+              ),
             ),
-          ));
+          );
         }
       } else if (line.startsWith('# ')) {
-        children.add(Padding(
-          padding: const EdgeInsets.only(bottom: 10),
-          child: Text(
-            line.substring(2),
-            style: TextStyle(
-              color: palette.listTitle,
-              fontSize: 20,
-              fontWeight: FontWeight.w700,
-              height: 1.45,
+        children.add(
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: _styledText(
+              line.substring(2),
+              TextStyle(
+                color: palette.listTitle,
+                fontSize: 19.5,
+                fontWeight: FontWeight.w700,
+                height: 1.45,
+              ),
             ),
           ),
-        ));
+        );
       } else if (line.startsWith('## ')) {
-        children.add(Padding(
-          padding: const EdgeInsets.only(top: 8, bottom: 6),
-          child: Text(
-            line.substring(3),
-            style: TextStyle(
-              color: palette.listTitle,
-              fontSize: 17.5,
-              fontWeight: FontWeight.w700,
+        children.add(
+          Padding(
+            padding: const EdgeInsets.only(top: 8, bottom: 6),
+            child: _styledText(
+              line.substring(3),
+              TextStyle(
+                color: palette.listTitle,
+                fontSize: 17.5,
+                fontWeight: FontWeight.w700,
+              ),
             ),
           ),
-        ));
+        );
       } else if (line.startsWith('> ')) {
-        children.add(Padding(
-          padding: const EdgeInsets.symmetric(vertical: 5),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(top: 5, right: 8),
-                child: Image(
-                  image: SmartisanAssets.imageProvider(
-                    palette.isDark ? 'quote_sign_dark' : 'quote_sign',
-                    isDark: false,
-                    scale: 3.0,
+        children.add(
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 5),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 5, right: 8),
+                  child: Image(
+                    image: SmartisanAssets.imageProvider(
+                      palette.isDark ? 'quote_sign_dark' : 'quote_sign',
+                      isDark: false,
+                      scale: 3.0,
+                    ),
+                    width: 13,
+                    height: 10,
+                    color: palette.isDark ? const Color(0xFF77716A) : const Color(0x55724F2D),
                   ),
-                  width: 13,
-                  height: 10,
-                  color: palette.isDark ? const Color(0xFF77716A) : const Color(0x55724F2D),
                 ),
-              ),
-              Expanded(
-                child: Text(
-                  line.substring(2).replaceAll('**', ''),
-                  style: TextStyle(color: palette.quoteText, fontSize: 14.5, height: 1.7),
+                Expanded(
+                  child: _styledText(
+                    line.substring(2),
+                    TextStyle(color: palette.quoteText, fontSize: 14.5, height: 1.7),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ));
+        );
       } else if (line.startsWith('- [x] ') || line.startsWith('- [X] ')) {
-        children.add(Padding(
-          padding: const EdgeInsets.symmetric(vertical: 3),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Image(
-                image: SmartisanAssets.imageProvider('todo_checked', isDark: false, scale: 3.0),
-                width: 24,
-                height: 24,
-              ),
-              const SizedBox(width: 4),
-              Expanded(
-                child: Text(
-                  line.substring(6).replaceAll('**', ''),
-                  style: TextStyle(
-                    color: palette.timeText,
-                    fontSize: 15,
-                    decoration: TextDecoration.lineThrough,
-                    decorationColor: palette.timeText,
-                    height: 1.65,
+        children.add(
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Image(
+                  image: SmartisanAssets.imageProvider('todo_checked', isDark: false, scale: 3.0),
+                  width: 24,
+                  height: 24,
+                ),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: _styledText(
+                    line.substring(6),
+                    TextStyle(
+                      color: palette.timeText,
+                      fontSize: 15,
+                      decoration: TextDecoration.lineThrough,
+                      decorationColor: palette.timeText,
+                      height: 1.65,
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ));
+        );
       } else if (line.startsWith('- [ ] ')) {
-        children.add(Padding(
-          padding: const EdgeInsets.symmetric(vertical: 3),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Image(
-                image: SmartisanAssets.imageProvider('todo_unchecked', isDark: false, scale: 3.0),
-                width: 24,
-                height: 24,
-                color: palette.isDark ? const Color(0xFF7B7670) : null,
-              ),
-              const SizedBox(width: 4),
-              Expanded(
-                child: Text(
-                  line.substring(6).replaceAll('**', ''),
-                  style: TextStyle(color: palette.bodyText, fontSize: 15, height: 1.65),
+        children.add(
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Image(
+                  image: SmartisanAssets.imageProvider('todo_unchecked', isDark: false, scale: 3.0),
+                  width: 24,
+                  height: 24,
+                  color: palette.isDark ? const Color(0xFF7B7670) : null,
                 ),
-              ),
-            ],
+                const SizedBox(width: 4),
+                Expanded(
+                  child: _styledText(
+                    line.substring(6),
+                    TextStyle(color: palette.bodyText, fontSize: 15, height: 1.65),
+                  ),
+                ),
+              ],
+            ),
           ),
-        ));
+        );
       } else if (line.startsWith('- ')) {
-        children.add(Padding(
-          padding: const EdgeInsets.symmetric(vertical: 2),
-          child: Text(
-            '•  ${line.substring(2).replaceAll('**', '')}',
-            style: TextStyle(color: palette.bodyText, fontSize: 15.5, height: 1.75),
+        children.add(
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 2),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 10.5, right: 9),
+                  child: Container(
+                    width: 4.5,
+                    height: 4.5,
+                    decoration: BoxDecoration(
+                      color: palette.isDark ? const Color(0xFF8A827A) : const Color(0x4C724F2D),
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: _styledText(
+                    line.substring(2),
+                    TextStyle(color: palette.bodyText, fontSize: 15.5, height: 1.75),
+                  ),
+                ),
+              ],
+            ),
           ),
-        ));
+        );
       } else if (line.startsWith('[居中] ')) {
-        children.add(Padding(
-          padding: const EdgeInsets.symmetric(vertical: 3),
-          child: Text(
-            line.substring(5).replaceAll('**', ''),
-            textAlign: TextAlign.center,
-            style: TextStyle(color: palette.bodyText, fontSize: 15.5, height: 1.75),
+        children.add(
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: _styledText(
+              line.substring(5),
+              TextStyle(color: palette.bodyText, fontSize: 15.5, height: 1.75),
+              align: TextAlign.center,
+            ),
           ),
-        ));
+        );
+      } else if (line.trim() == '---' || line.trim() == '***') {
+        children.add(
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            child: Container(height: 0.7, color: palette.dividerDark),
+          ),
+        );
       } else if (line.trim().isEmpty) {
         children.add(const SizedBox(height: 8));
       } else {
-        children.add(Padding(
-          padding: const EdgeInsets.symmetric(vertical: 2),
-          child: Text(
-            line.replaceAll('**', ''),
-            style: TextStyle(color: palette.bodyText, fontSize: 15.5, height: 1.8),
+        children.add(
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 2),
+            child: _styledText(
+              line,
+              TextStyle(color: palette.bodyText, fontSize: 15.5, height: 1.8),
+            ),
           ),
-        ));
+        );
       }
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children);
+  }
+
+  Widget _styledText(String raw, TextStyle base, {TextAlign align = TextAlign.start}) {
+    final spans = <InlineSpan>[];
+    var cursor = 0;
+    for (final m in _boldRe.allMatches(raw)) {
+      if (m.start > cursor) {
+        spans.add(TextSpan(text: raw.substring(cursor, m.start), style: base));
+      }
+      spans.add(
+        TextSpan(
+          text: m.group(1),
+          style: base.copyWith(fontWeight: FontWeight.w700, color: palette.listTitle),
+        ),
+      );
+      cursor = m.end;
+    }
+    if (cursor < raw.length) {
+      spans.add(TextSpan(text: raw.substring(cursor), style: base));
+    }
+    return Text.rich(TextSpan(children: spans), textAlign: align);
   }
 }
 
@@ -537,53 +635,5 @@ class _NotchedCalligraphyFramePainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _NotchedCalligraphyFramePainter oldDelegate) {
     return oldDelegate.lineColor != lineColor;
-  }
-}
-
-class _ShareTogglePill extends StatelessWidget {
-  const _ShareTogglePill({
-    required this.label,
-    required this.selected,
-    required this.isDark,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final bool isDark;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final bg = selected
-        ? (isDark ? const Color(0xFF3E3B3E) : const Color(0xFF786353))
-        : (isDark ? const Color(0xFF282628) : const Color(0xFFFAF6EE));
-    final fg = selected
-        ? Colors.white
-        : (isDark ? const Color(0xFFCFCFCF) : const Color(0xFF5C3C2A));
-    final border = selected
-        ? Colors.transparent
-        : (isDark ? const Color(0xFF3E3B3E) : const Color(0xFFD6C7B2));
-
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: Container(
-        height: 32,
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: BorderRadius.circular(6),
-          border: Border.all(color: border, width: 0.8),
-        ),
-        child: Text(
-          label,
-          maxLines: 1,
-          softWrap: false,
-          style: TextStyle(fontSize: 12.5, color: fg, fontWeight: FontWeight.w500),
-        ),
-      ),
-    );
   }
 }

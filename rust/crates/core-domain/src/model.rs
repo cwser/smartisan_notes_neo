@@ -212,7 +212,9 @@ pub enum NoteSortBy {
     #[default]
     Manual,
     UpdatedDesc,
+    UpdatedAsc,
     CreatedDesc,
+    CreatedAsc,
     TitleAsc,
 }
 

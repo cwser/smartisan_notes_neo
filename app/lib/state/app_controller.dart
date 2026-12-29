@@ -23,6 +23,7 @@ class AppController {
   EditorFormatMode defaultFormatMode = EditorFormatMode.richText;
   double fontScale = 1.0;
   String shareFooterText = '由锤子便签发送';
+  String shareFooterStyle = 'smartisan';
   bool showShareFooter = true;
 
   ActiveScopeKind scopeKind = ActiveScopeKind.all;
@@ -56,7 +57,8 @@ class AppController {
   Timer? _searchDebounce;
 
   String? get sessionVaultPassphrase => _sessionVaultPassphrase;
-  bool get hasAiConfigured => activeAiProfile.apiKey.trim().isNotEmpty ||
+  bool get hasAiConfigured =>
+      activeAiProfile.apiKey.trim().isNotEmpty ||
       activeAiProfile.baseUrl.contains('127.0.0.1') ||
       activeAiProfile.baseUrl.contains('localhost');
 
@@ -92,6 +94,21 @@ class AppController {
     }
   }
 
+  String get sortOrderLabel {
+    switch (sortBy) {
+      case 'updated_desc':
+        return '修改时间-倒序排序';
+      case 'updated_asc':
+        return '修改时间-正序排序';
+      case 'created_desc':
+        return '创建时间-倒序排序';
+      case 'created_asc':
+        return '创建时间-正序排序';
+      default:
+        return '手动拖拽排序';
+    }
+  }
+
   Future<void> init({String? overrideDataDir}) async {
     await _core.init(overrideDataDir: overrideDataDir);
     await _loadPreferences();
@@ -122,6 +139,11 @@ class AppController {
 
     final footerStr = await _core.getSetting('share_footer_text');
     if (footerStr != null && footerStr.isNotEmpty) shareFooterText = footerStr;
+
+    final footerStyleStr = await _core.getSetting('share_footer_style');
+    if (footerStyleStr != null && footerStyleStr.isNotEmpty) {
+      shareFooterStyle = footerStyleStr;
+    }
 
     final footerShow = await _core.getSetting('show_share_footer');
     if (footerShow != null) showShareFooter = footerShow != 'false';
@@ -190,7 +212,9 @@ class AppController {
   Future<void> toggleSortOrder() async {
     final next = switch (sortBy) {
       'manual' => 'updated_desc',
-      'updated_desc' => 'created_desc',
+      'updated_desc' => 'updated_asc',
+      'updated_asc' => 'created_desc',
+      'created_desc' => 'created_asc',
       _ => 'manual',
     };
     await setSortBy(next);
@@ -220,10 +244,14 @@ class AppController {
     themeRevision.value++;
   }
 
-  Future<void> setShareFooter({String? text, bool? show}) async {
+  Future<void> setShareFooter({String? text, bool? show, String? style}) async {
     if (text != null) {
       shareFooterText = text;
       await _core.setSetting('share_footer_text', text);
+    }
+    if (style != null) {
+      shareFooterStyle = style;
+      await _core.setSetting('share_footer_style', style);
     }
     if (show != null) {
       showShareFooter = show;

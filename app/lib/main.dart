@@ -12,6 +12,7 @@ import 'state/app_controller.dart';
 import 'theme/smartisan_assets.dart';
 import 'theme/smartisan_theme.dart';
 import 'widgets/smartisan_app_bar.dart';
+import 'widgets/smartisan_dialogs.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -256,25 +257,12 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
   }
 
   Future<void> _showCreateFolderDialog() async {
-    final textCtrl = TextEditingController();
-    final name = await showDialog<String>(
+    final isDark = widget.controller.paletteFor(context).isDark;
+    final name = await showSmartisanInputDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('新建文件夹'),
-        content: TextField(
-          controller: textCtrl,
-          autofocus: true,
-          decoration: const InputDecoration(hintText: '输入文件夹名称'),
-          onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, textCtrl.text.trim()),
-            child: const Text('确定'),
-          ),
-        ],
-      ),
+      isDark: isDark,
+      title: '新建文件夹',
+      hintText: '输入文件夹名称',
     );
     if (name != null && name.isNotEmpty) {
       await widget.controller.createFolder(name);
@@ -282,25 +270,14 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
   }
 
   Future<void> _showRenameFolderDialog(FolderModel folder) async {
-    final textCtrl = TextEditingController(text: folder.name);
-    final name = await showDialog<String>(
+    final isDark = widget.controller.paletteFor(context).isDark;
+    final name = await showSmartisanInputDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('重命名文件夹'),
-        content: TextField(
-          controller: textCtrl,
-          autofocus: true,
-          decoration: const InputDecoration(hintText: '输入新名称'),
-          onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, textCtrl.text.trim()),
-            child: const Text('保存'),
-          ),
-        ],
-      ),
+      isDark: isDark,
+      title: '重命名文件夹',
+      initialValue: folder.name,
+      hintText: '输入新名称',
+      confirmText: '保存',
     );
     if (name != null && name.isNotEmpty) {
       await widget.controller.renameFolder(folder.id, name);
@@ -308,19 +285,14 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
   }
 
   Future<void> _confirmDeleteFolder(FolderModel folder) async {
-    final ok = await showDialog<bool>(
+    final isDark = widget.controller.paletteFor(context).isDark;
+    final ok = await showSmartisanDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('删除「${folder.name}」？'),
-        content: const Text('文件夹内的便签将保留在「全部便签」中。'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('删除'),
-          ),
-        ],
-      ),
+      isDark: isDark,
+      title: '删除「${folder.name}」？',
+      message: '文件夹内的便签将保留在「全部便签」中。',
+      confirmText: '删除',
+      destructive: true,
     );
     if (ok == true) {
       await widget.controller.deleteFolder(folder.id);
@@ -328,19 +300,14 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
   }
 
   Future<void> _confirmEmptyTrash() async {
-    final ok = await showDialog<bool>(
+    final isDark = widget.controller.paletteFor(context).isDark;
+    final ok = await showSmartisanDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('清空回收站？'),
-        content: const Text('回收站中的所有便签将被永久删除，无法恢复。'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('清空'),
-          ),
-        ],
-      ),
+      isDark: isDark,
+      title: '清空回收站？',
+      message: '回收站中的所有便签将被永久删除，无法恢复。',
+      confirmText: '清空',
+      destructive: true,
     );
     if (ok == true) {
       await widget.controller.emptyTrash();
@@ -665,23 +632,14 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
                             children: [
                               SmartisanTitleBarIconButton(
                                 isDark: isDark,
-                                assetKey: c.sortBy == 'manual' ? 'btn_sort_down' : 'btn_sort_up',
+                                assetKey: (c.sortBy == 'updated_asc' || c.sortBy == 'created_asc')
+                                    ? 'btn_sort_up'
+                                    : 'btn_sort_down',
                                 tooltip: '切换排序',
                                 onTap: () async {
                                   await c.toggleSortOrder();
                                   if (!ctx.mounted) return;
-                                  final label = switch (c.sortBy) {
-                                    'updated_desc' => '已按修改时间排序',
-                                    'created_desc' => '已按创建时间排序',
-                                    _ => '已切换为手动排序（长按拖拽）',
-                                  };
-                                  ScaffoldMessenger.of(ctx).clearSnackBars();
-                                  ScaffoldMessenger.of(ctx).showSnackBar(
-                                    SnackBar(
-                                      content: Text(label),
-                                      duration: const Duration(seconds: 1),
-                                    ),
-                                  );
+                                  showSmartisanToast(ctx, '已切换：${c.sortOrderLabel}');
                                 },
                               ),
                               const SizedBox(width: 8),

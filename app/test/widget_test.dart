@@ -1,13 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:smartisan_notes_neo/features/editor/markdown_text_controller.dart';
+import 'package:smartisan_notes_neo/features/editor/rich_block_document.dart';
 import 'package:smartisan_notes_neo/theme/smartisan_assets.dart';
 import 'package:smartisan_notes_neo/theme/smartisan_theme.dart';
 import 'package:smartisan_notes_neo/widgets/smartisan_app_bar.dart';
 import 'package:smartisan_notes_neo/widgets/smartisan_icons.dart';
 
 void main() {
-  testWidgets('All Smartisan 9-patch cards, papers, buttons and skins render without assertions', (tester) async {
+  testWidgets('All Smartisan 9-patch cards, papers, buttons and skins render without assertions',
+      (tester) async {
     for (final isDark in [false, true]) {
       final papers = isDark
           ? [PaperStyle.classic]
@@ -57,14 +59,20 @@ void main() {
                         height: 36,
                         margin: const EdgeInsets.all(10),
                         decoration: BoxDecoration(
-                          image: SmartisanAssets.ninePatchDecoration('search_field', isDark: isDark),
+                          image: SmartisanAssets.ninePatchDecoration(
+                            'search_field',
+                            isDark: isDark,
+                          ),
                         ),
                       ),
                       Container(
                         height: 78,
                         margin: const EdgeInsets.symmetric(horizontal: 2),
                         decoration: BoxDecoration(
-                          image: SmartisanAssets.ninePatchDecoration('list_item_bg', isDark: isDark),
+                          image: SmartisanAssets.ninePatchDecoration(
+                            'list_item_bg',
+                            isDark: isDark,
+                          ),
                         ),
                         child: Center(
                           child: StarBounceButton(
@@ -77,26 +85,78 @@ void main() {
                       Container(
                         height: 51,
                         decoration: BoxDecoration(
-                          image: SmartisanAssets.ninePatchDecoration(paper.headerAssetKey, isDark: isDark),
+                          image: SmartisanAssets.ninePatchDecoration(
+                            paper.headerAssetKey,
+                            isDark: isDark,
+                          ),
                         ),
                       ),
                       Container(
                         height: 80,
                         decoration: BoxDecoration(
-                          image: SmartisanAssets.ninePatchDecoration(paper.itemAssetKey, isDark: isDark),
+                          image: SmartisanAssets.ninePatchDecoration(
+                            paper.itemAssetKey,
+                            isDark: isDark,
+                          ),
                         ),
                       ),
                       Container(
                         height: 49,
                         decoration: BoxDecoration(
-                          image: SmartisanAssets.ninePatchDecoration(paper.footerAssetKey, isDark: isDark),
+                          image: SmartisanAssets.ninePatchDecoration(
+                            paper.footerAssetKey,
+                            isDark: isDark,
+                          ),
                         ),
                       ),
                       Container(
                         width: 72,
                         height: 44,
                         decoration: BoxDecoration(
-                          image: SmartisanAssets.ninePatchDecoration('folder_btn', isDark: isDark),
+                          image: SmartisanAssets.ninePatchDecoration(
+                            'folder_btn',
+                            isDark: isDark,
+                          ),
+                        ),
+                      ),
+                      Container(
+                        width: 248,
+                        height: 56,
+                        decoration: BoxDecoration(
+                          image: SmartisanAssets.ninePatchDecoration(
+                            'pin_input_bg',
+                            isDark: false,
+                          ),
+                        ),
+                      ),
+                      Container(
+                        width: 220,
+                        height: 180,
+                        decoration: BoxDecoration(
+                          image: SmartisanAssets.ninePatchDecoration(
+                            'popup_mode_bg',
+                            isDark: false,
+                          ),
+                        ),
+                      ),
+                      Container(
+                        width: 340,
+                        height: 180,
+                        decoration: BoxDecoration(
+                          image: SmartisanAssets.ninePatchDecoration(
+                            isDark ? 'weibo_bg_dark' : 'weibo_bg',
+                            isDark: false,
+                          ),
+                        ),
+                      ),
+                      Container(
+                        width: 300,
+                        height: 60,
+                        decoration: BoxDecoration(
+                          image: SmartisanAssets.ninePatchDecoration(
+                            'ai_round_btn_shadow',
+                            isDark: isDark,
+                          ),
                         ),
                       ),
                       for (final g in ['group_single', 'group_top', 'group_mid', 'group_bottom'])
@@ -120,7 +180,57 @@ void main() {
     }
   });
 
-  testWidgets('SmartisanMarkdownController renders headings, checklists, tags and links', (tester) async {
+  test('RichBlockDocument parses and roundtrips headings, checklists, quotes, center and bold', () {
+    const sample =
+        '# 周末清单\n[居中] **重要提示**\n- [x] 已买 **咖啡豆**\n- [ ] 准备手冲壶\n- 列表条目\n> 引用一段话\n---';
+    final parsed = parseMarkdownToBlocks(sample);
+    expect(parsed.length, 7);
+    expect(parsed[0].kind, RichBlockKind.heading);
+    expect(parsed[0].text, '周末清单');
+    expect(parsed[1].centered, isTrue);
+    expect(parsed[1].text, '重要提示');
+    expect(parsed[1].boldSpans.length, 1);
+    expect(parsed[2].kind, RichBlockKind.todo);
+    expect(parsed[2].checked, isTrue);
+    expect(parsed[2].text, '已买 咖啡豆');
+    expect(parsed[3].kind, RichBlockKind.todo);
+    expect(parsed[3].checked, isFalse);
+    expect(parsed[4].kind, RichBlockKind.bullet);
+    expect(parsed[5].kind, RichBlockKind.quote);
+    expect(parsed[6].kind, RichBlockKind.divider);
+
+    final palette = SmartisanPalette.resolve(isDark: false);
+    final nodes = parsed
+        .map(
+          (p) => RichBlockNode(
+            id: 't_${p.kind.name}',
+            kind: p.kind,
+            centered: p.centered,
+            checked: p.checked,
+            headingLevel: p.headingLevel,
+            textCtrl: p.kind == RichBlockKind.divider
+                ? null
+                : RichTextBlockController(
+                    text: p.text,
+                    palette: palette,
+                    fontScale: 1.0,
+                    kind: p.kind,
+                    checked: p.checked,
+                    headingLevel: p.headingLevel,
+                    boldSpans: p.boldSpans,
+                  ),
+          ),
+        )
+        .toList();
+
+    expect(serializeBlocksToMarkdown(nodes), sample);
+    for (final n in nodes) {
+      n.dispose();
+    }
+  });
+
+  testWidgets('SmartisanMarkdownController renders headings, checklists, tags and links',
+      (tester) async {
     final palette = SmartisanPalette.resolve(isDark: false, paperStyle: PaperStyle.classic);
     final ctrl = SmartisanMarkdownController(
       text: '# 标题\n- [x] 已完成\n- [ ] 未完成\n参考 [[双链]] **加粗** #标签',
