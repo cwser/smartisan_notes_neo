@@ -224,8 +224,16 @@ class RustCore {
         : bulk
         ? await Isolate.run(() => jsonEncode(payload))
         : jsonEncode(payload);
-    final raw =
-        method == 'sync.run' || method == 'sync.test_connection' || method == 'ai.model_catalog'
+    final raw = const {
+      'sync.run',
+      'sync.test_connection',
+      'ai.model_catalog',
+      'web.fetch_title',
+      'attachments.download_remote',
+      'ai.ocr_image',
+      'ai.transcribe_audio',
+      'ai.retrieve_notes',
+    }.contains(method)
         ? await _networkCall(method, encoded)
         : await _sendToWorker('call', method, encoded);
     final decoded =
@@ -350,6 +358,147 @@ class RustCore {
             })
             as List<dynamic>;
     return data.map((e) => NoteSummaryModel.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  Future<List<NoteSummaryModel>> listFilteredNotes({
+    String? folderId,
+    bool starredOnly = false,
+    bool lockedOnly = false,
+    bool trashOnly = false,
+    bool hasImagesOnly = false,
+    bool hasTodosOnly = false,
+    bool updatedTodayOnly = false,
+    String? dateYmd,
+    String? tag,
+    String sortBy = 'manual',
+  }) async {
+    final data =
+        await call('notes.list', {
+              'folder_id': folderId,
+              'starred_only': starredOnly,
+              'locked_only': lockedOnly,
+              'trash_only': trashOnly,
+              'has_images_only': hasImagesOnly,
+              'has_todos_only': hasTodosOnly,
+              'updated_today_only': updatedTodayOnly,
+              if (dateYmd != null) 'date_ymd': dateYmd,
+              'tag': tag,
+              'sort_by': sortBy,
+            })
+            as List<dynamic>;
+    return data.map((e) => NoteSummaryModel.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  Future<List<TagCountModel>> listTags() async {
+    final data = await call('tags.list') as List<dynamic>;
+    return data.map((e) => TagCountModel.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  Future<List<NoteSummaryModel>> getBacklinks(String title) async {
+    final data = await call('notes.backlinks', {'title': title}) as List<dynamic>;
+    return data.map((e) => NoteSummaryModel.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  Future<List<TodoItemModel>> listTodos() async {
+    final data = await call('todos.list') as List<dynamic>;
+    return data.map((e) => TodoItemModel.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  Future<NoteDetailModel> toggleTodoItem(String noteId, int lineIndex, bool checked) async {
+    final data =
+        await call('todos.toggle', {
+              'note_id': noteId,
+              'line_index': lineIndex,
+              'checked': checked,
+            })
+            as Map<String, dynamic>;
+    return NoteDetailModel.fromJson(data);
+  }
+
+  Future<Map<String, int>> listNoteDates(int year, int month) async {
+    final data = await call('notes.dates', {'year': year, 'month': month}) as Map<String, dynamic>;
+    return data.map((k, v) => MapEntry(k, (v as num).toInt()));
+  }
+
+  Future<int> batchUpdateNotes(
+    List<String> ids, {
+    String? folderId,
+    bool updateFolder = false,
+    bool? isPinned,
+    bool? isStarred,
+    bool softDelete = false,
+  }) async {
+    final data =
+        await call('notes.batch_update', {
+              'ids': ids,
+              'update_folder': updateFolder,
+              if (updateFolder) 'folder_id': folderId,
+              if (isPinned != null) 'is_pinned': isPinned,
+              if (isStarred != null) 'is_starred': isStarred,
+              'soft_delete': softDelete,
+            })
+            as Map<String, dynamic>;
+    return (data['updated'] as num?)?.toInt() ?? 0;
+  }
+
+  Future<NoteDetailModel> mergeNotes(List<String> ids, {String? folderId}) async {
+    final data =
+        await call('notes.merge', {'ids': ids, 'folder_id': folderId}) as Map<String, dynamic>;
+    return NoteDetailModel.fromJson(data);
+  }
+
+  Future<String> getBackupsDir() async {
+    final data = await call('backups.dir') as Map<String, dynamic>;
+    return data['path'] as String;
+  }
+
+  Future<String> fetchPageTitle(String url) async {
+    final data = await call('web.fetch_title', {'url': url}) as Map<String, dynamic>;
+    return (data['title'] as String?) ?? url;
+  }
+
+  Future<Map<String, dynamic>> downloadRemoteImage(String url) async {
+    final data = await call('attachments.download_remote', {'url': url}) as Map<String, dynamic>;
+    final meta = data['meta'] as Map<String, dynamic>?;
+    final path = data['path'] as String?;
+    if (meta != null && path != null) {
+      final hash = meta['sha256'] as String?;
+      if (hash != null) _attachmentPathCache[hash] = path;
+    }
+    return data;
+  }
+
+  Future<String> ocrImage(String imageBase64) async {
+    final data =
+        await call('ai.ocr_image', {
+              'profile': _activeProfile?.toJson(),
+              'image_base64': imageBase64,
+            })
+            as Map<String, dynamic>;
+    return (data['text'] as String?) ?? '';
+  }
+
+  Future<String> transcribeAudio(List<int> audioBytes, String filename, {String? model}) async {
+    final data =
+        await call('ai.transcribe_audio', {
+              'profile': _activeProfile?.toJson(),
+              'audio_base64': await Isolate.run(() => base64Encode(audioBytes)),
+              'filename': filename,
+              if (model != null && model.isNotEmpty) 'model': model,
+            })
+            as Map<String, dynamic>;
+    return (data['text'] as String?) ?? '';
+  }
+
+  Future<List<RagMatchModel>> retrieveNotesForAi(String query, {int limit = 5}) async {
+    final data =
+        await call('ai.retrieve_notes', {
+              'query': query,
+              'limit': limit,
+              if (_activeProfile != null) 'profile': _activeProfile!.toJson(),
+            })
+            as List<dynamic>;
+    return data.map((e) => RagMatchModel.fromJson(e as Map<String, dynamic>)).toList();
   }
 
   Future<NoteDetailModel?> getNote(String id) async {

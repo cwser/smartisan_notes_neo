@@ -237,8 +237,23 @@ pub struct NoteFilter {
     pub starred_only: bool,
     pub locked_only: bool,
     pub trash_only: bool,
+    pub has_images_only: bool,
+    pub has_todos_only: bool,
+    pub updated_today_only: bool,
+    pub date_ymd: Option<String>,
     pub tag: Option<String>,
     pub sort_by: NoteSortBy,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TodoItem {
+    pub note_id: String,
+    pub note_title: String,
+    pub line_index: usize,
+    pub text: String,
+    pub checked: bool,
+    pub indent: usize,
+    pub updated_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

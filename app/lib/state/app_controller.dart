@@ -6,10 +6,25 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../bridge/rust_bridge.dart';
+import '../features/transfer/transfer_service.dart';
 import '../models/models.dart';
 import '../theme/smartisan_theme.dart';
 
-enum ActiveScopeKind { all, starred, locked, trash, folder }
+enum ActiveScopeKind { all, starred, locked, trash, folder, images, todos, today, tag }
+
+enum NoteListDensity {
+  classic('经典双行'),
+  compact('紧凑单行'),
+  grid('网格卡片');
+
+  const NoteListDensity(this.label);
+  final String label;
+
+  static NoteListDensity fromApi(String? raw) {
+    return NoteListDensity.values.where((e) => e.name == raw).firstOrNull ??
+        NoteListDensity.classic;
+  }
+}
 
 enum ScreenOrientation {
   system('跟随系统', []),
@@ -45,6 +60,7 @@ class AppController {
   final ValueNotifier<String?> syncBannerNotifier = ValueNotifier(null);
   final ValueNotifier<String?> selectedNoteIdNotifier = ValueNotifier(null);
   final ValueNotifier<bool> appLockedNotifier = ValueNotifier(false);
+  final ValueNotifier<bool> batchSelectNotifier = ValueNotifier(false);
 
   Locale? locale;
   ScreenOrientation screenOrientation = ScreenOrientation.system;
@@ -57,11 +73,16 @@ class AppController {
   String shareFooterStyle = 'smartisan';
   bool showShareFooter = true;
   bool appLockEnabled = false;
+  bool autoBackupEnabled = false;
 
   ActiveScopeKind scopeKind = ActiveScopeKind.all;
   String? activeFolderId;
+  String? activeTag;
   String sortBy = 'manual';
   bool foldersByName = false;
+  NoteListDensity listDensity = NoteListDensity.classic;
+  List<String> recentSearches = const [];
+  double splitPaneWidth = 360.0;
 
   StatsCounts stats = const StatsCounts(all: 0, starred: 0, locked: 0, trash: 0);
   List<FolderModel> folders = const [];
@@ -88,6 +109,7 @@ class AppController {
   String? _sessionVaultPassphrase;
   Timer? _syncDebounce;
   Timer? _searchDebounce;
+  Timer? _syncBannerTimer;
 
   String? get sessionVaultPassphrase => _sessionVaultPassphrase;
   bool get hasAiConfigured => activeAiProfile.apiKey.trim().isNotEmpty || activeAiProfile.isLocal;
@@ -121,6 +143,14 @@ class AppController {
       case ActiveScopeKind.folder:
         final f = folders.where((e) => e.id == activeFolderId).firstOrNull;
         return f?.name ?? '文件夹';
+      case ActiveScopeKind.images:
+        return '带图便签';
+      case ActiveScopeKind.todos:
+        return '含待办便签';
+      case ActiveScopeKind.today:
+        return '今日更新';
+      case ActiveScopeKind.tag:
+        return '#${activeTag ?? ""}';
     }
   }
 
@@ -145,6 +175,29 @@ class AppController {
     await refreshAll();
     readyNotifier.value = true;
     syncOnResume();
+    unawaited(runAutoBackupIfDue());
+  }
+
+  Future<void> setAutoBackupEnabled(bool enabled) async {
+    autoBackupEnabled = enabled;
+    await _core.setSetting('auto_backup_enabled', enabled ? 'true' : 'false');
+    themeRevision.value++;
+  }
+
+  Future<void> runAutoBackupIfDue() async {
+    if (!autoBackupEnabled || _disposed || notes.isEmpty) return;
+    try {
+      final raw = await _core.getSetting('last_auto_backup_at');
+      final last = raw == null ? null : DateTime.tryParse(raw);
+      if (last != null && DateTime.now().difference(last) < const Duration(hours: 24)) {
+        return;
+      }
+      final backupsDir = await _core.getBackupsDir();
+      await TransferService(this).createLocalSnapshot(backupsDir);
+      await _core.setSetting('last_auto_backup_at', DateTime.now().toIso8601String());
+    } catch (_) {
+      // Never disturb app startup if background local backup fails.
+    }
   }
 
   Future<void> _loadPreferences() async {
@@ -187,22 +240,39 @@ class AppController {
     final sortStr = await _core.getSetting('sort_by');
     if (sortStr != null) sortBy = sortStr;
 
+    final densityStr = await _core.getSetting('list_density');
+    if (densityStr != null) listDensity = NoteListDensity.fromApi(densityStr);
+
+    final widthStr = await _core.getSetting('split_pane_width');
+    if (widthStr != null) {
+      splitPaneWidth = (double.tryParse(widthStr) ?? 360.0).clamp(260.0, 520.0);
+    }
+
+    try {
+      final recRaw = await _core.getSetting('recent_searches_v1');
+      if (recRaw != null && recRaw.isNotEmpty) {
+        recentSearches = (jsonDecode(recRaw) as List).cast<String>().take(8).toList();
+      }
+    } catch (_) {}
+
     final appLockStr = await _core.getSetting('app_lock_enabled');
     final hasPass = await _core.hasVaultPassphrase();
     appLockEnabled = (appLockStr == 'true') && hasPass;
     appLockedNotifier.value = appLockEnabled;
 
+    autoBackupEnabled = await _core.getSetting('auto_backup_enabled') == 'true';
+
     try {
       syncConfig = await _core.getSyncConfig();
     } catch (_) {
-      syncBannerNotifier.value = '无法读取同步凭据，已暂停同步，请在设置中检查';
+      setSyncBanner('无法读取同步凭据，已暂停同步，请在设置中检查');
     }
     try {
       final ai = await _core.getAiProfiles();
       aiProfiles = ai.profiles;
       activeAiProfileId = ai.activeId;
     } catch (_) {
-      syncBannerNotifier.value = '无法读取 AI 凭据，请在设置中检查';
+      setSyncBanner('无法读取 AI 凭据，请在设置中检查');
     }
     themeRevision.value++;
   }
@@ -248,22 +318,108 @@ class AppController {
   }
 
   Future<List<NoteSummaryModel>> _fetchFilteredNotes() {
+    if (scopeKind == ActiveScopeKind.images ||
+        scopeKind == ActiveScopeKind.todos ||
+        scopeKind == ActiveScopeKind.today) {
+      return _core.listFilteredNotes(
+        hasImagesOnly: scopeKind == ActiveScopeKind.images,
+        hasTodosOnly: scopeKind == ActiveScopeKind.todos,
+        updatedTodayOnly: scopeKind == ActiveScopeKind.today,
+        sortBy: sortBy,
+      );
+    }
     return _core.listNotes(
       folderId: scopeKind == ActiveScopeKind.folder ? activeFolderId : null,
       starredOnly: scopeKind == ActiveScopeKind.starred,
       lockedOnly: scopeKind == ActiveScopeKind.locked,
       trashOnly: scopeKind == ActiveScopeKind.trash,
+      tag: scopeKind == ActiveScopeKind.tag ? activeTag : null,
       sortBy: sortBy,
     );
   }
 
-  Future<void> selectScope(ActiveScopeKind kind, {String? folderId}) async {
+  Future<void> selectScope(ActiveScopeKind kind, {String? folderId, String? tag}) async {
     scopeKind = kind;
     activeFolderId = folderId;
+    activeTag = tag;
     _searchDebounce?.cancel();
     searchQuery = '';
     searchHits = const [];
     await refreshAll();
+  }
+
+  Future<void> setListDensity(NoteListDensity next) async {
+    if (listDensity == next) return;
+    listDensity = next;
+    listRevision.value++;
+    try {
+      await _core.setSetting('list_density', next.name);
+    } catch (_) {}
+  }
+
+  Future<NoteListDensity> cycleListDensity() async {
+    final values = NoteListDensity.values;
+    final next = values[(listDensity.index + 1) % values.length];
+    await setListDensity(next);
+    return next;
+  }
+
+  Future<void> setSplitPaneWidth(double width, {bool persist = false}) async {
+    splitPaneWidth = width.clamp(260.0, 520.0);
+    if (persist) {
+      try {
+        await _core.setSetting('split_pane_width', splitPaneWidth.toStringAsFixed(1));
+      } catch (_) {}
+    }
+  }
+
+  Future<void> recordSearchHistory(String query) async {
+    final q = query.trim();
+    if (q.isEmpty) return;
+    final next = [q, ...recentSearches.where((e) => e != q)].take(8).toList();
+    recentSearches = next;
+    listRevision.value++;
+    try {
+      await _core.setSetting('recent_searches_v1', jsonEncode(next));
+    } catch (_) {}
+  }
+
+  Future<void> clearSearchHistory() async {
+    recentSearches = const [];
+    listRevision.value++;
+    try {
+      await _core.setSetting('recent_searches_v1', '[]');
+    } catch (_) {}
+  }
+
+  Future<int> batchUpdateNotes(
+    List<String> ids, {
+    String? folderId,
+    bool updateFolder = false,
+    bool? isPinned,
+    bool? isStarred,
+    bool softDelete = false,
+  }) async {
+    final count = await _core.batchUpdateNotes(
+      ids,
+      folderId: folderId,
+      updateFolder: updateFolder,
+      isPinned: isPinned,
+      isStarred: isStarred,
+      softDelete: softDelete,
+    );
+    await refreshAll();
+    scheduleAutoSync();
+    return count;
+  }
+
+  Future<NoteDetailModel> mergeSelectedNotes(List<String> ids) async {
+    final folderId = scopeKind == ActiveScopeKind.folder ? activeFolderId : null;
+    final merged = await _core.mergeNotes(ids, folderId: folderId);
+    selectedNoteIdNotifier.value = merged.id;
+    await refreshAll();
+    scheduleAutoSync();
+    return merged;
   }
 
   Future<void> setSortBy(String nextSort) async {
@@ -587,7 +743,7 @@ class AppController {
         );
       }
       syncConfig = config;
-      syncBannerNotifier.value = null;
+      dismissSyncBanner();
       listRevision.value++;
     } finally {
       _savingSyncConfig = false;
@@ -622,11 +778,39 @@ class AppController {
     });
   }
 
+  void setSyncBanner(String? message, {Duration? autoDismiss}) {
+    _syncBannerTimer?.cancel();
+    _syncBannerTimer = null;
+    if (_disposed) return;
+    syncBannerNotifier.value = message;
+    if (message != null && autoDismiss != null) {
+      scheduleSyncBannerDismiss(autoDismiss);
+    }
+  }
+
+  void scheduleSyncBannerDismiss(Duration delay) {
+    _syncBannerTimer?.cancel();
+    _syncBannerTimer = null;
+    final current = syncBannerNotifier.value;
+    if (_disposed || current == null) return;
+    _syncBannerTimer = Timer(delay, () {
+      _syncBannerTimer = null;
+      if (!_disposed && syncBannerNotifier.value == current) {
+        syncBannerNotifier.value = null;
+      }
+    });
+  }
+
+  void dismissSyncBanner() => setSyncBanner(null);
+
   Future<SyncReportModel?> triggerSync({bool silent = false}) async {
     if (_savingSyncConfig || _disposed || (silent && !_canAutoSync)) return null;
     if (!syncConfig.enabled || syncConfig.username.isEmpty) {
       if (!silent) {
-        syncBannerNotifier.value = '当前仅保存在本机，可在设置中启用 WebDAV 同步';
+        setSyncBanner(
+          '当前仅保存在本机，可在设置中启用 WebDAV 同步',
+          autoDismiss: const Duration(milliseconds: 3200),
+        );
       }
       return null;
     }
@@ -637,20 +821,22 @@ class AppController {
     _syncDebounce?.cancel();
     _lastSyncAttempt = DateTime.now();
     syncingNotifier.value = true;
-    if (!silent) syncBannerNotifier.value = '正在同步…';
+    if (!silent) setSyncBanner('正在同步…');
     try {
       final report = await _core.runSync();
       if (_disposed) return report;
       if (silent && report.conflicts == 0) {
-        syncBannerNotifier.value = null;
+        dismissSyncBanner();
+      } else if (report.conflicts == 0) {
+        setSyncBanner(report.summary, autoDismiss: const Duration(milliseconds: 2400));
       } else {
-        syncBannerNotifier.value = report.summary;
+        setSyncBanner(report.summary);
       }
       await refreshAll();
       return report;
     } catch (e) {
       if (_disposed) return null;
-      syncBannerNotifier.value = '同步失败：${e is StateError ? e.message : e}';
+      setSyncBanner('同步失败：${e is StateError ? e.message : e}');
       if (!silent) rethrow;
       return null;
     } finally {
@@ -681,6 +867,7 @@ class AppController {
     _disposed = true;
     _syncDebounce?.cancel();
     _searchDebounce?.cancel();
+    _syncBannerTimer?.cancel();
     readyNotifier.dispose();
     themeRevision.dispose();
     listRevision.dispose();
@@ -688,5 +875,6 @@ class AppController {
     syncBannerNotifier.dispose();
     selectedNoteIdNotifier.dispose();
     appLockedNotifier.dispose();
+    batchSelectNotifier.dispose();
   }
 }

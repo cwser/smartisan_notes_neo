@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
 import 'package:url_launcher/url_launcher.dart';
@@ -32,6 +33,390 @@ class _CenterBuilder extends MarkdownElementBuilder {
       Center(child: child);
 }
 
+class _BlockMathSyntax extends md.BlockSyntax {
+  const _BlockMathSyntax();
+  static final _open = RegExp(r'^\s*\$\$');
+  @override
+  RegExp get pattern => _open;
+
+  @override
+  md.Node parse(md.BlockParser parser) {
+    final first = parser.current.content.trim();
+    if (first.length > 4 && first.endsWith(r'$$')) {
+      parser.advance();
+      return md.Element.text('mathblock', first.substring(2, first.length - 2).trim());
+    }
+    parser.advance();
+    final lines = <String>[];
+    while (!parser.isDone) {
+      final line = parser.current.content;
+      parser.advance();
+      if (line.trim() == r'$$') break;
+      lines.add(line);
+    }
+    return md.Element.text('mathblock', lines.join('\n').trim());
+  }
+}
+
+class _InlineMathSyntax extends md.InlineSyntax {
+  _InlineMathSyntax() : super(r'\$([^$\n]+?)\$');
+
+  @override
+  bool onMatch(md.InlineParser parser, Match match) {
+    final expr = match.group(1)?.trim() ?? '';
+    if (expr.isEmpty) return false;
+    parser.addNode(md.Element.text('mathinline', expr));
+    return true;
+  }
+}
+
+class _HighlightSyntax extends md.InlineSyntax {
+  _HighlightSyntax() : super(r'==([^=\n]+)==');
+
+  @override
+  bool onMatch(md.InlineParser parser, Match match) {
+    parser.addNode(md.Element.text('mark', match.group(1)!));
+    return true;
+  }
+}
+
+class _WikiLinkSyntax extends md.InlineSyntax {
+  _WikiLinkSyntax() : super(r'\[\[([^\[\]\n]{1,120})\]\]');
+
+  @override
+  bool onMatch(md.InlineParser parser, Match match) {
+    final raw = match.group(1)!.trim();
+    if (raw.isEmpty) return false;
+    parser.addNode(md.Element.text('wikilink', raw));
+    return true;
+  }
+}
+
+String _prettifyLatexMath(String raw) {
+  var s = raw;
+  const replacements = <String, String>{
+    r'\alpha': 'α',
+    r'\beta': 'β',
+    r'\gamma': 'γ',
+    r'\delta': 'δ',
+    r'\Delta': 'Δ',
+    r'\epsilon': 'ε',
+    r'\theta': 'θ',
+    r'\lambda': 'λ',
+    r'\mu': 'μ',
+    r'\pi': 'π',
+    r'\sigma': 'σ',
+    r'\Sigma': 'Σ',
+    r'\omega': 'ω',
+    r'\Omega': 'Ω',
+    r'\sum': '∑',
+    r'\prod': '∏',
+    r'\int': '∫',
+    r'\infty': '∞',
+    r'\sqrt': '√',
+    r'\pm': '±',
+    r'\times': '×',
+    r'\div': '÷',
+    r'\cdot': '·',
+    r'\leq': '≤',
+    r'\le': '≤',
+    r'\geq': '≥',
+    r'\ge': '≥',
+    r'\neq': '≠',
+    r'\ne': '≠',
+    r'\approx': '≈',
+    r'\equiv': '≡',
+    r'\rightarrow': '→',
+    r'\to': '→',
+    r'\leftarrow': '←',
+    r'\Rightarrow': '⇒',
+    r'\in': '∈',
+    r'\notin': '∉',
+    r'\subset': '⊂',
+    r'\forall': '∀',
+    r'\exists': '∃',
+    r'\partial': '∂',
+  };
+  s = s.replaceAllMapped(
+    RegExp(r'\\frac\{([^{}]+)\}\{([^{}]+)\}'),
+    (m) => '(${m.group(1)}) / (${m.group(2)})',
+  );
+  for (final e in replacements.entries) {
+    s = s.replaceAll(e.key, e.value);
+  }
+  const sup = {'0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴', '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹', 'n': 'ⁿ', '+': '⁺', '-': '⁻'};
+  const sub = {'0': '₀', '1': '₁', '2': '₂', '3': '₃', '4': '₄', '5': '₅', '6': '₆', '7': '₇', '8': '₈', '9': '₉', 'i': 'ᵢ', 'n': 'ₙ', 'x': 'ₓ'};
+  s = s.replaceAllMapped(RegExp(r'\^([0-9n+-])'), (m) => sup[m.group(1)!] ?? m.group(0)!);
+  s = s.replaceAllMapped(RegExp(r'_([0-9inx])'), (m) => sub[m.group(1)!] ?? m.group(0)!);
+  return s;
+}
+
+class _MathBlockBuilder extends MarkdownElementBuilder {
+  _MathBlockBuilder(this.p, this.scale);
+  final SmartisanPalette p;
+  final double scale;
+
+  @override
+  bool isBlockElement() => true;
+
+  @override
+  Widget? visitElementAfter(md.Element element, TextStyle? preferredStyle) {
+    final pretty = _prettifyLatexMath(element.textContent);
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      decoration: BoxDecoration(
+        color: p.bodyText.withValues(alpha: p.isDark ? .07 : .045),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: p.dividerDark, width: .6),
+      ),
+      child: Center(
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Text(
+            pretty,
+            style: TextStyle(
+              color: p.listTitle,
+              fontSize: 17 * scale,
+              fontStyle: FontStyle.italic,
+              fontFamily: 'Georgia',
+              height: 1.5,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MathInlineBuilder extends MarkdownElementBuilder {
+  _MathInlineBuilder(this.p, this.scale);
+  final SmartisanPalette p;
+  final double scale;
+
+  @override
+  Widget? visitElementAfter(md.Element element, TextStyle? preferredStyle) {
+    final pretty = _prettifyLatexMath(element.textContent);
+    return Text.rich(
+      WidgetSpan(
+        alignment: PlaceholderAlignment.baseline,
+        baseline: TextBaseline.alphabetic,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 0.5),
+          decoration: BoxDecoration(
+            color: p.bodyText.withValues(alpha: .06),
+            borderRadius: BorderRadius.circular(4),
+          ),
+          child: Text(
+            pretty,
+            style: TextStyle(
+              color: p.listTitle,
+              fontSize: 15 * scale,
+              fontStyle: FontStyle.italic,
+              fontFamily: 'Georgia',
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MarkBuilder extends MarkdownElementBuilder {
+  _MarkBuilder(this.p);
+  final SmartisanPalette p;
+
+  @override
+  Widget? visitElementAfter(md.Element element, TextStyle? preferredStyle) {
+    final base = preferredStyle ?? TextStyle(color: p.bodyText);
+    return Text.rich(
+      TextSpan(
+        text: element.textContent,
+        style: base.copyWith(
+          backgroundColor: p.isDark ? const Color(0x55B88B2B) : const Color(0x66F5D76E),
+        ),
+      ),
+    );
+  }
+}
+
+class _WikiLinkBuilder extends MarkdownElementBuilder {
+  _WikiLinkBuilder(this.p, this.onTap);
+  final SmartisanPalette p;
+  final ValueChanged<String>? onTap;
+
+  @override
+  Widget? visitElementAfter(md.Element element, TextStyle? preferredStyle) {
+    final raw = element.textContent;
+    final parts = raw.split('|');
+    final target = parts.first.trim();
+    final label = parts.length > 1 && parts[1].trim().isNotEmpty ? parts[1].trim() : target;
+    return Text.rich(
+      WidgetSpan(
+        alignment: PlaceholderAlignment.baseline,
+        baseline: TextBaseline.alphabetic,
+        child: GestureDetector(
+          onTap: onTap == null ? null : () => onTap!(target),
+          child: Text(
+            '[[$label]]',
+            style: (preferredStyle ?? TextStyle(color: p.bodyText)).copyWith(
+              color: p.linkBlue,
+              decoration: TextDecoration.underline,
+              decorationColor: p.linkBlue.withValues(alpha: .65),
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CodeBlockBuilder extends MarkdownElementBuilder {
+  _CodeBlockBuilder(this.p, this.scale);
+  final SmartisanPalette p;
+  final double scale;
+
+  static final _tokenRe = RegExp(
+    r'(//[^\n]*|#[^\n]*|/\*[\s\S]*?\*/|'
+    r'"(?:\\.|[^"\\])*"|'
+    r"'(?:\\.|[^'\\])*'|"
+    r'\b(?:fn|let|mut|pub|struct|enum|impl|async|await|return|if|else|for|while|match|class|final|const|void|import|from|def|try|catch|throw|new|switch|case|break|continue|true|false|null|None|Some|Ok|Err|SELECT|FROM|WHERE|INSERT|UPDATE|DELETE|CREATE|TABLE)\b|'
+    r'\b\d+(?:\.\d+)?\b)',
+  );
+
+  List<TextSpan> _highlight(String code, TextStyle base) {
+    final kwColor = p.isDark ? const Color(0xFFE0A56B) : const Color(0xFF9C4B1A);
+    final strColor = p.isDark ? const Color(0xFF9CC984) : const Color(0xFF3E7232);
+    final commentColor = p.timeText;
+    final numColor = p.isDark ? const Color(0xFF8AB4E8) : const Color(0xFF2F5E9E);
+    final out = <TextSpan>[];
+    var pos = 0;
+    for (final m in _tokenRe.allMatches(code)) {
+      if (m.start > pos) {
+        out.add(TextSpan(text: code.substring(pos, m.start), style: base));
+      }
+      final tok = m.group(0)!;
+      Color color = base.color ?? p.bodyText;
+      FontStyle? fontStyle;
+      FontWeight? fontWeight;
+      if (tok.startsWith('//') || tok.startsWith('#') || tok.startsWith('/*')) {
+        color = commentColor;
+        fontStyle = FontStyle.italic;
+      } else if (tok.startsWith('"') || tok.startsWith("'")) {
+        color = strColor;
+      } else if (RegExp(r'^\d').hasMatch(tok)) {
+        color = numColor;
+      } else {
+        color = kwColor;
+        fontWeight = FontWeight.w600;
+      }
+      out.add(
+        TextSpan(
+          text: tok,
+          style: base.copyWith(color: color, fontStyle: fontStyle, fontWeight: fontWeight),
+        ),
+      );
+      pos = m.end;
+    }
+    if (pos < code.length) {
+      out.add(TextSpan(text: code.substring(pos), style: base));
+    }
+    return out;
+  }
+
+  @override
+  bool isBlockElement() => true;
+
+  @override
+  Widget? visitElementAfterWithContext(
+    BuildContext context,
+    md.Element element,
+    TextStyle? preferredStyle,
+    TextStyle? parentStyle,
+  ) {
+    final codeEl = element.children?.whereType<md.Element>().firstOrNull;
+    final rawClass = codeEl?.attributes['class'] ?? element.attributes['class'] ?? '';
+    final lang = rawClass.startsWith('language-') ? rawClass.substring(9).trim() : '';
+    final code = element.textContent.trimRight();
+    final isMermaid = lang.toLowerCase() == 'mermaid';
+    final baseStyle = TextStyle(
+      fontFamily: 'monospace',
+      fontSize: 13.5 * scale,
+      color: p.bodyText,
+      height: 1.55,
+    );
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 6),
+      decoration: BoxDecoration(
+        color: p.bodyText.withValues(alpha: p.isDark ? .08 : .055),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: p.dividerDark, width: .6),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.fromLTRB(10, 4, 6, 4),
+            decoration: BoxDecoration(
+              border: Border(bottom: BorderSide(color: p.dividerDark.withValues(alpha: .6), width: .5)),
+            ),
+            child: Row(
+              children: [
+                if (isMermaid) ...[
+                  Icon(Icons.account_tree_outlined, size: 13, color: p.markdownAccent),
+                  const SizedBox(width: 4),
+                ],
+                Text(
+                  isMermaid
+                      ? (context.english ? 'Mermaid diagram' : 'Mermaid 图表')
+                      : (lang.isEmpty ? 'CODE' : lang.toUpperCase()),
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: p.quoteText,
+                    letterSpacing: .4,
+                  ),
+                ),
+                const Spacer(),
+                InkWell(
+                  borderRadius: BorderRadius.circular(4),
+                  onTap: () async {
+                    await Clipboard.setData(ClipboardData(text: code));
+                    if (context.mounted) showSmartisanToast(context, '已复制代码');
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.copy_rounded, size: 12, color: p.quoteText),
+                        const SizedBox(width: 3),
+                        Text(
+                          context.tr('复制'),
+                          style: TextStyle(fontSize: 11, color: p.quoteText),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.all(11),
+            child: RichText(
+              text: TextSpan(style: baseStyle, children: _highlight(code, baseStyle)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class NoteMarkdownPreview extends StatelessWidget {
   const NoteMarkdownPreview({
     super.key,
@@ -40,6 +425,7 @@ class NoteMarkdownPreview extends StatelessWidget {
     required this.scale,
     required this.attachment,
     this.onEdit,
+    this.onTapWikiLink,
     this.live = false,
   });
   final String source;
@@ -47,6 +433,7 @@ class NoteMarkdownPreview extends StatelessWidget {
   final double scale;
   final String? Function(String) attachment;
   final ValueChanged<int>? onEdit;
+  final ValueChanged<String>? onTapWikiLink;
   final bool live;
   static final _hash = RegExp(r'^[a-f0-9]{64}$');
 
@@ -96,8 +483,16 @@ class NoteMarkdownPreview extends StatelessWidget {
       data: source,
       softLineBreak: true,
       fitContent: false,
-      blockSyntaxes: const [_CenterSyntax()],
-      builders: {'center': _CenterBuilder()},
+      blockSyntaxes: const [_CenterSyntax(), _BlockMathSyntax()],
+      inlineSyntaxes: [_InlineMathSyntax(), _HighlightSyntax(), _WikiLinkSyntax()],
+      builders: {
+        'center': _CenterBuilder(),
+        'mathblock': _MathBlockBuilder(p, scale),
+        'mathinline': _MathInlineBuilder(p, scale),
+        'mark': _MarkBuilder(p),
+        'wikilink': _WikiLinkBuilder(p, onTapWikiLink),
+        'pre': _CodeBlockBuilder(p, scale),
+      },
       onTapLink: (label, href, title) async {
         final uri = Uri.tryParse(href ?? '');
         if (uri == null || !['https', 'http'].contains(uri.scheme) || uri.host.isEmpty) return;
@@ -187,11 +582,13 @@ class LiveMarkdownPane extends StatefulWidget {
     required this.palette,
     required this.scale,
     required this.attachment,
+    this.onTapWikiLink,
   });
   final TextEditingController controller;
   final SmartisanPalette palette;
   final double scale;
   final String? Function(String) attachment;
+  final ValueChanged<String>? onTapWikiLink;
   @override
   State<LiveMarkdownPane> createState() => _LiveMarkdownPaneState();
 }
@@ -265,6 +662,7 @@ class _LiveMarkdownPaneState extends State<LiveMarkdownPane> {
           palette: widget.palette,
           scale: widget.scale,
           attachment: widget.attachment,
+          onTapWikiLink: widget.onTapWikiLink,
           live: true,
         ),
       ),

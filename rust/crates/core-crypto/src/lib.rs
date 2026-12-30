@@ -104,7 +104,9 @@ pub fn decrypt_with_passphrase(
         .trim()
         .strip_prefix(ENVELOPE_PREFIX)
         .ok_or(CryptoError::InvalidFormat)?;
-    let blob = B64.decode(encoded).map_err(|_| CryptoError::InvalidFormat)?;
+    let blob = B64
+        .decode(encoded)
+        .map_err(|_| CryptoError::InvalidFormat)?;
     if blob.len() < SALT_LEN + NONCE_LEN + 16 {
         return Err(CryptoError::InvalidFormat);
     }
@@ -125,7 +127,9 @@ pub fn decrypt_with_key(
         .trim()
         .strip_prefix(ENVELOPE_PREFIX)
         .ok_or(CryptoError::InvalidFormat)?;
-    let blob = B64.decode(encoded).map_err(|_| CryptoError::InvalidFormat)?;
+    let blob = B64
+        .decode(encoded)
+        .map_err(|_| CryptoError::InvalidFormat)?;
     if blob.len() < SALT_LEN + NONCE_LEN + 16 {
         return Err(CryptoError::InvalidFormat);
     }
@@ -154,7 +158,11 @@ fn decrypt_raw_with_key(
 /// Creates a verifier token stored in local settings to validate the master passphrase
 /// without ever storing the passphrase itself.
 pub fn create_passphrase_verifier(passphrase: &str) -> Result<String, CryptoError> {
-    encrypt_with_passphrase(passphrase, b"smartisan-neo-vault-verifier", "VALID_VAULT_V1")
+    encrypt_with_passphrase(
+        passphrase,
+        b"smartisan-neo-vault-verifier",
+        "VALID_VAULT_V1",
+    )
 }
 
 pub fn verify_passphrase(passphrase: &str, verifier: &str) -> bool {

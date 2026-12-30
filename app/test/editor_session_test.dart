@@ -680,7 +680,11 @@ void main() {
     }
   });
 
-  for (final mode in EditorFormatMode.values) {
+  for (final mode in const [
+    EditorFormatMode.plain,
+    EditorFormatMode.richText,
+    EditorFormatMode.markdown,
+  ]) {
     testWidgets('${mode.displayName} 单击下一条空白横线添加一行，再点同一行不重复换行', (tester) async {
       controller.defaultFormatMode = mode;
       await open(tester, 'a', '第一行');

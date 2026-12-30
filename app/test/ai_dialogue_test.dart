@@ -37,11 +37,13 @@ class _AiBackend extends Fake implements RustCore {
     'second-model': 500000,
   };
   final sent = <List<Map<String, String>>>[];
+  final payloads = <Map<String, dynamic>>[];
   bool failNext = false;
   RustStreamHandle? pending;
   @override
   RustStreamHandle startStream(String method, Map<String, dynamic> payload) {
     expect(method, 'ai.stream_chat');
+    payloads.add(payload);
     final messages = payload['messages'] as List<Map<String, String>>;
     sent.add(messages);
     if (pending != null) return pending!;
@@ -386,7 +388,123 @@ void main() {
     expect(followup, contains('手动压缩后的追问'));
     expect(followup, isNot(contains('第三问')));
     expect(backend.sent, hasLength(7));
+    expect(backend.payloads[3]['web_search'], isFalse);
+    expect(backend.payloads[3]['reasoning_effort'], 'auto');
     await tester.pump(const Duration(seconds: 4));
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('对话底部快捷开关支持一键切换深度思考与联网搜索，流式展示思考过程与联网参考并持久化', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 580);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final stream = StreamController<Map<String, dynamic>>();
+    final backend = _AiBackend()
+      ..pending = RustStreamHandle(stream: stream.stream, cancel: () => stream.close());
+    final controller = AppController(core: backend)
+      ..aiProfiles = [
+        AiProfileModel.fromJson({
+          'api_key': 'test',
+          'base_url': 'https://api.deepseek.com/v1',
+          'chat_model': 'deepseek-chat',
+        }),
+      ];
+    addTearDown(controller.dispose);
+
+    Future<void> open() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AiDialoguePage(
+            key: UniqueKey(),
+            controller: controller,
+            source: '',
+            isSelection: false,
+            canSend: () => true,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await open();
+    expect(controller.activeAiProfile.deepThinking, isFalse);
+    expect(controller.activeAiProfile.webSearch, isFalse);
+
+    await tester.tap(find.text('深度思考'));
+    await tester.pumpAndSettle();
+    expect(controller.activeAiProfile.deepThinking, isTrue);
+    expect(controller.activeAiProfile.reasoning, AiReasoning.high);
+
+    await tester.tap(find.text('联网搜索'));
+    await tester.pumpAndSettle();
+    expect(controller.activeAiProfile.webSearch, isTrue);
+
+    await tester.enterText(find.byType(TextField), '今天有什么技术动态');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('发送'));
+    await tester.pump();
+
+    stream.add({'type': 'status', 'text': '正在联网搜索…'});
+    await tester.pump();
+    expect(find.text('正在联网搜索…'), findsOneWidget);
+
+    stream.add({
+      'type': 'sources',
+      'sources': [
+        {'title': '官方发布日志', 'url': 'https://example.com/release'},
+        {'title': '非法链接', 'url': 'javascript:alert(1)'},
+      ],
+    });
+    stream.add({'type': 'thinking', 'text': '先比对最新发布说明'});
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(find.text('深度思考中…'), findsOneWidget);
+    expect(find.text('先比对最新发布说明'), findsOneWidget);
+    expect(find.text('官方发布日志'), findsOneWidget);
+    expect(find.text('非法链接'), findsNothing);
+
+    stream.add({'type': 'delta', 'text': '这是最新动态总结。'});
+    stream.add({
+      'type': 'done',
+      'full_text': '这是最新动态总结。',
+      'thinking': '先比对最新发布说明',
+      'sources': [
+        {'title': '官方发布日志', 'url': 'https://example.com/release'},
+      ],
+    });
+    await stream.close();
+    await tester.pumpAndSettle();
+
+    // Completed turn collapses thinking by default and expands when tapped.
+    expect(find.text('深度思考过程'), findsOneWidget);
+    expect(find.text('先比对最新发布说明'), findsNothing);
+    await tester.tap(find.text('深度思考过程'));
+    await tester.pumpAndSettle();
+    expect(find.text('先比对最新发布说明'), findsOneWidget);
+    expect(find.text('官方发布日志'), findsOneWidget);
+
+    // Reopen preserves thinking and sources, and next turn does not leak thinking into history.
+    await open();
+    expect(find.text('深度思考过程'), findsOneWidget);
+    expect(find.text('官方发布日志'), findsOneWidget);
+    backend.pending = null;
+    await tester.enterText(find.byType(TextField), '继续追问');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('发送'));
+    await tester.pumpAndSettle();
+    expect(backend.sent.last.toString(), contains('这是最新动态总结。'));
+    expect(backend.sent.last.toString(), isNot(contains('先比对最新发布说明')));
+
+    // Toggling off resets deep thinking to Auto and disables web search.
+    await tester.tap(find.text('深度思考'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('联网搜索'));
+    await tester.pumpAndSettle();
+    expect(controller.activeAiProfile.reasoning, AiReasoning.auto);
+    expect(controller.activeAiProfile.webSearch, isFalse);
+    expect(tester.takeException(), isNull);
   });
 }

@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
 
 import '../../models/models.dart';
 import '../../state/app_controller.dart';
@@ -14,6 +15,7 @@ import '../../widgets/smartisan_dialogs.dart';
 import '../../widgets/notes_empty_state.dart';
 import '../folders/folder_name_dialog.dart';
 import '../folders/folder_popover.dart';
+import '../views/tags_sheet.dart';
 import 'smartisan_drag_swipe_list.dart';
 
 class NotesListView extends StatefulWidget {
@@ -28,6 +30,11 @@ class NotesListView extends StatefulWidget {
     this.onOpenDialogue,
     this.onBeforeChange,
     this.externalTitleBar = false,
+    this.onOpenTodos,
+    this.onOpenCalendar,
+    this.onOpenTemplates,
+    this.onOpenNoteFromSearch,
+    this.searchFocusNode,
   });
 
   final AppController controller;
@@ -39,6 +46,11 @@ class NotesListView extends StatefulWidget {
   final VoidCallback? onOpenDialogue;
   final Future<bool> Function()? onBeforeChange;
   final bool externalTitleBar;
+  final VoidCallback? onOpenTodos;
+  final VoidCallback? onOpenCalendar;
+  final VoidCallback? onOpenTemplates;
+  final void Function(NoteSummaryModel note, String query)? onOpenNoteFromSearch;
+  final FocusNode? searchFocusNode;
 
   @override
   State<NotesListView> createState() => _NotesListViewState();
@@ -52,6 +64,12 @@ class _NotesListViewState extends State<NotesListView> with TickerProviderStateM
   String? _slidOpenNoteId;
   (ActiveScopeKind, String?)? _scope;
   final Set<String> _collapsingIds = {};
+  bool _multiSelect = false;
+  final Set<String> _selectedIds = {};
+  bool _searchFocused = false;
+  FocusNode? _ownedSearchFocus;
+  FocusNode get _effectiveSearchFocus =>
+      widget.searchFocusNode ?? (_ownedSearchFocus ??= FocusNode());
 
   final _pullExtent = ValueNotifier(0.0);
   late final AnimationController _holdHeader;
@@ -66,6 +84,8 @@ class _NotesListViewState extends State<NotesListView> with TickerProviderStateM
     super.initState();
     _syncSearchField();
     widget.controller.listRevision.addListener(_syncSearchField);
+    widget.controller.batchSelectNotifier.addListener(_onBatchSelectRequested);
+    _effectiveSearchFocus.addListener(_onSearchFocusChanged);
     _popoverAnim = AnimationController(
       vsync: this,
       duration: SmartisanMotion.popupEnter,
@@ -99,9 +119,28 @@ class _NotesListViewState extends State<NotesListView> with TickerProviderStateM
     _slidOpenNoteId = null;
   }
 
+  void _onBatchSelectRequested() {
+    final active = widget.controller.batchSelectNotifier.value;
+    if (active == _multiSelect) return;
+    setState(() {
+      _multiSelect = active;
+      if (!active) _selectedIds.clear();
+    });
+  }
+
+  void _onSearchFocusChanged() {
+    final focused = _effectiveSearchFocus.hasFocus;
+    if (focused != _searchFocused && mounted) {
+      setState(() => _searchFocused = focused);
+    }
+  }
+
   @override
   void dispose() {
     widget.controller.listRevision.removeListener(_syncSearchField);
+    widget.controller.batchSelectNotifier.removeListener(_onBatchSelectRequested);
+    _effectiveSearchFocus.removeListener(_onSearchFocusChanged);
+    _ownedSearchFocus?.dispose();
     _pullExtent.dispose();
     _holdHeader.dispose();
     _searchCtrl.dispose();
@@ -231,10 +270,17 @@ class _NotesListViewState extends State<NotesListView> with TickerProviderStateM
         if (mounted) {
           _syncAnim.stop();
           setState(() => _pullRefreshing = false);
+          final banner = widget.controller.syncBannerNotifier.value;
+          if (banner != null && !_isPersistentSyncBanner(banner) && banner != '正在同步…') {
+            widget.controller.scheduleSyncBannerDismiss(const Duration(milliseconds: 2200));
+          }
         }
       }
     }
   }
+
+  static bool _isPersistentSyncBanner(String banner) =>
+      banner.startsWith('同步失败') || banner.startsWith('无法') || banner.contains('冲突');
 
   Widget _buildPullArea(BuildContext context, Widget? list) {
     const height = SmartisanMetrics.pullSyncHeaderHeight;
@@ -321,34 +367,87 @@ class _NotesListViewState extends State<NotesListView> with TickerProviderStateM
           child: ValueListenableBuilder<String?>(
             valueListenable: c.syncBannerNotifier,
             builder: (ctx, banner, _) {
-              if (banner == null || (_pullRefreshing && banner == '正在同步…')) {
+              final hidden = banner == null || _pullRefreshing;
+              if (hidden) {
                 return const SizedBox.shrink();
               }
-              return Container(
+              final isError = banner.startsWith('同步失败') || banner.startsWith('无法');
+              final isConflict = !isError && banner.contains('冲突');
+              final isLocalHint = banner.startsWith('当前仅保存');
+              final persistent = isError || isConflict;
+              final icon = isError
+                  ? Icons.error_outline_rounded
+                  : isConflict
+                  ? Icons.warning_amber_rounded
+                  : isLocalHint
+                  ? Icons.info_outline_rounded
+                  : Icons.check_circle_outline_rounded;
+              final accent = isError
+                  ? p.warningRed
+                  : isConflict
+                  ? (isDark ? const Color(0xFFE6B566) : const Color(0xFFB56E18))
+                  : isLocalHint
+                  ? p.pullRefreshText
+                  : (isDark ? const Color(0xFF9AC68E) : const Color(0xFF537B46));
+              final bg = isError
+                  ? (isDark ? const Color(0xFF332224) : const Color(0xFFFCECEC))
+                  : isConflict
+                  ? (isDark ? const Color(0xFF322A1E) : const Color(0xFFFDF3E1))
+                  : (isDark ? const Color(0xFF282628) : const Color(0xFFF6ECDA));
+              final borderColor = isError
+                  ? p.warningRed.withValues(alpha: isDark ? .45 : .32)
+                  : isConflict
+                  ? accent.withValues(alpha: isDark ? .45 : .35)
+                  : p.dividerDark;
+              final content = Container(
                 margin: const EdgeInsets.fromLTRB(12, 6, 12, 2),
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
                 decoration: BoxDecoration(
-                  color: isDark ? const Color(0xFF282628) : const Color(0xFFF6ECDA),
-                  borderRadius: BorderRadius.circular(6),
-                  border: Border.all(color: p.dividerDark),
+                  color: bg,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: borderColor, width: 0.7),
                 ),
                 child: Row(
+                  mainAxisSize: persistent ? MainAxisSize.max : MainAxisSize.min,
                   children: [
-                    Expanded(
+                    Icon(icon, size: 15, color: accent),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      fit: persistent ? FlexFit.tight : FlexFit.loose,
                       child: Text(
                         banner,
-                        maxLines: 1,
+                        maxLines: persistent ? 2 : 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 12, color: p.pullRefreshText),
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          height: 1.3,
+                          color: isError ? accent : p.pullRefreshText,
+                        ),
                       ),
                     ),
-                    GestureDetector(
-                      onTap: () => c.syncBannerNotifier.value = null,
-                      child: Icon(Icons.close_rounded, size: 14, color: p.timeText),
-                    ),
+                    if (persistent) ...[
+                      const SizedBox(width: 6),
+                      GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: c.dismissSyncBanner,
+                        child: Padding(
+                          padding: const EdgeInsets.all(2),
+                          child: Icon(Icons.close_rounded, size: 14, color: p.timeText),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               );
+              return persistent
+                  ? content
+                  : Center(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: c.dismissSyncBanner,
+                        child: content,
+                      ),
+                    );
             },
           ),
         ),
@@ -364,11 +463,72 @@ class _NotesListViewState extends State<NotesListView> with TickerProviderStateM
                   if (widget.isSplitPane) c.selectedNoteIdNotifier,
                 ]),
                 builder: (ctx, _) {
-                  final searchHeader = SmartisanSearchField(
-                    isDark: isDark,
-                    hintText: context.tr('搜索便签'),
-                    controller: _searchCtrl,
-                    onChanged: c.updateSearchQuery,
+                  final showTools =
+                      c.scopeKind != ActiveScopeKind.trash &&
+                      c.scopeKind != ActiveScopeKind.locked;
+                  final searchHeader = Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SmartisanSearchField(
+                        isDark: isDark,
+                        hintText: context.tr('搜索便签'),
+                        controller: _searchCtrl,
+                        focusNode: _effectiveSearchFocus,
+                        onChanged: c.updateSearchQuery,
+                      ),
+                      if (showTools &&
+                          !_multiSelect &&
+                          _searchFocused &&
+                          c.searchQuery.trim().isEmpty &&
+                          c.recentSearches.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Wrap(
+                              spacing: 6,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                for (final h in c.recentSearches.take(5))
+                                  GestureDetector(
+                                    onTap: () {
+                                      _searchCtrl.text = h;
+                                      c.updateSearchQuery(h);
+                                    },
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 3,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: isDark
+                                            ? const Color(0xFF2B282A)
+                                            : const Color(0xFFF3E7D2),
+                                        borderRadius: BorderRadius.circular(12),
+                                        border: Border.all(color: p.dividerDark, width: .5),
+                                      ),
+                                      child: Text(
+                                        h,
+                                        style: TextStyle(fontSize: 11.5, color: p.pullRefreshText),
+                                      ),
+                                    ),
+                                  ),
+                                GestureDetector(
+                                  onTap: c.clearSearchHistory,
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                                    child: Text(
+                                      context.tr('清空历史'),
+                                      style: TextStyle(fontSize: 11, color: p.timeText),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
                   );
                   return _buildNotesList(c, p, searchHeader);
                 },
@@ -402,14 +562,484 @@ class _NotesListViewState extends State<NotesListView> with TickerProviderStateM
             onCreateFolder: () => showFolderNameDialog(context, c),
             onRenameFolder: (folder) => showFolderNameDialog(context, c, folder: folder),
             onDeleteFolders: _confirmDeleteFolders,
+            onOpenTodos: widget.onOpenTodos,
+            onOpenCalendar: widget.onOpenCalendar,
+            onOpenTags: () async {
+              final tag = await showTagsBrowserSheet(context, c, p);
+              if (tag != null && mounted) {
+                await c.selectScope(ActiveScopeKind.tag, tag: tag);
+              }
+            },
           ),
       ],
+    );
+  }
+
+  Future<void> _openNoteWithSearchContext(NoteSummaryModel note) async {
+    final q = widget.controller.searchQuery.trim();
+    if (q.isNotEmpty) {
+      await widget.controller.recordSearchHistory(q);
+      if (widget.onOpenNoteFromSearch != null) {
+        widget.onOpenNoteFromSearch!(note, q);
+        return;
+      }
+    }
+    widget.onOpenNote(note);
+  }
+
+  Future<void> _runBatchMove(AppController c, SmartisanPalette p) async {
+    if (_selectedIds.isEmpty) return;
+    await showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: 'batch_move_folder',
+      barrierColor: Colors.black.withValues(alpha: p.isDark ? 0.50 : 0.28),
+      transitionDuration: SmartisanMotion.popupEnter,
+      pageBuilder: (ctx, _, _) => MoveFolderPopover(
+        isDark: p.isDark,
+        folders: c.folders,
+        currentFolderId: null,
+        onSelect: (targetFolderId) async {
+          Navigator.pop(ctx);
+          final ids = _selectedIds.toList();
+          await c.batchUpdateNotes(ids, folderId: targetFolderId, updateFolder: true);
+          if (mounted) {
+            setState(() {
+              _multiSelect = false;
+              _selectedIds.clear();
+            });
+            showSmartisanToast(context, '已移动 ${ids.length} 篇便签');
+          }
+        },
+      ),
+    );
+  }
+
+  Widget _buildBatchMultiSelectView(AppController c, SmartisanPalette p) {
+    final isDark = p.isDark;
+    final accent = isDark ? const Color(0xFFD1AF85) : p.titleBarColor;
+    final items = c.notes;
+    final allSelected = items.isNotEmpty && _selectedIds.length == items.length;
+    return Column(
+      children: [
+        Container(
+          padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
+          decoration: BoxDecoration(
+            color: isDark ? const Color(0xFF282628) : const Color(0xFFF6ECDA),
+            border: Border(bottom: BorderSide(color: p.dividerDark, width: .6)),
+          ),
+          child: Row(
+            children: [
+              TextButton(
+                style: TextButton.styleFrom(
+                  foregroundColor: accent,
+                  minimumSize: const Size(0, 32),
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                ),
+                onPressed: () => setState(() {
+                  if (allSelected) {
+                    _selectedIds.clear();
+                  } else {
+                    _selectedIds.addAll(items.map((e) => e.id));
+                  }
+                }),
+                child: Text(context.tr(allSelected ? '取消全选' : '全选')),
+              ),
+              Expanded(
+                child: Text(
+                  context.english
+                      ? '${_selectedIds.length} selected'
+                      : '已选 ${_selectedIds.length} 篇',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 13, color: p.listTitle, fontWeight: FontWeight.w600),
+                ),
+              ),
+              TextButton(
+                style: TextButton.styleFrom(
+                  foregroundColor: p.quoteText,
+                  minimumSize: const Size(0, 32),
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                ),
+                onPressed: () => setState(() {
+                  _multiSelect = false;
+                  _selectedIds.clear();
+                }),
+                child: Text(context.tr('完成')),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: ListView.separated(
+            padding: const EdgeInsets.all(10),
+            itemCount: items.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 6),
+            itemBuilder: (_, i) {
+              final n = items[i];
+              final checked = _selectedIds.contains(n.id);
+              return Material(
+                color: isDark ? const Color(0xFF232123) : const Color(0xFFFFFCF6),
+                borderRadius: BorderRadius.circular(9),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(9),
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    setState(() {
+                      if (!checked) {
+                        _selectedIds.add(n.id);
+                      } else {
+                        _selectedIds.remove(n.id);
+                      }
+                    });
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(9),
+                      border: Border.all(
+                        color: checked ? accent : p.dividerDark,
+                        width: checked ? 1.1 : .6,
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          checked
+                              ? Icons.check_circle_rounded
+                              : Icons.radio_button_unchecked_rounded,
+                          size: 20,
+                          color: checked ? accent : p.timeText,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                n.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: p.listTitle,
+                                ),
+                              ),
+                              if (n.excerpt.isNotEmpty)
+                                Text(
+                                  n.excerpt,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 12, color: p.timeText),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        Container(
+          padding: EdgeInsets.fromLTRB(8, 6, 8, 6 + MediaQuery.paddingOf(context).bottom),
+          decoration: BoxDecoration(
+            color: isDark ? const Color(0xFF222022) : const Color(0xFFF6ECDA),
+            border: Border(top: BorderSide(color: p.dividerDark, width: .7)),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceAround,
+            children: [
+              _BatchActionBtn(
+                icon: Icons.drive_file_move_outlined,
+                label: '移动',
+                color: p.listTitle,
+                enabled: _selectedIds.isNotEmpty,
+                onTap: () => _runBatchMove(c, p),
+              ),
+              _BatchActionBtn(
+                icon: Icons.push_pin_outlined,
+                label: '置顶',
+                color: p.listTitle,
+                enabled: _selectedIds.isNotEmpty,
+                onTap: () async {
+                  final ids = _selectedIds.toList();
+                  await c.batchUpdateNotes(ids, isPinned: true);
+                  if (mounted) {
+                    setState(() {
+                      _multiSelect = false;
+                      _selectedIds.clear();
+                    });
+                    showSmartisanToast(context, '已批量置顶 ${ids.length} 篇便签');
+                  }
+                },
+              ),
+              _BatchActionBtn(
+                icon: Icons.star_outline_rounded,
+                label: '标星',
+                color: p.listTitle,
+                enabled: _selectedIds.isNotEmpty,
+                onTap: () async {
+                  final ids = _selectedIds.toList();
+                  await c.batchUpdateNotes(ids, isStarred: true);
+                  if (mounted) {
+                    setState(() {
+                      _multiSelect = false;
+                      _selectedIds.clear();
+                    });
+                    showSmartisanToast(context, '已批量标星 ${ids.length} 篇便签');
+                  }
+                },
+              ),
+              _BatchActionBtn(
+                icon: Icons.merge_type_rounded,
+                label: '合并',
+                color: accent,
+                enabled: _selectedIds.length >= 2,
+                onTap: () async {
+                  try {
+                    final merged = await c.mergeSelectedNotes(_selectedIds.toList());
+                    if (mounted) {
+                      setState(() {
+                        _multiSelect = false;
+                        _selectedIds.clear();
+                      });
+                      showSmartisanToast(context, '已合并为新便签');
+                      widget.onOpenNote(
+                        c.notes.where((n) => n.id == merged.id).firstOrNull ??
+                            NoteSummaryModel.fromJson({
+                              'id': merged.id,
+                              'title': merged.title,
+                              'excerpt': merged.excerpt,
+                            }),
+                      );
+                    }
+                  } catch (e) {
+                    if (mounted) {
+                      showSmartisanToast(context, e is StateError ? e.message : '合并失败');
+                    }
+                  }
+                },
+              ),
+              _BatchActionBtn(
+                icon: Icons.delete_outline_rounded,
+                label: '删除',
+                color: p.warningRed,
+                enabled: _selectedIds.isNotEmpty,
+                onTap: () async {
+                  final ids = _selectedIds.toList();
+                  await c.batchUpdateNotes(ids, softDelete: true);
+                  if (mounted) {
+                    setState(() {
+                      _multiSelect = false;
+                      _selectedIds.clear();
+                    });
+                    showSmartisanToast(context, '已将 ${ids.length} 篇便签移入回收站');
+                  }
+                },
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAlternateDensityList(
+    AppController c,
+    SmartisanPalette p,
+    Widget searchHeader,
+    List<NoteSummaryModel> items,
+  ) {
+    final isDark = p.isDark;
+    final accent = isDark ? const Color(0xFFD1AF85) : p.titleBarColor;
+    final selectedId = widget.isSplitPane ? c.selectedNoteIdNotifier.value : null;
+    if (c.listDensity == NoteListDensity.grid) {
+      return CustomScrollView(
+        physics: const SmartisanListPhysics(parent: AlwaysScrollableScrollPhysics()),
+        slivers: [
+          SliverToBoxAdapter(child: searchHeader),
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(10, 4, 10, 24),
+            sliver: SliverGrid(
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 2,
+                mainAxisSpacing: 8,
+                crossAxisSpacing: 8,
+                childAspectRatio: 0.92,
+              ),
+              delegate: SliverChildBuilderDelegate((_, i) {
+                final n = items[i];
+                final active = n.id == selectedId;
+                return Material(
+                  color: isDark ? const Color(0xFF232123) : const Color(0xFFFFFCF6),
+                  borderRadius: BorderRadius.circular(10),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () => _openNoteWithSearchContext(n),
+                    child: Container(
+                      padding: const EdgeInsets.all(11),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: active ? accent : p.dividerDark,
+                          width: active ? 1.2 : .7,
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              if (n.isPinned)
+                                Padding(
+                                  padding: const EdgeInsets.only(right: 4),
+                                  child: Icon(Icons.push_pin_rounded, size: 12, color: accent),
+                                ),
+                              Expanded(
+                                child: Text(
+                                  n.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                    color: p.listTitle,
+                                  ),
+                                ),
+                              ),
+                              if (n.isStarred)
+                                Icon(Icons.star_rounded, size: 13, color: p.favStar),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Expanded(
+                            child: Text(
+                              n.isLocked ? context.tr('正文已加密') : n.excerpt,
+                              maxLines: 4,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 12, color: p.quoteText, height: 1.45),
+                            ),
+                          ),
+                          Row(
+                            children: [
+                              Text(
+                                DateFormat('M/d').format(n.updatedAt.toLocal()),
+                                style: TextStyle(fontSize: 10.5, color: p.timeText),
+                              ),
+                              const Spacer(),
+                              if (n.checklistTotal > 0)
+                                Text(
+                                  '✓ ${n.checklistDone}/${n.checklistTotal}',
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    color: accent,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              }, childCount: items.length),
+            ),
+          ),
+        ],
+      );
+    }
+
+    // Compact single-line list density
+    return ListView.builder(
+      physics: const SmartisanListPhysics(parent: AlwaysScrollableScrollPhysics()),
+      padding: const EdgeInsets.only(bottom: 24),
+      itemCount: items.length + 1,
+      itemBuilder: (_, idx) {
+        if (idx == 0) return searchHeader;
+        final n = items[idx - 1];
+        final active = n.id == selectedId;
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2.5),
+          child: Material(
+            color: active
+                ? accent.withValues(alpha: isDark ? .18 : .11)
+                : (isDark ? const Color(0xFF232123) : const Color(0xFFFFFCF6)),
+            borderRadius: BorderRadius.circular(8),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: () => _openNoteWithSearchContext(n),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: active ? accent : p.dividerDark,
+                    width: active ? 1.0 : .6,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    if (n.isPinned)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 5),
+                        child: Icon(Icons.push_pin_rounded, size: 13, color: accent),
+                      ),
+                    Expanded(
+                      child: Text(
+                        n.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w500,
+                          color: p.listTitle,
+                        ),
+                      ),
+                    ),
+                    if (n.checklistTotal > 0) ...[
+                      const SizedBox(width: 6),
+                      Text(
+                        '${n.checklistDone}/${n.checklistTotal}',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: accent,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                    if (n.hasImages) ...[
+                      const SizedBox(width: 5),
+                      Icon(Icons.image_outlined, size: 13, color: p.timeText),
+                    ],
+                    if (n.isStarred) ...[
+                      const SizedBox(width: 5),
+                      Icon(Icons.star_rounded, size: 13, color: p.favStar),
+                    ],
+                    const SizedBox(width: 8),
+                    Text(
+                      DateFormat('M/d').format(n.updatedAt.toLocal()),
+                      style: TextStyle(fontSize: 11, color: p.timeText),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 
   Widget _buildNotesList(AppController c, SmartisanPalette p, Widget searchHeader) {
     final isTrash = c.scopeKind == ActiveScopeKind.trash;
     final isSearching = !isTrash && c.searchQuery.trim().isNotEmpty;
+    if (_multiSelect && !isTrash && c.scopeKind != ActiveScopeKind.locked) {
+      return _buildBatchMultiSelectView(c, p);
+    }
     if (c.notes.isEmpty && !isSearching) {
       return LayoutBuilder(
         builder: (ctx, box) {
@@ -428,13 +1058,21 @@ class _NotesListViewState extends State<NotesListView> with TickerProviderStateM
       );
     }
 
+    final displayNotes = isSearching ? c.searchHits.map((hit) => hit.note).toList() : c.notes;
+    if (!isTrash &&
+        c.scopeKind != ActiveScopeKind.locked &&
+        c.listDensity != NoteListDensity.classic &&
+        displayNotes.isNotEmpty) {
+      return _buildAlternateDensityList(c, p, searchHeader, displayNotes);
+    }
+
     return SmartisanDragSwipeList(
-      key: ValueKey((c.scopeKind, c.activeFolderId)),
+      key: ValueKey((c.scopeKind, c.activeFolderId, c.activeTag)),
       compact: widget.isSplitPane,
       header: isTrash || c.scopeKind == ActiveScopeKind.locked ? const SizedBox.shrink() : searchHeader,
       selectedNoteId: widget.isSplitPane && !isTrash ? c.selectedNoteIdNotifier.value : null,
       onBeforeChange: widget.onBeforeChange,
-      notes: isSearching ? c.searchHits.map((hit) => hit.note).toList() : c.notes,
+      notes: displayNotes,
       searchSnippets: isSearching ? {for (final hit in c.searchHits) hit.note.id: hit.snippet} : null,
       emptyResult: isSearching && c.searchHits.isEmpty
           ? Padding(
@@ -467,7 +1105,7 @@ class _NotesListViewState extends State<NotesListView> with TickerProviderStateM
         } else if (_slidOpenNoteId != null) {
           setState(() => _slidOpenNoteId = null);
         } else {
-          widget.onOpenNote(note);
+          _openNoteWithSearchContext(note);
         }
       },
       onToggleStar: (note) async {
@@ -481,6 +1119,42 @@ class _NotesListViewState extends State<NotesListView> with TickerProviderStateM
       onTogglePin: c.togglePin,
       onDeleteNote: (note) => _handleDelete(note, permanent: isTrash),
       onReorderNotes: (oldIndex, newIndex) => c.reorderNotes(oldIndex, newIndex),
+    );
+  }
+}
+
+class _BatchActionBtn extends StatelessWidget {
+  const _BatchActionBtn({
+    required this.icon,
+    required this.label,
+    required this.color,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final Color color;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = enabled ? color : color.withValues(alpha: .35);
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: enabled ? onTap : null,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 19, color: fg),
+            const SizedBox(height: 2),
+            Text(context.tr(label), style: TextStyle(fontSize: 11, color: fg)),
+          ],
+        ),
+      ),
     );
   }
 }

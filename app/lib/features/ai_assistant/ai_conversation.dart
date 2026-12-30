@@ -21,6 +21,7 @@ String chatArchiveId(
 }
 
 typedef AiTurn = ({String question, String answer});
+typedef AiNoteRef = ({String id, String title});
 
 class AiConversation {
   AiConversation(this.profile, {AiTurn? initial}) {
@@ -30,6 +31,9 @@ class AiConversation {
   AiProfileModel profile;
   String draft = '';
   final filenames = <int, List<String>>{};
+  final thinking = <int, String>{};
+  final sources = <int, List<AiWebSource>>{};
+  final noteRefs = <int, List<AiNoteRef>>{};
   void clearContext() {
     summary = '';
     summarized = turns.length;
@@ -45,6 +49,13 @@ class AiConversation {
           'q': turns[i].question,
           'a': turns[i].answer,
           if (filenames.containsKey(i)) 'files': filenames[i],
+          if (thinking[i]?.isNotEmpty == true) 't': thinking[i],
+          if (sources[i]?.isNotEmpty == true)
+            'sources': [for (final s in sources[i]!) s.toJson()],
+          if (noteRefs[i]?.isNotEmpty == true)
+            'note_refs': [
+              for (final r in noteRefs[i]!) {'id': r.id, 'title': r.title},
+            ],
         },
     ],
   };
@@ -52,8 +63,28 @@ class AiConversation {
   factory AiConversation.restore(AiProfileModel profile, Map<String, dynamic> data) {
     final result = AiConversation(profile);
     for (final turn in data['turns'] as List) {
+      final index = result.turns.length;
       if (turn['files'] != null) {
-        result.filenames[result.turns.length] = (turn['files'] as List).cast<String>();
+        result.filenames[index] = (turn['files'] as List).cast<String>();
+      }
+      final thought = turn['t'] as String?;
+      if (thought != null && thought.isNotEmpty) {
+        result.thinking[index] = thought;
+      }
+      final turnSources = AiWebSource.parseList(turn['sources']);
+      if (turnSources.isNotEmpty) {
+        result.sources[index] = turnSources;
+      }
+      if (turn['note_refs'] is List) {
+        final refs = <AiNoteRef>[];
+        for (final item in turn['note_refs'] as List) {
+          if (item is Map) {
+            final id = item['id'] as String? ?? '';
+            final title = item['title'] as String? ?? '';
+            if (id.isNotEmpty) refs.add((id: id, title: title.isEmpty ? '无标题便签' : title));
+          }
+        }
+        if (refs.isNotEmpty) result.noteRefs[index] = refs;
       }
       result.turns.add((question: turn['q'] as String, answer: turn['a'] as String));
     }

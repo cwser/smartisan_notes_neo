@@ -8,5 +8,5 @@ pub use markdown::{
 };
 pub use model::{
     AttachmentMeta, Folder, FolderKind, Note, NoteFilter, NoteSortBy, NoteSummary, NoteVersion,
-    PaperStyle, SearchHit, SyncStatus, sha256_hex,
+    PaperStyle, SearchHit, SyncStatus, TodoItem, sha256_hex,
 };

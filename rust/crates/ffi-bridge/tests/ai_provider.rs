@@ -1,5 +1,6 @@
 use core_ai::{
-    AiChatMessage, AiProfile, AiProviderKind, ReasoningEffort, list_models, stream_chat,
+    AiChatMessage, AiProfile, AiProviderKind, AiStreamChunk, ReasoningEffort, list_models,
+    stream_chat, stream_chat_events,
 };
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -94,4 +95,65 @@ async fn reject_insecure_or_unconfigured_remote_discovery() {
         assert!(!error.contains("hidden"));
         assert!(error.contains("HTTPS") || error.contains("API Key"));
     }
+}
+
+#[tokio::test]
+async fn streams_thinking_chunks_separately_from_answer() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}/v1", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let mut tcp = listener.accept().unwrap().0;
+        let mut reader = BufReader::new(&tcp);
+        let mut headers = String::new();
+        while !headers.ends_with("\r\n\r\n") {
+            assert!(reader.read_line(&mut headers).unwrap() > 0);
+        }
+        let len: usize = headers
+            .to_lowercase()
+            .lines()
+            .find_map(|line| line.strip_prefix("content-length: "))
+            .unwrap()
+            .parse()
+            .unwrap();
+        let mut body = vec![0; len];
+        reader.read_exact(&mut body).unwrap();
+        let request: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(request["reasoning_effort"], "high");
+        let sse = concat!(
+            "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"逐步推导\"}}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"content\":\"最终结论\"}}]}\n\n",
+            "data: [DONE]\n\n"
+        );
+        write!(
+            tcp,
+            "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{sse}",
+            sse.len()
+        )
+        .unwrap();
+    });
+
+    let profile = AiProfile {
+        base_url: base,
+        api_key: "local-key".into(),
+        chat_model: "reasoner".into(),
+        reasoning_effort: ReasoningEffort::High,
+        ..Default::default()
+    };
+    let mut chunks = Vec::new();
+    let result = stream_chat_events(
+        &profile,
+        &[AiChatMessage {
+            role: "user".into(),
+            content: "为什么".into(),
+            images: vec![],
+        }],
+        |c| chunks.push(c),
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.thinking, "逐步推导");
+    assert_eq!(result.text, "最终结论");
+    assert!(chunks.contains(&AiStreamChunk::Thinking("逐步推导".into())));
+    assert!(chunks.contains(&AiStreamChunk::Text("最终结论".into())));
+    server.join().unwrap();
 }

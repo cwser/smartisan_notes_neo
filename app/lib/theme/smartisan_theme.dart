@@ -117,7 +117,9 @@ enum PaperStyle {
 enum EditorFormatMode {
   plain,
   richText,
-  markdown;
+  markdown,
+  checklist,
+  outline;
 
   String get displayName {
     switch (this) {
@@ -127,6 +129,10 @@ enum EditorFormatMode {
         return '富文本模式';
       case EditorFormatMode.markdown:
         return 'Markdown 模式';
+      case EditorFormatMode.checklist:
+        return '清单模式';
+      case EditorFormatMode.outline:
+        return '大纲模式';
     }
   }
 
@@ -136,6 +142,10 @@ enum EditorFormatMode {
         return EditorFormatMode.plain;
       case 'markdown':
         return EditorFormatMode.markdown;
+      case 'checklist':
+        return EditorFormatMode.checklist;
+      case 'outline':
+        return EditorFormatMode.outline;
       default:
         return EditorFormatMode.richText;
     }
@@ -358,6 +368,28 @@ ThemeData buildSmartisanThemeData(SmartisanPalette p, {double fontScale = 1.0}) 
       selectionHandleColor: p.cursorColor,
     ),
     dividerColor: p.dividerDark,
+    tooltipTheme: TooltipThemeData(
+      waitDuration: const Duration(milliseconds: 900),
+      showDuration: const Duration(milliseconds: 2500),
+      verticalOffset: 16,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      textStyle: TextStyle(
+        color: p.isDark ? const Color(0xFFF3EFE8) : const Color(0xFFFAF6EE),
+        fontSize: 12,
+        height: 1.3,
+      ),
+      decoration: BoxDecoration(
+        color: p.isDark ? const Color(0xEB2F2B28) : const Color(0xEB3B2C20),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(
+          color: p.isDark ? const Color(0x33FFFFFF) : const Color(0x26000000),
+          width: 0.5,
+        ),
+        boxShadow: const [
+          BoxShadow(color: Color(0x2E000000), blurRadius: 8, offset: Offset(0, 3)),
+        ],
+      ),
+    ),
     textTheme: base.textTheme.apply(
       bodyColor: p.bodyText,
       displayColor: p.listTitle,

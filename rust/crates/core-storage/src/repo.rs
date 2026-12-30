@@ -3,12 +3,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, anyhow};
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Duration, Local, NaiveDate, TimeZone, Utc};
 pub mod transfer;
 mod vault;
 use core_domain::{
     AttachmentMeta, Folder, FolderKind, Note, NoteFilter, NoteSortBy, NoteSummary, NoteVersion,
-    PaperStyle, SearchHit, sha256_hex,
+    PaperStyle, SearchHit, TodoItem, sha256_hex,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -645,6 +645,40 @@ impl NoteStore {
         if filter.locked_only {
             conditions.push("n.is_locked = 1".to_string());
         }
+        if filter.has_images_only {
+            conditions.push("n.has_images = 1 AND n.is_locked = 0".to_string());
+        }
+        if filter.has_todos_only {
+            conditions.push("n.checklist_total > 0 AND n.is_locked = 0".to_string());
+        }
+        let date_filter_str = if filter.updated_today_only {
+            Some(Local::now().format("%Y-%m-%d").to_string())
+        } else {
+            filter.date_ymd.clone()
+        };
+        if let Some(ref ymd) = date_filter_str
+            && let Ok(day) = NaiveDate::parse_from_str(ymd.trim(), "%Y-%m-%d")
+            && let Some(start_naive) = day.and_hms_opt(0, 0, 0)
+            && let Some(end_naive) = (day + Duration::days(1)).and_hms_opt(0, 0, 0)
+        {
+            let start_utc = Local
+                .from_local_datetime(&start_naive)
+                .earliest()
+                .map(|dt| dt.with_timezone(&Utc))
+                .unwrap_or_else(|| Utc.from_utc_datetime(&start_naive));
+            let end_utc = Local
+                .from_local_datetime(&end_naive)
+                .earliest()
+                .map(|dt| dt.with_timezone(&Utc))
+                .unwrap_or_else(|| Utc.from_utc_datetime(&end_naive));
+            sql_params.push(start_utc.to_rfc3339());
+            let p1 = sql_params.len();
+            sql_params.push(end_utc.to_rfc3339());
+            let p2 = sql_params.len();
+            conditions.push(format!(
+                "((n.updated_at >= ?{p1} AND n.updated_at < ?{p2}) OR (n.created_at >= ?{p1} AND n.created_at < ?{p2}))"
+            ));
+        }
         if let Some(ref tag) = filter.tag {
             sql_params.push(tag.clone());
             conditions.push(format!(
@@ -742,6 +776,254 @@ impl NoteStore {
         }
         tx.commit()?;
         Ok(())
+    }
+
+    pub fn list_todos(&self) -> Result<Vec<TodoItem>> {
+        let conn = self.lock_conn();
+        let mut stmt = conn.prepare(
+            r#"
+            SELECT id, title, content, updated_at
+            FROM notes
+            WHERE deleted_at IS NULL AND is_locked = 0 AND checklist_total > 0
+            ORDER BY updated_at DESC
+            "#,
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                parse_dt(&row.get::<_, String>(3)?),
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (note_id, note_title, content, updated_at) = row?;
+            let mut in_fence = false;
+            for (line_index, line) in content.lines().enumerate() {
+                let trimmed = line.trim_start();
+                if trimmed.starts_with("```") {
+                    in_fence = !in_fence;
+                    continue;
+                }
+                if in_fence {
+                    continue;
+                }
+                let indent_spaces = line.len() - trimmed.len();
+                let parsed = if let Some(rest) = trimmed
+                    .strip_prefix("- [x] ")
+                    .or_else(|| trimmed.strip_prefix("- [X] "))
+                {
+                    Some((true, rest))
+                } else if let Some(rest) = trimmed.strip_prefix("- [ ] ") {
+                    Some((false, rest))
+                } else {
+                    None
+                };
+                if let Some((checked, text)) = parsed {
+                    let clean = text.trim();
+                    if !clean.is_empty() {
+                        out.push(TodoItem {
+                            note_id: note_id.clone(),
+                            note_title: note_title.clone(),
+                            line_index,
+                            text: clean.to_string(),
+                            checked,
+                            indent: indent_spaces / 2,
+                            updated_at,
+                        });
+                    }
+                }
+            }
+        }
+        out.sort_by(|a, b| {
+            a.checked
+                .cmp(&b.checked)
+                .then_with(|| b.updated_at.cmp(&a.updated_at))
+                .then_with(|| a.line_index.cmp(&b.line_index))
+        });
+        Ok(out)
+    }
+
+    pub fn toggle_todo_item(
+        &self,
+        note_id: &str,
+        line_index: usize,
+        checked: bool,
+    ) -> Result<Note> {
+        let mut note = self
+            .get_note(note_id)?
+            .ok_or_else(|| anyhow!("便签不存在"))?;
+        anyhow::ensure!(
+            !note.is_locked && note.deleted_at.is_none(),
+            "无法修改此便签待办"
+        );
+        let mut lines: Vec<String> = note.content.split('\n').map(str::to_string).collect();
+        anyhow::ensure!(line_index < lines.len(), "待办行位置已变更，请刷新后重试");
+        let line = &lines[line_index];
+        let trimmed = line.trim_start();
+        let prefix = &line[..line.len() - trimmed.len()];
+        let rest = trimmed
+            .strip_prefix("- [ ] ")
+            .or_else(|| trimmed.strip_prefix("- [x] "))
+            .or_else(|| trimmed.strip_prefix("- [X] "))
+            .ok_or_else(|| anyhow!("目标行已不再是待办项"))?;
+        lines[line_index] = format!("{prefix}- [{}] {rest}", if checked { "x" } else { " " });
+        note.content = lines.join("\n");
+        self.update_note(&note, true)
+    }
+
+    pub fn list_note_dates(
+        &self,
+        year: i32,
+        month: u32,
+    ) -> Result<std::collections::BTreeMap<String, i64>> {
+        let conn = self.lock_conn();
+        let start_day =
+            NaiveDate::from_ymd_opt(year, month, 1).ok_or_else(|| anyhow!("无效年月"))?;
+        let next_month = if month == 12 {
+            NaiveDate::from_ymd_opt(year + 1, 1, 1)
+        } else {
+            NaiveDate::from_ymd_opt(year, month + 1, 1)
+        }
+        .ok_or_else(|| anyhow!("无效年月"))?;
+        // Pad +/- 1 day in UTC query to cover all timezones cleanly, then group by local date.
+        let query_start =
+            Utc.from_utc_datetime(&start_day.and_hms_opt(0, 0, 0).unwrap()) - Duration::days(1);
+        let query_end =
+            Utc.from_utc_datetime(&next_month.and_hms_opt(0, 0, 0).unwrap()) + Duration::days(1);
+        let mut stmt = conn.prepare(
+            r#"
+            SELECT created_at, updated_at
+            FROM notes
+            WHERE deleted_at IS NULL
+              AND ((updated_at >= ?1 AND updated_at < ?2) OR (created_at >= ?1 AND created_at < ?2))
+            "#,
+        )?;
+        let rows = stmt.query_map(
+            params![query_start.to_rfc3339(), query_end.to_rfc3339()],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        )?;
+        let mut counts = std::collections::BTreeMap::<String, i64>::new();
+        let month_prefix = format!("{year:04}-{month:02}-");
+        for row in rows {
+            let (created_raw, updated_raw) = row?;
+            let created_day = parse_dt(&created_raw)
+                .with_timezone(&Local)
+                .format("%Y-%m-%d")
+                .to_string();
+            let updated_day = parse_dt(&updated_raw)
+                .with_timezone(&Local)
+                .format("%Y-%m-%d")
+                .to_string();
+            if updated_day.starts_with(&month_prefix) {
+                *counts.entry(updated_day.clone()).or_insert(0) += 1;
+            }
+            if created_day != updated_day && created_day.starts_with(&month_prefix) {
+                *counts.entry(created_day).or_insert(0) += 1;
+            }
+        }
+        Ok(counts)
+    }
+
+    pub fn batch_update_notes(
+        &self,
+        ids: &[String],
+        folder_id: Option<Option<String>>,
+        is_pinned: Option<bool>,
+        is_starred: Option<bool>,
+        soft_delete: bool,
+    ) -> Result<usize> {
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let mut count = 0usize;
+        for id in ids {
+            let Some(mut note) = self.get_note(id)? else {
+                continue;
+            };
+            if soft_delete {
+                if note.deleted_at.is_none() {
+                    note.deleted_at = Some(Utc::now());
+                    self.update_note(&note, true)?;
+                    count += 1;
+                }
+                continue;
+            }
+            let mut changed = false;
+            if let Some(ref next_folder) = folder_id
+                && &note.folder_id != next_folder
+            {
+                note.folder_id = next_folder.clone();
+                changed = true;
+            }
+            if let Some(pin) = is_pinned
+                && note.is_pinned != pin
+            {
+                note.is_pinned = pin;
+                changed = true;
+            }
+            if let Some(star) = is_starred
+                && note.is_starred != star
+            {
+                note.is_starred = star;
+                changed = true;
+            }
+            if changed {
+                self.update_note_with_options(&note, true, false, false)?;
+                count += 1;
+            }
+        }
+        Ok(count)
+    }
+
+    pub fn merge_notes(&self, ids: &[String], folder_id: Option<String>) -> Result<Note> {
+        anyhow::ensure!(ids.len() >= 2, "请至少选择两篇便签进行合并");
+        let mut parts = Vec::new();
+        for id in ids {
+            let Some(note) = self.get_note(id)? else {
+                continue;
+            };
+            anyhow::ensure!(
+                !note.is_locked && note.deleted_at.is_none(),
+                "私密或已删除便签不能合并"
+            );
+            let body = note.content.trim();
+            if !body.is_empty() {
+                parts.push(body.to_string());
+            }
+        }
+        anyhow::ensure!(!parts.is_empty(), "所选便签没有可合并的正文");
+        let combined = parts.join("\n\n---\n\n");
+        self.create_note(folder_id, combined)
+    }
+
+    pub fn list_plain_notes(&self, limit: usize) -> Result<Vec<Note>> {
+        let conn = self.lock_conn();
+        let mut stmt = conn.prepare(
+            r#"
+            SELECT id, folder_id, title, content, excerpt, paper_style, is_pinned, is_starred,
+                   is_locked, encrypted_payload, sort_order, word_count, char_count, has_images,
+                   checklist_done, checklist_total, tags_json, wiki_links_json, attachments_json,
+                   rev, content_hash, created_at, updated_at, deleted_at
+            FROM notes
+            WHERE deleted_at IS NULL AND is_locked = 0
+            ORDER BY updated_at DESC
+            LIMIT ?1
+            "#,
+        )?;
+        let rows = stmt.query_map([limit as i64], row_to_note)?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn backups_dir(&self) -> Result<PathBuf> {
+        let dir = self.data_dir.join("backups");
+        fs::create_dir_all(&dir).context("无法创建本地快照目录")?;
+        Ok(dir)
     }
 
     // ==================== SEARCH, TAGS, BACKLINKS, VERSIONS ====================
@@ -1245,5 +1527,66 @@ mod tests {
             .unwrap();
         assert!(!unlocked.is_locked);
         assert!(unlocked.content.contains("锤子便签"));
+    }
+
+    #[test]
+    fn todos_dates_batch_merge_and_smart_filters_work() -> Result<()> {
+        let dir = TempDir::new()?;
+        let store = NoteStore::open(dir.path())?;
+        let folder = store.create_folder("项目")?;
+        let n1 = store.create_note(
+            None,
+            "周会纪要 #项目\n- [ ] 确认发布计划\n  - [ ] 核对版本号\n- [x] 整理需求",
+        )?;
+        let n2 = store.create_note(None, "读书笔记\n引用了 [[周会纪要]]")?;
+
+        // Backlinks & tags
+        let backlinks = store.get_backlinks("周会纪要")?;
+        assert_eq!(backlinks.len(), 1);
+        assert_eq!(backlinks[0].id, n2.id);
+        let tags = store.list_tags()?;
+        assert!(tags.iter().any(|t| t.tag == "项目" && t.count >= 1));
+
+        // Todos list + atomic toggle
+        let todos = store.list_todos()?;
+        let target = todos
+            .iter()
+            .find(|t| t.note_id == n1.id && t.text == "确认发布计划")
+            .expect("todo found");
+        assert!(!target.checked);
+        let toggled = store.toggle_todo_item(&n1.id, target.line_index, true)?;
+        assert_eq!(toggled.checklist_done, 2);
+        assert!(toggled.content.contains("- [x] 确认发布计划"));
+
+        // Smart filters & calendar dates
+        use chrono::Datelike;
+        let today = Local::now();
+        let dates = store.list_note_dates(today.year(), today.month())?;
+        let today_key = today.format("%Y-%m-%d").to_string();
+        assert!(dates.get(&today_key).copied().unwrap_or(0) >= 2);
+        let today_notes = store.list_notes(&NoteFilter {
+            updated_today_only: true,
+            ..Default::default()
+        })?;
+        assert!(today_notes.iter().any(|n| n.id == n1.id));
+        let todo_notes = store.list_notes(&NoteFilter {
+            has_todos_only: true,
+            ..Default::default()
+        })?;
+        assert!(todo_notes.iter().any(|n| n.id == n1.id));
+
+        // Batch move + star + merge
+        let moved = store.batch_update_notes(
+            &[n1.id.clone(), n2.id.clone()],
+            Some(Some(folder.id.clone())),
+            None,
+            Some(true),
+            false,
+        )?;
+        assert_eq!(moved, 2);
+        let merged = store.merge_notes(&[n1.id.clone(), n2.id.clone()], Some(folder.id.clone()))?;
+        assert!(merged.content.contains("确认发布计划"));
+        assert!(merged.content.contains("读书笔记"));
+        Ok(())
     }
 }

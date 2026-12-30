@@ -295,10 +295,13 @@ name = "core-ai"
 version = "1.0.2"
 dependencies = [
  "anyhow",
+ "chrono",
  "futures",
+ "quick-xml",
  "reqwest",
  "serde",
  "serde_json",
+ "url",
 ]
 
 [[package]]

@@ -7,8 +7,11 @@ enum RichBlockKind {
   paragraph,
   heading,
   bullet,
+  ordered,
   quote,
   todo,
+  code,
+  toggle,
   divider,
   image,
 }
@@ -73,6 +76,22 @@ class RichTextBlockController extends TextEditingController {
           decoration: checked ? TextDecoration.lineThrough : null,
           decorationColor: palette.timeText,
         );
+      case RichBlockKind.code:
+        final size = 13.5 * fontScale;
+        return TextStyle(
+          color: palette.bodyText,
+          fontFamily: 'monospace',
+          fontSize: size,
+          height: 1.55,
+        );
+      case RichBlockKind.toggle:
+        final size = SmartisanMetrics.detailBodySize * fontScale;
+        return TextStyle(
+          color: palette.listTitle,
+          fontSize: size,
+          fontWeight: FontWeight.w600,
+          height: ruledLineHeight / size,
+        );
       default:
         final size = SmartisanMetrics.detailBodySize * fontScale;
         return TextStyle(
@@ -92,6 +111,93 @@ class RichTextBlockController extends TextEditingController {
     );
   }
 
+  static final _inlineRichRe = RegExp(
+    r'==([^=\n]+)==|~~([^~\n]+)~~|`([^`\n]+)`|\*([^*\n]+)\*|\[\[([^\[\]\n]+)\]\]|(?<!\S)#[\u4e00-\u9fffA-Za-z0-9_/\-]+',
+  );
+
+  List<InlineSpan> _styleRichFragment(String text, TextStyle style) {
+    if (kind == RichBlockKind.code || text.isEmpty) {
+      return [TextSpan(text: text, style: style)];
+    }
+    final out = <InlineSpan>[];
+    var pos = 0;
+    for (final m in _inlineRichRe.allMatches(text)) {
+      if (m.start > pos) {
+        out.add(TextSpan(text: text.substring(pos, m.start), style: style));
+      }
+      final full = m.group(0)!;
+      final muted = style.copyWith(color: palette.timeText.withValues(alpha: .55));
+      if (full.startsWith('==') && full.endsWith('==')) {
+        final inner = m.group(1)!;
+        final hlBg = palette.isDark ? const Color(0x55B88B2B) : const Color(0x66F5D76E);
+        out.add(TextSpan(text: '==', style: muted.copyWith(fontSize: 1)));
+        out.add(TextSpan(text: inner, style: style.copyWith(backgroundColor: hlBg)));
+        out.add(TextSpan(text: '==', style: muted.copyWith(fontSize: 1)));
+      } else if (full.startsWith('~~') && full.endsWith('~~')) {
+        final inner = m.group(2)!;
+        out.add(TextSpan(text: '~~', style: muted.copyWith(fontSize: 1)));
+        out.add(
+          TextSpan(
+            text: inner,
+            style: style.copyWith(
+              color: palette.timeText,
+              decoration: TextDecoration.lineThrough,
+              decorationColor: palette.timeText,
+            ),
+          ),
+        );
+        out.add(TextSpan(text: '~~', style: muted.copyWith(fontSize: 1)));
+      } else if (full.startsWith('`') && full.endsWith('`')) {
+        final inner = m.group(3)!;
+        out.add(TextSpan(text: '`', style: muted.copyWith(fontSize: 1)));
+        out.add(
+          TextSpan(
+            text: inner,
+            style: style.copyWith(
+              fontFamily: 'monospace',
+              fontSize: (style.fontSize ?? 16) * 0.88,
+              backgroundColor: palette.bodyText.withValues(alpha: .08),
+            ),
+          ),
+        );
+        out.add(TextSpan(text: '`', style: muted.copyWith(fontSize: 1)));
+      } else if (full.startsWith('*') && full.endsWith('*')) {
+        final inner = m.group(4)!;
+        out.add(TextSpan(text: '*', style: muted.copyWith(fontSize: 1)));
+        out.add(TextSpan(text: inner, style: style.copyWith(fontStyle: FontStyle.italic)));
+        out.add(TextSpan(text: '*', style: muted.copyWith(fontSize: 1)));
+      } else if (full.startsWith('[[')) {
+        out.add(
+          TextSpan(
+            text: full,
+            style: style.copyWith(
+              color: palette.linkBlue,
+              decoration: TextDecoration.underline,
+              decorationColor: palette.linkBlue.withValues(alpha: .6),
+            ),
+          ),
+        );
+      } else if (full.startsWith('#')) {
+        out.add(
+          TextSpan(
+            text: full,
+            style: style.copyWith(
+              color: palette.markdownAccent,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        );
+      } else {
+        out.add(TextSpan(text: full, style: style));
+      }
+      pos = m.end;
+    }
+    if (pos < text.length) {
+      out.add(TextSpan(text: text.substring(pos), style: style));
+    }
+    return out;
+  }
+
   @override
   TextSpan buildTextSpan({
     required BuildContext context,
@@ -101,12 +207,22 @@ class RichTextBlockController extends TextEditingController {
     final base = resolveBaseStyle();
     final raw = text;
     final composing = value.composing;
-    if (boldSpans.isEmpty || (withComposing && composing.isValid && !composing.isCollapsed)) {
+    if (withComposing && composing.isValid && !composing.isCollapsed) {
       return super.buildTextSpan(
         context: context,
         style: base,
         withComposing: withComposing,
       );
+    }
+    if (boldSpans.isEmpty) {
+      if (kind == RichBlockKind.code || !_inlineRichRe.hasMatch(raw)) {
+        return super.buildTextSpan(
+          context: context,
+          style: base,
+          withComposing: withComposing,
+        );
+      }
+      return TextSpan(style: base, children: _styleRichFragment(raw, base));
     }
 
     final normalized = normalizeBoldSpans(boldSpans, raw.length);
@@ -117,26 +233,22 @@ class RichTextBlockController extends TextEditingController {
       final s = span.start.clamp(0, raw.length);
       final e = span.end.clamp(0, raw.length);
       if (s > cursor) {
-        children.add(TextSpan(text: raw.substring(cursor, s), style: base));
+        children.addAll(_styleRichFragment(raw.substring(cursor, s), base));
       }
       if (e > s) {
-        children.add(
-          TextSpan(
-            text: raw.substring(s, e),
-            style: base.copyWith(
-              fontWeight: FontWeight.w700,
-              color: kind == RichBlockKind.todo && checked
-                  ? palette.timeText
-                  : (kind == RichBlockKind.quote ? palette.quoteText : palette.listTitle),
-            ),
-          ),
+        final boldStyle = base.copyWith(
+          fontWeight: FontWeight.w700,
+          color: kind == RichBlockKind.todo && checked
+              ? palette.timeText
+              : (kind == RichBlockKind.quote ? palette.quoteText : palette.listTitle),
         );
+        children.addAll(_styleRichFragment(raw.substring(s, e), boldStyle));
       }
       cursor = e;
     }
 
     if (cursor < raw.length) {
-      children.add(TextSpan(text: raw.substring(cursor), style: base));
+      children.addAll(_styleRichFragment(raw.substring(cursor), base));
     }
 
     return TextSpan(style: base, children: children);
@@ -150,13 +262,20 @@ class RichBlockNode {
     this.centered = false,
     this.checked = false,
     this.headingLevel = 1,
+    this.indent = 0,
+    this.orderedIndex = 1,
+    this.codeLanguage = '',
+    this.toggleBody = '',
+    this.toggleExpanded = false,
     this.imageHash,
     this.imageCaption = '',
     this.showCaptionField = false,
     this.textCtrl,
     this.captionCtrl,
+    this.toggleBodyCtrl,
     this.focusNode,
     this.captionFocusNode,
+    this.toggleBodyFocusNode,
     this.lastCleanText = '',
     this.pendingBold,
   });
@@ -166,13 +285,20 @@ class RichBlockNode {
   bool centered;
   bool checked;
   int headingLevel;
+  int indent;
+  int orderedIndex;
+  String codeLanguage;
+  String toggleBody;
+  bool toggleExpanded;
   String? imageHash;
   String imageCaption;
   bool showCaptionField;
   RichTextBlockController? textCtrl;
   TextEditingController? captionCtrl;
+  TextEditingController? toggleBodyCtrl;
   FocusNode? focusNode;
   FocusNode? captionFocusNode;
+  FocusNode? toggleBodyFocusNode;
   String lastCleanText;
   bool? pendingBold;
 
@@ -181,8 +307,10 @@ class RichBlockNode {
   void dispose() {
     textCtrl?.dispose();
     captionCtrl?.dispose();
+    toggleBodyCtrl?.dispose();
     focusNode?.dispose();
     captionFocusNode?.dispose();
+    toggleBodyFocusNode?.dispose();
   }
 }
 
@@ -349,6 +477,10 @@ class ParsedRichBlock {
     this.centered = false,
     this.checked = false,
     this.headingLevel = 1,
+    this.indent = 0,
+    this.orderedIndex = 1,
+    this.codeLanguage = '',
+    this.toggleBody = '',
     this.imageHash,
     this.imageCaption = '',
   });
@@ -359,9 +491,16 @@ class ParsedRichBlock {
   final bool centered;
   final bool checked;
   final int headingLevel;
+  final int indent;
+  final int orderedIndex;
+  final String codeLanguage;
+  final String toggleBody;
   final String? imageHash;
   final String imageCaption;
 }
+
+final RegExp _kOrderedRe = RegExp(r'^(\d+)\.\s+(.*)$');
+final RegExp _kDetailsOpenRe = RegExp(r'^<details><summary>(.*)</summary>$');
 
 List<ParsedRichBlock> parseMarkdownToBlocks(String markdown) {
   if (markdown.isEmpty) {
@@ -370,9 +509,49 @@ List<ParsedRichBlock> parseMarkdownToBlocks(String markdown) {
   final lines = markdown.split('\n');
   final blocks = <ParsedRichBlock>[];
 
-  for (final rawLine in lines) {
+  for (var i = 0; i < lines.length; i++) {
+    final rawLine = lines[i];
     var line = rawLine;
     final trimmed = line.trim();
+
+    if (trimmed.startsWith('```')) {
+      final lang = trimmed.substring(3).trim();
+      final codeLines = <String>[];
+      var j = i + 1;
+      while (j < lines.length && !lines[j].trim().startsWith('```')) {
+        codeLines.add(lines[j]);
+        j++;
+      }
+      blocks.add(
+        ParsedRichBlock(
+          kind: RichBlockKind.code,
+          codeLanguage: lang,
+          text: codeLines.join('\n'),
+        ),
+      );
+      i = j;
+      continue;
+    }
+
+    final detailsOpen = _kDetailsOpenRe.firstMatch(trimmed);
+    if (detailsOpen != null) {
+      final summary = detailsOpen.group(1) ?? '';
+      final bodyLines = <String>[];
+      var j = i + 1;
+      while (j < lines.length && lines[j].trim() != '</details>') {
+        bodyLines.add(lines[j]);
+        j++;
+      }
+      blocks.add(
+        ParsedRichBlock(
+          kind: RichBlockKind.toggle,
+          text: summary,
+          toggleBody: bodyLines.join('\n'),
+        ),
+      );
+      i = j;
+      continue;
+    }
 
     final imgMatch = _kImageLineRe.firstMatch(trimmed);
     if (imgMatch != null) {
@@ -397,8 +576,12 @@ List<ParsedRichBlock> parseMarkdownToBlocks(String markdown) {
       line = line.substring(5);
     }
 
-    if (line.startsWith('- [ ] ')) {
-      final p = parseInlineBold(line.substring(6));
+    final leadingSpaces = line.length - line.trimLeft().length;
+    final indent = (leadingSpaces ~/ 2).clamp(0, 3);
+    final stripped = indent > 0 ? line.trimLeft() : line;
+
+    if (stripped.startsWith('- [ ] ')) {
+      final p = parseInlineBold(stripped.substring(6));
       blocks.add(
         ParsedRichBlock(
           kind: RichBlockKind.todo,
@@ -406,10 +589,11 @@ List<ParsedRichBlock> parseMarkdownToBlocks(String markdown) {
           boldSpans: p.boldSpans,
           checked: false,
           centered: centered,
+          indent: indent,
         ),
       );
-    } else if (line.startsWith('- [x] ') || line.startsWith('- [X] ')) {
-      final p = parseInlineBold(line.substring(6));
+    } else if (stripped.startsWith('- [x] ') || stripped.startsWith('- [X] ')) {
+      final p = parseInlineBold(stripped.substring(6));
       blocks.add(
         ParsedRichBlock(
           kind: RichBlockKind.todo,
@@ -417,16 +601,30 @@ List<ParsedRichBlock> parseMarkdownToBlocks(String markdown) {
           boldSpans: p.boldSpans,
           checked: true,
           centered: centered,
+          indent: indent,
         ),
       );
-    } else if (line.startsWith('- ')) {
-      final p = parseInlineBold(line.substring(2));
+    } else if (stripped.startsWith('- ')) {
+      final p = parseInlineBold(stripped.substring(2));
       blocks.add(
         ParsedRichBlock(
           kind: RichBlockKind.bullet,
           text: p.clean,
           boldSpans: p.boldSpans,
           centered: centered,
+          indent: indent,
+        ),
+      );
+    } else if (_kOrderedRe.firstMatch(stripped) case final ord?) {
+      final p = parseInlineBold(ord.group(2)!);
+      blocks.add(
+        ParsedRichBlock(
+          kind: RichBlockKind.ordered,
+          orderedIndex: int.tryParse(ord.group(1)!) ?? 1,
+          text: p.clean,
+          boldSpans: p.boldSpans,
+          centered: centered,
+          indent: indent,
         ),
       );
     } else if (line.startsWith('> ')) {
@@ -493,7 +691,9 @@ List<ParsedRichBlock> parseMarkdownToBlocks(String markdown) {
 
 String serializeBlocksToMarkdown(List<RichBlockNode> blocks) {
   final lines = <String>[];
+  var ordRun = 0;
   for (final b in blocks) {
+    if (b.kind != RichBlockKind.ordered) ordRun = 0;
     if (b.kind == RichBlockKind.image && b.imageHash != null) {
       final cap = (b.captionCtrl?.text ?? b.imageCaption)
           .replaceAll('\n', ' ')
@@ -506,11 +706,24 @@ String serializeBlocksToMarkdown(List<RichBlockNode> blocks) {
       lines.add('---');
       continue;
     }
+    if (b.kind == RichBlockKind.code) {
+      final lang = b.codeLanguage.trim();
+      final body = b.textCtrl?.text ?? '';
+      lines.add('```$lang\n$body\n```');
+      continue;
+    }
+    if (b.kind == RichBlockKind.toggle) {
+      final summary = (b.textCtrl?.text ?? '').replaceAll('\n', ' ').trim();
+      final body = b.toggleBodyCtrl?.text ?? b.toggleBody;
+      lines.add('<details><summary>$summary</summary>\n$body\n</details>');
+      continue;
+    }
 
     final clean = b.textCtrl?.text ?? '';
     final spans = b.textCtrl?.boldSpans ?? const <BoldSpanRange>[];
     final body = serializeInlineBold(clean, spans);
     final centerPrefix = b.centered ? '[居中] ' : '';
+    final indentPrefix = '  ' * b.indent.clamp(0, 3);
 
     switch (b.kind) {
       case RichBlockKind.heading:
@@ -518,14 +731,18 @@ String serializeBlocksToMarkdown(List<RichBlockNode> blocks) {
         lines.add('$centerPrefix$hashes $body');
         break;
       case RichBlockKind.bullet:
-        lines.add('$centerPrefix- $body');
+        lines.add('$centerPrefix$indentPrefix- $body');
+        break;
+      case RichBlockKind.ordered:
+        ordRun++;
+        lines.add('$centerPrefix$indentPrefix$ordRun. $body');
         break;
       case RichBlockKind.quote:
         lines.add('$centerPrefix> $body');
         break;
       case RichBlockKind.todo:
         final mark = b.checked ? 'x' : ' ';
-        lines.add('$centerPrefix- [$mark] $body');
+        lines.add('$centerPrefix$indentPrefix- [$mark] $body');
         break;
       default:
         lines.add('$centerPrefix$body');

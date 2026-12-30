@@ -212,4 +212,58 @@ class TransferService {
     );
     return result.status != ShareResultStatus.dismissed;
   }
+
+  /// Creates a lossless local backup snapshot `.zip` in [backupsDir] and keeps
+  /// at most [maxSnapshots] recent automatic/manual snapshots.
+  Future<File> createLocalSnapshot(String backupsDir, {int maxSnapshots = 10}) async {
+    final dir = Directory(backupsDir);
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    final notes = await _collect(const {TransferFormat.backup}, null, null);
+    final port = ReceivePort()..listen((i) => _progress?.call(i as int, 1));
+    final Uint8List data;
+    try {
+      data = await packTransferFiles(notes, const {TransferFormat.backup}, port.sendPort);
+    } finally {
+      port.close();
+    }
+    final now = DateTime.now();
+    String p2(int n) => n.toString().padLeft(2, '0');
+    final stamp =
+        '${now.year}${p2(now.month)}${p2(now.day)}_${p2(now.hour)}${p2(now.minute)}${p2(now.second)}';
+    final file = File('${dir.path}/smartisan_snapshot_$stamp.zip');
+    await file.writeAsBytes(data, flush: true);
+
+    // Prune older snapshots beyond maxSnapshots.
+    final entries = <File>[];
+    await for (final entity in dir.list()) {
+      if (entity is File && entity.path.endsWith('.zip')) {
+        entries.add(entity);
+      }
+    }
+    entries.sort((a, b) => b.path.compareTo(a.path));
+    if (entries.length > maxSnapshots) {
+      for (final old in entries.skip(maxSnapshots)) {
+        try {
+          await old.delete();
+        } catch (_) {}
+      }
+    }
+    return file;
+  }
+
+  /// Restores notes and images from a local snapshot `.zip` archive safely
+  /// (deduplicating unchanged notes via existing transfer import logic).
+  Future<ImportResult> restoreLocalSnapshot(File zipFile) async {
+    final keys = await _app.core.call('notes.transfer_keys') as List;
+    final port = ReceivePort()..listen((i) => _progress?.call(i as int, 1));
+    final ImportPlan plan;
+    try {
+      plan = await readTransferFiles([XFile(zipFile.path)], keys, port.sendPort);
+    } finally {
+      port.close();
+    }
+    return apply(plan);
+  }
 }

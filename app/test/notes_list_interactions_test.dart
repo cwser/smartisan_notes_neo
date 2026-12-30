@@ -545,4 +545,66 @@ void main() {
       }
     });
   }
+
+  testWidgets('全局悬停气泡延迟触发，避免鼠标滑过瞬间遮挡界面', (tester) async {
+    final lightTheme = buildSmartisanThemeData(SmartisanPalette.resolve(isDark: false));
+    final darkTheme = buildSmartisanThemeData(SmartisanPalette.resolve(isDark: true));
+    expect(lightTheme.tooltipTheme.waitDuration, const Duration(milliseconds: 900));
+    expect(darkTheme.tooltipTheme.waitDuration, const Duration(milliseconds: 900));
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: lightTheme,
+        home: Scaffold(
+          body: Center(
+            child: Tooltip(
+              message: '新建便签',
+              child: const SizedBox(width: 48, height: 48),
+            ),
+          ),
+        ),
+      ),
+    );
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(tester.getCenter(find.byType(Tooltip)));
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.text('新建便签'), findsNothing);
+    await tester.pump(const Duration(milliseconds: 750));
+    expect(find.text('新建便签'), findsOneWidget);
+  });
+
+  testWidgets('同步成功提示自动收起，失败或冲突提示持续保留直到关闭', (tester) async {
+    final c = await _pumpList(tester);
+    c.setSyncBanner('便签已同步', autoDismiss: const Duration(milliseconds: 2400));
+    await tester.pumpAndSettle();
+    expect(find.text('便签已同步'), findsOneWidget);
+
+    await tester.pump(const Duration(milliseconds: 1200));
+    expect(find.text('便签已同步'), findsOneWidget);
+
+    await tester.pump(const Duration(milliseconds: 1500));
+    await tester.pumpAndSettle();
+    expect(find.text('便签已同步'), findsNothing);
+
+    c.setSyncBanner('上传 2 · 拉取 1', autoDismiss: const Duration(milliseconds: 2400));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('上传 2 · 拉取 1'));
+    await tester.pumpAndSettle();
+    expect(find.text('上传 2 · 拉取 1'), findsNothing);
+
+    c.setSyncBanner('同步失败：网络中断');
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 5));
+    expect(find.text('同步失败：网络中断'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.close_rounded));
+    await tester.pumpAndSettle();
+    expect(find.text('同步失败：网络中断'), findsNothing);
+
+    c.setSyncBanner('上传 1 · 拉取 1 · 冲突 1');
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 5));
+    expect(find.text('上传 1 · 拉取 1 · 冲突 1'), findsOneWidget);
+  });
 }

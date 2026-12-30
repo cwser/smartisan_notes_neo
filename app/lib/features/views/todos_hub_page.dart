@@ -1,0 +1,263 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../../l10n/strings.dart';
+import '../../models/models.dart';
+import '../../state/app_controller.dart';
+import '../../theme/smartisan_assets.dart';
+import '../../widgets/settings_controls.dart';
+import '../../widgets/smartisan_app_bar.dart';
+import '../../widgets/smartisan_dialogs.dart';
+
+class TodosHubPage extends StatefulWidget {
+  const TodosHubPage({
+    super.key,
+    required this.controller,
+    required this.onOpenNote,
+  });
+
+  final AppController controller;
+  final ValueChanged<String> onOpenNote;
+
+  @override
+  State<TodosHubPage> createState() => _TodosHubPageState();
+}
+
+enum _TodoFilter { pending, all, completed }
+
+class _TodosHubPageState extends State<TodosHubPage> {
+  List<TodoItemModel> _items = const [];
+  bool _loading = true;
+  _TodoFilter _filter = _TodoFilter.pending;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final list = await widget.controller.core.listTodos();
+      if (!mounted) return;
+      setState(() {
+        _items = list;
+        _loading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _toggle(TodoItemModel item) async {
+    HapticFeedback.selectionClick();
+    try {
+      await widget.controller.core.toggleTodoItem(item.noteId, item.lineIndex, !item.checked);
+      widget.controller.scheduleAutoSync();
+      await Future.wait([_load(), widget.controller.refreshAll()]);
+    } catch (_) {
+      if (mounted) showSmartisanToast(context, '更新待办状态失败，请重试');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.controller.paletteFor(context);
+    final isDark = p.isDark;
+    final accent = isDark ? const Color(0xFFD1AF85) : p.titleBarColor;
+    final pendingCount = _items.where((e) => !e.checked).length;
+    final doneCount = _items.where((e) => e.checked).length;
+    final visible = switch (_filter) {
+      _TodoFilter.pending => _items.where((e) => !e.checked).toList(),
+      _TodoFilter.completed => _items.where((e) => e.checked).toList(),
+      _TodoFilter.all => _items,
+    };
+
+    // Group visible todos by noteId while preserving order.
+    final grouped = <String, List<TodoItemModel>>{};
+    for (final item in visible) {
+      grouped.putIfAbsent(item.noteId, () => []).add(item);
+    }
+
+    Widget filterPill(_TodoFilter value, String label, int count) {
+      return SmartisanOptionPill(
+        label: '${context.tr(label)} ($count)',
+        selected: _filter == value,
+        isDark: isDark,
+        onTap: () {
+          HapticFeedback.selectionClick();
+          setState(() => _filter = value);
+        },
+      );
+    }
+
+    return Scaffold(
+      backgroundColor: p.windowBg,
+      body: SmartisanWoodBackground(
+        isDark: isDark,
+        child: Column(
+          children: [
+            SmartisanTitleBar(
+              palette: p,
+              title: context.tr('全部待办'),
+              leading: SmartisanTitleBarIconButton(
+                isDark: isDark,
+                assetKey: 'btn_back',
+                tooltip: context.tr('返回'),
+                onTap: () => Navigator.pop(context),
+              ),
+              trailing: IconButton(
+                tooltip: context.tr('刷新'),
+                icon: Icon(Icons.refresh_rounded, color: p.titleBarText, size: 22),
+                onPressed: _load,
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
+              child: Row(
+                children: [
+                  filterPill(_TodoFilter.pending, '未完成', pendingCount),
+                  const SizedBox(width: 8),
+                  filterPill(_TodoFilter.completed, '已完成', doneCount),
+                  const SizedBox(width: 8),
+                  filterPill(_TodoFilter.all, '全部', _items.length),
+                ],
+              ),
+            ),
+            Expanded(
+              child: _loading
+                  ? Center(
+                      child: CircularProgressIndicator.adaptive(
+                        valueColor: AlwaysStoppedAnimation(accent),
+                      ),
+                    )
+                  : grouped.isEmpty
+                  ? Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.task_alt_rounded, size: 42, color: p.timeText),
+                          const SizedBox(height: 10),
+                          Text(
+                            context.tr(
+                              _filter == _TodoFilter.pending
+                                  ? '暂无未完成待办事项'
+                                  : '暂无待办事项（在便签中使用待办即可自动汇总）',
+                            ),
+                            style: TextStyle(color: p.quoteText, fontSize: 14.5),
+                          ),
+                        ],
+                      ),
+                    )
+                  : ListView(
+                      padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
+                      children: [
+                        for (final entry in grouped.entries)
+                          Container(
+                            margin: const EdgeInsets.only(bottom: 10),
+                            decoration: BoxDecoration(
+                              color: isDark ? const Color(0xFF222022) : const Color(0xFFFFFCF6),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: p.dividerDark, width: .7),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                InkWell(
+                                  borderRadius: const BorderRadius.vertical(
+                                    top: Radius.circular(10),
+                                  ),
+                                  onTap: () {
+                                    Navigator.pop(context);
+                                    widget.onOpenNote(entry.key);
+                                  },
+                                  child: Padding(
+                                    padding: const EdgeInsets.fromLTRB(14, 10, 10, 8),
+                                    child: Row(
+                                      children: [
+                                        Icon(
+                                          Icons.description_outlined,
+                                          size: 15,
+                                          color: accent,
+                                        ),
+                                        const SizedBox(width: 7),
+                                        Expanded(
+                                          child: Text(
+                                            entry.value.first.noteTitle,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 13.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: p.listTitle,
+                                            ),
+                                          ),
+                                        ),
+                                        Icon(
+                                          Icons.chevron_right_rounded,
+                                          size: 17,
+                                          color: p.timeText,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                Divider(height: 1, color: p.dividerDark),
+                                for (final todo in entry.value)
+                                  InkWell(
+                                    onTap: () => _toggle(todo),
+                                    child: Padding(
+                                      padding: EdgeInsets.fromLTRB(
+                                        14 + todo.indent * 18.0,
+                                        9,
+                                        14,
+                                        9,
+                                      ),
+                                      child: Row(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Padding(
+                                            padding: const EdgeInsets.only(top: 0),
+                                            child: Image(
+                                              image: SmartisanAssets.imageProvider(
+                                                todo.checked ? 'todo_checked' : 'todo_unchecked',
+                                                isDark: false,
+                                                scale: 3.0,
+                                              ),
+                                              width: 22,
+                                              height: 22,
+                                              color: !todo.checked && isDark
+                                                  ? const Color(0xFF7B7670)
+                                                  : null,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            child: Text(
+                                              todo.text,
+                                              style: TextStyle(
+                                                fontSize: 14.5,
+                                                height: 1.4,
+                                                color: todo.checked ? p.timeText : p.bodyText,
+                                                decoration: todo.checked
+                                                    ? TextDecoration.lineThrough
+                                                    : null,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

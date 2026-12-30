@@ -16,7 +16,9 @@ import '../ai_assistant/model_picker.dart';
 import '../ai_assistant/context_settings.dart';
 import '../../widgets/settings_controls.dart';
 import '../share_studio/share_sender.dart';
+import '../transfer/backup_snapshots_page.dart';
 import '../transfer/transfer_page.dart';
+import '../workspace/command_palette.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key, required this.controller});
@@ -169,9 +171,15 @@ class _SettingsPageState extends State<SettingsPage> {
                           ),
                           SettingsNavRow(
                             palette: p,
+                            title: '本机快照备份',
+                            status: c.autoBackupEnabled ? '自动' : '手动',
+                            onTap: () => _push(BackupSnapshotsPage(controller: c)),
+                          ),
+                          SettingsNavRow(
+                            palette: p,
                             title: 'AI 写作接口配置',
                             status: c.hasAiConfigured ? '已配置' : '未配置',
-                            showDivider: ScreenOrientation.available,
+                            showDivider: true,
                             onTap: () => _push(AiConfigPage(controller: c)),
                           ),
                           if (ScreenOrientation.available)
@@ -183,6 +191,13 @@ class _SettingsPageState extends State<SettingsPage> {
                                   : c.screenOrientation.label,
                               showDivider: false,
                               onTap: () => _chooseOrientation(isDark),
+                            )
+                          else
+                            SettingsNavRow(
+                              palette: p,
+                              title: '快捷键一览',
+                              showDivider: false,
+                              onTap: () => showShortcutsGuideSheet(ctx, p),
                             ),
                         ],
                       ),
@@ -1540,11 +1555,16 @@ class _AiConfigPageState extends State<AiConfigPage> {
     ('自定义兼容接口', '', '', 'open_ai_compatible'),
   ];
 
+  late String _editingProfileId;
   late String _kind;
   late String _address;
   late AiReasoning _reasoning;
+  late bool _webSearch;
   late ContextChoice _context;
   late final TextEditingController _baseCtrl, _keyCtrl, _modelCtrl;
+  bool _loadingProfile = false;
+  bool _isNewProfile = false;
+  String _previousModel = '';
   bool _saving = false;
   bool _fetching = false;
   bool get _busy => _saving || _fetching;
@@ -1558,19 +1578,33 @@ class _AiConfigPageState extends State<AiConfigPage> {
 
   List<AiReasoning> get _efforts => availableReasoning(_address, _kind, _modelCtrl.text);
 
+  void _loadProfileIntoForm(AiProfileModel ai, {bool isNew = false}) {
+    _loadingProfile = true;
+    _editingProfileId = ai.id;
+    _isNewProfile = isNew;
+    _kind = ai.kind;
+    _address = ai.baseUrl;
+    _reasoning = ai.reasoning;
+    _webSearch = ai.webSearch;
+    _context = ContextChoice.fromProfile(ai);
+    _previousModel = ai.chatModel;
+    _baseCtrl.text = ai.baseUrl;
+    _keyCtrl.text = ai.apiKey;
+    _modelCtrl.text = ai.chatModel;
+    if (!_efforts.contains(_reasoning)) _reasoning = AiReasoning.auto;
+    _loadingProfile = false;
+  }
+
   @override
   void initState() {
     super.initState();
     final ai = widget.controller.activeAiProfile;
-    _kind = ai.kind;
-    _address = ai.baseUrl;
-    _reasoning = ai.reasoning;
-    _context = ContextChoice.fromProfile(ai);
-    _baseCtrl = TextEditingController(text: ai.baseUrl);
-    _keyCtrl = TextEditingController(text: ai.apiKey);
-    _modelCtrl = TextEditingController(text: ai.chatModel);
-    if (!_efforts.contains(_reasoning)) _reasoning = AiReasoning.auto;
+    _baseCtrl = TextEditingController();
+    _keyCtrl = TextEditingController();
+    _modelCtrl = TextEditingController();
+    _loadProfileIntoForm(ai);
     _baseCtrl.addListener(() {
+      if (_loadingProfile) return;
       final next = _baseCtrl.text.trim();
       if (_address == next) return;
       _address = next;
@@ -1578,16 +1612,16 @@ class _AiConfigPageState extends State<AiConfigPage> {
       _keyCtrl.clear();
       setState(() => _reasoning = AiReasoning.auto);
     });
-    var previousModel = ai.chatModel;
-    _modelCtrl.addListener(
-      () => setState(() {
-        if (previousModel != _modelCtrl.text.trim()) {
-          previousModel = _modelCtrl.text.trim();
+    _modelCtrl.addListener(() {
+      if (_loadingProfile) return;
+      setState(() {
+        if (_previousModel != _modelCtrl.text.trim()) {
+          _previousModel = _modelCtrl.text.trim();
           _context = _context.withModel(0);
         }
         if (!_efforts.contains(_reasoning)) _reasoning = AiReasoning.auto;
-      }),
-    );
+      });
+    });
   }
 
   @override
@@ -1596,6 +1630,56 @@ class _AiConfigPageState extends State<AiConfigPage> {
     _keyCtrl.dispose();
     _modelCtrl.dispose();
     super.dispose();
+  }
+
+  void _startNewProfile() {
+    HapticFeedback.selectionClick();
+    final nextId = 'profile_${DateTime.now().millisecondsSinceEpoch}';
+    setState(() {
+      _loadProfileIntoForm(
+        AiProfileModel(
+          id: nextId,
+          name: 'DeepSeek',
+          kind: 'open_ai_compatible',
+          baseUrl: 'https://api.deepseek.com/v1',
+          apiKey: '',
+          chatModel: 'deepseek-v4-flash',
+          embeddingModel: '',
+          temperature: 0.7,
+          maxTokens: 2048,
+        ),
+        isNew: true,
+      );
+    });
+  }
+
+  Future<void> _deleteCurrentProfile() async {
+    final c = widget.controller;
+    if (c.aiProfiles.length <= 1 || _busy) return;
+    final p = c.paletteFor(context);
+    final ok = await showSmartisanDialog(
+      context: context,
+      isDark: p.isDark,
+      title: '删除此 AI 方案？',
+      message: '将移除该方案及其保存的密钥，不影响其他方案与便签。',
+      confirmText: '删除',
+      destructive: true,
+    );
+    if (ok != true || !mounted) return;
+    final remaining = c.aiProfiles.where((e) => e.id != _editingProfileId).toList();
+    if (remaining.isEmpty) return;
+    setState(() => _saving = true);
+    try {
+      await c.saveAiProfiles(remaining, remaining.first.id);
+      if (mounted) {
+        setState(() => _loadProfileIntoForm(c.activeAiProfile));
+        showSmartisanToast(context, '已删除该 AI 方案');
+      }
+    } catch (_) {
+      if (mounted) showSmartisanToast(context, '删除失败，请重试');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   AiProfileModel? _profile({bool fetching = false}) {
@@ -1618,18 +1702,22 @@ class _AiConfigPageState extends State<AiConfigPage> {
       showSmartisanToast(context, '请填写模型名称或拉取模型');
       return null;
     }
-    final current = widget.controller.activeAiProfile;
+    final existing = widget.controller.aiProfiles
+        .where((e) => e.id == _editingProfileId)
+        .firstOrNull ??
+        widget.controller.activeAiProfile;
     return AiProfileModel(
-      id: current.id,
+      id: _editingProfileId,
       name: _name,
       kind: _kind,
       baseUrl: url.toString(),
       apiKey: _keyCtrl.text.trim(),
       chatModel: _modelCtrl.text.trim(),
-      embeddingModel: current.embeddingModel,
-      temperature: current.temperature,
-      maxTokens: current.maxTokens,
+      embeddingModel: existing.embeddingModel,
+      temperature: existing.temperature,
+      maxTokens: existing.maxTokens,
       reasoning: _reasoning,
+      webSearch: _webSearch,
       contextRounds: _context.rounds,
       contextTokens: _context.tokens,
       modelWindow: _context.limit,
@@ -1645,7 +1733,10 @@ class _AiConfigPageState extends State<AiConfigPage> {
     setState(() => _saving = true);
     try {
       await c.saveAiProfiles([prof, ...c.aiProfiles.where((p) => p.id != prof.id)], prof.id);
-      if (mounted) showSmartisanToast(context, c.hasAiConfigured ? '配置已保存' : '密钥已清空，AI 已停用');
+      if (mounted) {
+        setState(() => _isNewProfile = false);
+        showSmartisanToast(context, c.hasAiConfigured ? '配置已保存' : '密钥已清空，AI 已停用');
+      }
     } catch (_) {
       if (mounted) showSmartisanToast(context, '保存失败，请检查系统凭据存储权限');
     } finally {
@@ -1723,7 +1814,76 @@ class _AiConfigPageState extends State<AiConfigPage> {
                       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
                       padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
                       children: [
-                        caption('服务商预设'),
+                        if (c.aiProfiles.length > 1 || _isNewProfile) ...[
+                          caption('已保存方案（点击切换，不丢失密钥）'),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              for (final saved in c.aiProfiles)
+                                SmartisanOptionPill(
+                                  label: '${saved.name} · ${saved.chatModel}',
+                                  selected: !_isNewProfile && _editingProfileId == saved.id,
+                                  isDark: dark,
+                                  onTap: () {
+                                    HapticFeedback.selectionClick();
+                                    setState(() => _loadProfileIntoForm(saved));
+                                  },
+                                ),
+                              if (_isNewProfile)
+                                SmartisanOptionPill(
+                                  label: '新方案（未保存）',
+                                  selected: true,
+                                  isDark: dark,
+                                  onTap: () {},
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                        ],
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(6, 12, 6, 10),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  context.tr('服务商预设'),
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    height: 1.45,
+                                    color: dark ? const Color(0xFFAAAAAA) : const Color(0xFF666666),
+                                  ),
+                                ),
+                              ),
+                              if (c.aiProfiles.length > 1 && !_isNewProfile)
+                                Padding(
+                                  padding: const EdgeInsets.only(right: 12),
+                                  child: GestureDetector(
+                                    onTap: _deleteCurrentProfile,
+                                    child: Text(
+                                      context.tr('删除当前方案'),
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        color: p.warningRed,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              GestureDetector(
+                                onTap: _startNewProfile,
+                                child: Text(
+                                  '+ ${context.tr("新建方案")}',
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    color: p.actionBlue,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                         Wrap(
                           spacing: 8,
                           runSpacing: 8,
@@ -1789,6 +1949,36 @@ class _AiConfigPageState extends State<AiConfigPage> {
                           onChanged: (choice) => setState(() => _context = choice),
                         ),
                         caption('自动压缩会额外调用模型总结早期对话，可能产生费用。'),
+                        SmartisanSettingsGroup(
+                          isDark: dark,
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 4),
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(minHeight: 46),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        context.tr('联网搜索'),
+                                        style: TextStyle(
+                                          fontSize: SmartisanMetrics.settingItemTextSize,
+                                          color: dark ? p.listTitle : const Color(0xCC000000),
+                                        ),
+                                      ),
+                                    ),
+                                    SmartisanSwitch(
+                                      isDark: dark,
+                                      value: _webSearch,
+                                      onChanged: (v) => setState(() => _webSearch = v),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        caption('优先使用服务商官方联网搜索能力（OpenAI、DeepSeek、Claude、Gemini 等），其余接口自动结合实时网页检索补充参考来源。'),
                         caption(
                           '列表对话仅引用你勾选的便签。编辑器优先使用选中文字，未选中时使用当前正文。私密便签不参与，拉取模型不会发送正文。更改地址会清空密钥，本机服务可留空。',
                         ),

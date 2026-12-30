@@ -18,6 +18,9 @@ class FolderPopoverPanel extends StatefulWidget {
     required this.onCreateFolder,
     required this.onRenameFolder,
     required this.onDeleteFolders,
+    this.onOpenTodos,
+    this.onOpenCalendar,
+    this.onOpenTags,
   });
 
   final AppController controller;
@@ -27,6 +30,9 @@ class FolderPopoverPanel extends StatefulWidget {
   final VoidCallback onCreateFolder;
   final ValueChanged<FolderModel> onRenameFolder;
   final ValueChanged<List<FolderModel>> onDeleteFolders;
+  final VoidCallback? onOpenTodos;
+  final VoidCallback? onOpenCalendar;
+  final VoidCallback? onOpenTags;
 
   @override
   State<FolderPopoverPanel> createState() => _FolderPopoverPanelState();
@@ -62,7 +68,7 @@ class _FolderPopoverPanelState extends State<FolderPopoverPanel> {
     final progress = widget.animation.drive(CurveTween(curve: Curves.easeOut));
     return LayoutBuilder(
       builder: (context, constraints) {
-        final available = (constraints.maxHeight - top - 10).clamp(0.0, 314.0);
+        final available = (constraints.maxHeight - top - 10).clamp(0.0, 368.0);
         return Stack(
           children: [
             FadeTransition(
@@ -251,6 +257,82 @@ class _FolderPopoverPanelState extends State<FolderPopoverPanel> {
             ],
           ),
         ),
+        if (!_editMode)
+          Container(
+            padding: const EdgeInsets.fromLTRB(8, 5, 8, 5),
+            decoration: BoxDecoration(
+              border: Border(
+                top: BorderSide(
+                  color: isDark ? const Color(0xFF333133) : const Color(0xFFE7E2D8),
+                  width: .6,
+                ),
+                bottom: BorderSide(
+                  color: isDark ? const Color(0xFF333133) : const Color(0xFFE7E2D8),
+                  width: .6,
+                ),
+              ),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceAround,
+              children: [
+                _SmartViewChip(
+                  isDark: isDark,
+                  icon: Icons.task_alt_rounded,
+                  label: '待办',
+                  active: c.scopeKind == ActiveScopeKind.todos,
+                  onTap: () {
+                    widget.onClose();
+                    if (widget.onOpenTodos != null) {
+                      widget.onOpenTodos!();
+                    } else {
+                      c.selectScope(ActiveScopeKind.todos);
+                    }
+                  },
+                ),
+                _SmartViewChip(
+                  isDark: isDark,
+                  icon: Icons.tag_rounded,
+                  label: '标签',
+                  active: c.scopeKind == ActiveScopeKind.tag,
+                  onTap: () {
+                    widget.onClose();
+                    widget.onOpenTags?.call();
+                  },
+                ),
+                _SmartViewChip(
+                  isDark: isDark,
+                  icon: Icons.image_outlined,
+                  label: '带图',
+                  active: c.scopeKind == ActiveScopeKind.images,
+                  onTap: () {
+                    widget.onClose();
+                    c.selectScope(ActiveScopeKind.images);
+                  },
+                ),
+                _SmartViewChip(
+                  isDark: isDark,
+                  icon: Icons.wb_sunny_outlined,
+                  label: '今日',
+                  active: c.scopeKind == ActiveScopeKind.today,
+                  onTap: () {
+                    widget.onClose();
+                    c.selectScope(ActiveScopeKind.today);
+                  },
+                ),
+                if (widget.onOpenCalendar != null)
+                  _SmartViewChip(
+                    isDark: isDark,
+                    icon: Icons.calendar_month_outlined,
+                    label: '日历',
+                    active: false,
+                    onTap: () {
+                      widget.onClose();
+                      widget.onOpenCalendar!();
+                    },
+                  ),
+              ],
+            ),
+          ),
         Container(
           height: 44,
           padding: const EdgeInsets.symmetric(horizontal: 2),
@@ -311,6 +393,59 @@ class _FolderPopoverPanelState extends State<FolderPopoverPanel> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _SmartViewChip extends StatelessWidget {
+  const _SmartViewChip({
+    required this.isDark,
+    required this.icon,
+    required this.label,
+    required this.active,
+    required this.onTap,
+  });
+
+  final bool isDark;
+  final IconData icon;
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = isDark ? const Color(0xFFD1AF85) : const Color(0xFF6B4C35);
+    final fg = active ? accent : (isDark ? const Color(0xFFB5B5B5) : const Color(0xFF6A5B4E));
+    return InkWell(
+      borderRadius: BorderRadius.circular(7),
+      onTap: () {
+        HapticFeedback.selectionClick();
+        onTap();
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+        decoration: active
+            ? BoxDecoration(
+                color: accent.withValues(alpha: isDark ? .18 : .12),
+                borderRadius: BorderRadius.circular(7),
+              )
+            : null,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 15, color: fg),
+            const SizedBox(height: 1.5),
+            Text(
+              context.tr(label),
+              style: TextStyle(
+                fontSize: 10,
+                color: fg,
+                fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

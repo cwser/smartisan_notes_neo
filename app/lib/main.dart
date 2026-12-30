@@ -7,11 +7,18 @@ import 'animations/smartisan_transitions.dart';
 
 import 'features/ai_assistant/ai_dialogue.dart';
 import 'features/ai_assistant/ai_sources.dart';
+import 'features/editor/editor_overlays.dart';
 import 'features/editor/note_editor_page.dart';
 import 'features/folders/folder_name_dialog.dart';
 import 'features/folders/folder_popover.dart';
 import 'features/notes_list/notes_list_page.dart';
 import 'features/settings/settings_page.dart';
+import 'features/views/calendar_view_page.dart';
+import 'features/views/tags_sheet.dart';
+import 'features/views/todos_hub_page.dart';
+import 'features/workspace/command_palette.dart';
+import 'features/workspace/quick_capture_overlay.dart';
+import 'features/workspace/sticky_note_overlay.dart';
 import 'models/models.dart';
 import 'state/app_controller.dart';
 import 'theme/smartisan_assets.dart';
@@ -233,6 +240,10 @@ class _WorkspaceShellState extends State<WorkspaceShell> with TickerProviderStat
   bool _folderPopoverOpen = false;
   bool? _previousWide;
   final _editorKey = GlobalKey();
+  final FocusNode _listSearchFocus = FocusNode();
+  bool _sidebarCollapsed = false;
+  NoteDetailModel? _stickyNote;
+  String? _initialEditorSearchQuery;
 
   @override
   void initState() {
@@ -254,10 +265,16 @@ class _WorkspaceShellState extends State<WorkspaceShell> with TickerProviderStat
     _detailTransitCtrl.dispose();
     _popoverAnim.dispose();
     _editorHandle.dispose();
+    _listSearchFocus.dispose();
     super.dispose();
   }
 
-  void _openNoteMobile(String noteId, {bool isNewNote = false, NoteDetailModel? preloadedNote}) {
+  void _openNoteMobile(
+    String noteId, {
+    bool isNewNote = false,
+    NoteDetailModel? preloadedNote,
+    String? searchQuery,
+  }) {
     final switching = _detailOpen;
     FocusScope.of(context).unfocus();
     widget.controller.selectedNoteIdNotifier.value = noteId;
@@ -272,6 +289,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> with TickerProviderStat
           ? Future.value(preloadedNote)
           : widget.controller.core.getNote(noteId);
       _activeDetailIsNew = isNewNote;
+      _initialEditorSearchQuery = searchQuery;
       _deletingDetail = false;
       _detailOpen = true;
     });
@@ -389,18 +407,249 @@ class _WorkspaceShellState extends State<WorkspaceShell> with TickerProviderStat
     }
   }
 
-  Future<void> _switchNote(String id, {bool wide = true}) async {
-    if (_creatingNote ||
-        _closingDetail ||
-        id == (wide ? widget.controller.selectedNoteIdNotifier.value : _activeDetailNoteId)) {
-      return;
-    }
-    if (!await _editorHandle.prepareClose() || !mounted) return;
+  Future<void> _switchNote(String id, {bool wide = true, String? searchQuery}) async {
+    if (_creatingNote || _closingDetail) return;
+    final same = id == (wide ? widget.controller.selectedNoteIdNotifier.value : _activeDetailNoteId);
+    if (same && searchQuery == null) return;
+    if (!same && (!await _editorHandle.prepareClose() || !mounted)) return;
     if (wide) {
+      setState(() => _initialEditorSearchQuery = searchQuery);
       widget.controller.selectedNoteIdNotifier.value = id;
     } else {
-      _openNoteMobile(id);
+      _openNoteMobile(id, searchQuery: searchQuery);
     }
+  }
+
+  Future<void> _openTodosHub() async {
+    final wide = _previousWide == true;
+    if (wide && !await _editorHandle.prepareClose()) return;
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      SmartisanPaperRoute<void>(
+        builder: (_) => TodosHubPage(
+          controller: widget.controller,
+          onOpenNote: (id) => _switchNote(id, wide: _previousWide == true),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openCalendarView() async {
+    final wide = _previousWide == true;
+    if (wide && !await _editorHandle.prepareClose()) return;
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      SmartisanPaperRoute<void>(
+        builder: (_) => CalendarViewPage(
+          controller: widget.controller,
+          onOpenNote: (id) => _switchNote(id, wide: _previousWide == true),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openTemplatesFlow() async {
+    final c = widget.controller;
+    final p = c.paletteFor(context);
+    final tpl = await showNoteTemplatesSheet(context, c, p);
+    if (tpl == null || !mounted) return;
+    if ((_previousWide == true || _detailOpen) && !await _editorHandle.prepareClose()) return;
+    if (!mounted) return;
+    final created = await c.createNewNote(initialContent: tpl.content);
+    await c.core.setSetting('editor.format.${created.id}', tpl.mode.name);
+    if (!mounted) return;
+    if (_previousWide == true) {
+      c.selectedNoteIdNotifier.value = created.id;
+    } else {
+      _openNoteMobile(created.id, preloadedNote: created);
+    }
+  }
+
+  Future<void> _openDailyNoteFlow() async {
+    final c = widget.controller;
+    if ((_previousWide == true || _detailOpen) && !await _editorHandle.prepareClose()) return;
+    if (!mounted) return;
+    final note = await openOrCreateDailyNote(c);
+    if (!mounted) return;
+    if (_previousWide == true) {
+      c.selectedNoteIdNotifier.value = note.id;
+    } else {
+      _openNoteMobile(note.id, preloadedNote: note);
+    }
+  }
+
+  Future<void> _openQuickCapture() async {
+    final c = widget.controller;
+    final p = c.paletteFor(context);
+    final created = await showQuickCaptureDialog(context, controller: c, palette: p);
+    if (created != null && mounted) {
+      showSmartisanToast(context, '已存入新便签');
+    }
+  }
+
+  Future<void> _openCommandPalette() async {
+    final c = widget.controller;
+    final p = c.paletteFor(context);
+    final isWide = _previousWide == true;
+    await showCommandPalette(
+      context,
+      controller: c,
+      palette: p,
+      onOpenNote: (id) => _switchNote(id, wide: isWide),
+      commands: [
+        PaletteCommand(
+          id: 'new',
+          title: '新建便签',
+          subtitle: '创建一篇空白便签',
+          icon: Icons.note_add_outlined,
+          keywords: 'new create xj 新建',
+          shortcut: '⌘N',
+          onRun: () => _createAndOpen(isWide: isWide),
+        ),
+        PaletteCommand(
+          id: 'capture',
+          title: '快速捕获灵感',
+          subtitle: '浮窗快速记一条便签，不离开当前页面',
+          icon: Icons.bolt_rounded,
+          keywords: 'quick capture inbox ks 快速 捕获',
+          shortcut: '⌘⇧N',
+          onRun: _openQuickCapture,
+        ),
+        PaletteCommand(
+          id: 'daily',
+          title: '今日日记',
+          subtitle: '打开或自动创建今天的日记便签',
+          icon: Icons.edit_calendar_rounded,
+          keywords: 'daily today journal rj 今日 日记',
+          shortcut: '⌘D',
+          onRun: _openDailyNoteFlow,
+        ),
+        PaletteCommand(
+          id: 'template',
+          title: '从模板新建便签',
+          subtitle: '会议纪要、读书笔记、清单、大纲及自定义模板',
+          icon: Icons.auto_stories_outlined,
+          keywords: 'template mb 模板',
+          onRun: _openTemplatesFlow,
+        ),
+        PaletteCommand(
+          id: 'todos',
+          title: '全部待办中心',
+          subtitle: '跨便签集中管理并勾选所有待办任务',
+          icon: Icons.task_alt_rounded,
+          keywords: 'todo task checklist db 待办',
+          onRun: _openTodosHub,
+        ),
+        PaletteCommand(
+          id: 'calendar',
+          title: '日历与时间轴',
+          subtitle: '按日期回看记录轨迹或补记日记',
+          icon: Icons.calendar_month_outlined,
+          keywords: 'calendar timeline rl 日历 时间轴',
+          onRun: _openCalendarView,
+        ),
+        PaletteCommand(
+          id: 'tags',
+          title: '按标签筛选便签',
+          subtitle: '浏览全部 #标签 并一键筛选',
+          icon: Icons.tag_rounded,
+          keywords: 'tag label bq 标签',
+          onRun: () async {
+            final tag = await showTagsBrowserSheet(context, c, p);
+            if (tag != null && mounted) await c.selectScope(ActiveScopeKind.tag, tag: tag);
+          },
+        ),
+        PaletteCommand(
+          id: 'ai',
+          title: 'AI 对话',
+          subtitle: '支持深度思考、联网搜索与引用便签提问',
+          icon: Icons.auto_awesome_outlined,
+          keywords: 'ai chat dh 对话',
+          onRun: _openDialogue,
+        ),
+        PaletteCommand(
+          id: 'find',
+          title: '页内查找与替换',
+          subtitle: '在当前便签正文中查找并替换文字',
+          icon: Icons.find_replace_rounded,
+          keywords: 'find replace cz 查找 替换',
+          shortcut: '⌘F',
+          onRun: _editorHandle.toggleFind,
+        ),
+        PaletteCommand(
+          id: 'toc',
+          title: '查看文档目录',
+          subtitle: '按 H1–H3 标题快速跳转章节',
+          icon: Icons.toc_rounded,
+          keywords: 'toc outline ml 目录',
+          onRun: _editorHandle.openToc,
+        ),
+        PaletteCommand(
+          id: 'focus',
+          title: '切换专注写作模式',
+          subtitle: '收起干扰并展示实时阅读时长统计',
+          icon: Icons.center_focus_strong_outlined,
+          keywords: 'focus typewriter zz 专注',
+          shortcut: '⌘⇧↵',
+          onRun: _editorHandle.toggleFocusMode,
+        ),
+        PaletteCommand(
+          id: 'sync',
+          title: '立即同步 WebDAV',
+          subtitle: '手动触发一次多端云同步',
+          icon: Icons.sync_rounded,
+          keywords: 'sync webdav tb 同步',
+          shortcut: '⌘⇧S',
+          onRun: () => c.triggerSync(),
+        ),
+        PaletteCommand(
+          id: 'batch',
+          title: '批量管理便签',
+          subtitle: '多选便签以批量移动、置顶、标星、合并或删除',
+          icon: Icons.checklist_rtl_rounded,
+          keywords: 'batch select multi pl 批量 多选 合并',
+          onRun: () => c.batchSelectNotifier.value = !c.batchSelectNotifier.value,
+        ),
+        PaletteCommand(
+          id: 'density',
+          title: '切换列表视图密度',
+          subtitle: '在经典双行、紧凑单行、网格卡片间切换',
+          icon: Icons.view_agenda_outlined,
+          keywords: 'density compact grid md 密度 网格 紧凑',
+          onRun: () async {
+            final next = await c.cycleListDensity();
+            if (mounted) showSmartisanToast(context, '已切换为${next.label}');
+          },
+        ),
+        PaletteCommand(
+          id: 'theme',
+          title: '切换浅色 / 深色主题',
+          subtitle: '立即在浅色信纸与深色模式间切换',
+          icon: Icons.brightness_6_outlined,
+          keywords: 'theme dark light zt 主题 深色 浅色',
+          onRun: () => c.setThemePreference(
+            p.isDark ? AppThemePreference.light : AppThemePreference.dark,
+          ),
+        ),
+        PaletteCommand(
+          id: 'shortcuts',
+          title: '查看快捷键一览',
+          subtitle: '查看全部桌面快捷键与效率操作',
+          icon: Icons.keyboard_outlined,
+          keywords: 'shortcut keymap kjj 快捷键',
+          onRun: () => showShortcutsGuideSheet(context, p),
+        ),
+        PaletteCommand(
+          id: 'settings',
+          title: '打开设置',
+          subtitle: '外观、同步、AI 配置与备份快照',
+          icon: Icons.settings_outlined,
+          keywords: 'settings sz 设置',
+          shortcut: '⌘,',
+          onRun: _openSettings,
+        ),
+      ],
+    );
   }
 
   Future<void> _openDialogue() async {
@@ -425,6 +674,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> with TickerProviderStat
           source: '',
           references: docs,
           onEdited: _editorHandle.reloadIfSelected,
+          onOpenNote: (id) => _switchNote(id, wide: _previousWide == true),
           applyLabel: '存为新便签',
           isSelection: false,
           canSend: () async {
@@ -538,6 +788,59 @@ class _WorkspaceShellState extends State<WorkspaceShell> with TickerProviderStat
             _createAndOpen(isWide: isWide),
         const SingleActivator(LogicalKeyboardKey.keyN, control: true): () =>
             _createAndOpen(isWide: isWide),
+        const SingleActivator(LogicalKeyboardKey.keyN, meta: true, shift: true): _openQuickCapture,
+        const SingleActivator(LogicalKeyboardKey.keyN, control: true, shift: true):
+            _openQuickCapture,
+        const SingleActivator(LogicalKeyboardKey.keyK, meta: true): _openCommandPalette,
+        const SingleActivator(LogicalKeyboardKey.keyK, control: true): _openCommandPalette,
+        const SingleActivator(LogicalKeyboardKey.keyD, meta: true): _openDailyNoteFlow,
+        const SingleActivator(LogicalKeyboardKey.keyD, control: true): _openDailyNoteFlow,
+        const SingleActivator(LogicalKeyboardKey.keyF, meta: true): _editorHandle.toggleFind,
+        const SingleActivator(LogicalKeyboardKey.keyF, control: true): _editorHandle.toggleFind,
+        const SingleActivator(LogicalKeyboardKey.keyF, meta: true, shift: true): () {
+          if (_sidebarCollapsed) setState(() => _sidebarCollapsed = false);
+          _listSearchFocus.requestFocus();
+        },
+        const SingleActivator(LogicalKeyboardKey.keyF, control: true, shift: true): () {
+          if (_sidebarCollapsed) setState(() => _sidebarCollapsed = false);
+          _listSearchFocus.requestFocus();
+        },
+        const SingleActivator(LogicalKeyboardKey.keyP, meta: true): _editorHandle.togglePreview,
+        const SingleActivator(LogicalKeyboardKey.keyP, control: true): _editorHandle.togglePreview,
+        const SingleActivator(LogicalKeyboardKey.enter, meta: true, shift: true):
+            _editorHandle.toggleFocusMode,
+        const SingleActivator(LogicalKeyboardKey.enter, control: true, shift: true):
+            _editorHandle.toggleFocusMode,
+        const SingleActivator(LogicalKeyboardKey.keyS, meta: true, shift: true): () =>
+            widget.controller.triggerSync(),
+        const SingleActivator(LogicalKeyboardKey.keyS, control: true, shift: true): () =>
+            widget.controller.triggerSync(),
+        const SingleActivator(LogicalKeyboardKey.comma, meta: true): _openSettings,
+        const SingleActivator(LogicalKeyboardKey.comma, control: true): _openSettings,
+        const SingleActivator(LogicalKeyboardKey.keyB, meta: true): () =>
+            _editorHandle.applyFormatShortcut('bold'),
+        const SingleActivator(LogicalKeyboardKey.keyB, control: true): () =>
+            _editorHandle.applyFormatShortcut('bold'),
+        const SingleActivator(LogicalKeyboardKey.keyI, meta: true): () =>
+            _editorHandle.applyFormatShortcut('italic'),
+        const SingleActivator(LogicalKeyboardKey.keyI, control: true): () =>
+            _editorHandle.applyFormatShortcut('italic'),
+        const SingleActivator(LogicalKeyboardKey.keyE, meta: true): () =>
+            _editorHandle.applyFormatShortcut('code'),
+        const SingleActivator(LogicalKeyboardKey.keyE, control: true): () =>
+            _editorHandle.applyFormatShortcut('code'),
+        const SingleActivator(LogicalKeyboardKey.digit1, meta: true): () =>
+            _editorHandle.applyFormatShortcut('h1'),
+        const SingleActivator(LogicalKeyboardKey.digit1, control: true): () =>
+            _editorHandle.applyFormatShortcut('h1'),
+        const SingleActivator(LogicalKeyboardKey.digit2, meta: true): () =>
+            _editorHandle.applyFormatShortcut('h2'),
+        const SingleActivator(LogicalKeyboardKey.digit2, control: true): () =>
+            _editorHandle.applyFormatShortcut('h2'),
+        const SingleActivator(LogicalKeyboardKey.digit3, meta: true): () =>
+            _editorHandle.applyFormatShortcut('h3'),
+        const SingleActivator(LogicalKeyboardKey.digit3, control: true): () =>
+            _editorHandle.applyFormatShortcut('h3'),
       },
       child: Focus(
         autofocus: true,
@@ -578,9 +881,15 @@ class _WorkspaceShellState extends State<WorkspaceShell> with TickerProviderStat
                           controller: c,
                           palette: p,
                           externalTitleBar: true,
+                          searchFocusNode: _listSearchFocus,
                           onOpenNote: (NoteSummaryModel n) => _openNoteMobile(n.id),
+                          onOpenNoteFromSearch: (n, q) =>
+                              _openNoteMobile(n.id, searchQuery: q),
                           onCreateNote: () => _createAndOpen(isWide: false),
                           onOpenSettings: _openSettings,
+                          onOpenTodos: _openTodosHub,
+                          onOpenCalendar: _openCalendarView,
+                          onOpenTemplates: _openTemplatesFlow,
                         );
                         final editor = _activeDetailNoteId == null
                             ? null
@@ -592,6 +901,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> with TickerProviderStat
                                 pageEntrance: _detailTransitCtrl,
                                 externalTitleBar: true,
                                 isNewNote: _activeDetailIsNew,
+                                initialSearchQuery: _initialEditorSearchQuery,
                                 handle: _editorHandle,
                                 onRequestClose: () =>
                                     _closeNoteMobile(afterDelete: _deletingDetail),
@@ -662,6 +972,14 @@ class _WorkspaceShellState extends State<WorkspaceShell> with TickerProviderStat
                 onCreateFolder: () => showFolderNameDialog(context, c),
                 onRenameFolder: (folder) => showFolderNameDialog(context, c, folder: folder),
                 onDeleteFolders: _confirmDeleteFolders,
+                onOpenTodos: _openTodosHub,
+                onOpenCalendar: _openCalendarView,
+                onOpenTags: () async {
+                  final tag = await showTagsBrowserSheet(context, c, p);
+                  if (tag != null && mounted) {
+                    await c.selectScope(ActiveScopeKind.tag, tag: tag);
+                  }
+                },
               ),
           ],
         ),
@@ -852,43 +1170,99 @@ class _WorkspaceShellState extends State<WorkspaceShell> with TickerProviderStat
   Widget _buildDesktopSplit(SmartisanPalette p) {
     final c = widget.controller;
     return Scaffold(
-      body: Row(
+      body: Stack(
         children: [
-          SizedBox(
-            width: 360,
-            child: NotesListView(
-              controller: c,
+          Row(
+            children: [
+              if (!_sidebarCollapsed) ...[
+                SizedBox(
+                  width: c.splitPaneWidth,
+                  child: NotesListView(
+                    controller: c,
+                    palette: p,
+                    isSplitPane: true,
+                    searchFocusNode: _listSearchFocus,
+                    onOpenDialogue: _openDialogue,
+                    onBeforeChange: _editorHandle.prepareClose,
+                    onOpenNote: (NoteSummaryModel n) => _switchNote(n.id),
+                    onOpenNoteFromSearch: (n, q) => _switchNote(n.id, searchQuery: q),
+                    onCreateNote: () => _createAndOpen(isWide: true),
+                    onOpenSettings: _openSettings,
+                    onOpenTodos: _openTodosHub,
+                    onOpenCalendar: _openCalendarView,
+                    onOpenTemplates: _openTemplatesFlow,
+                  ),
+                ),
+                MouseRegion(
+                  cursor: SystemMouseCursors.resizeColumn,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onHorizontalDragUpdate: (details) {
+                      setState(() {
+                        c.setSplitPaneWidth(c.splitPaneWidth + details.delta.dx);
+                      });
+                    },
+                    onHorizontalDragEnd: (_) => c.setSplitPaneWidth(c.splitPaneWidth, persist: true),
+                    child: SizedBox(
+                      width: 5,
+                      child: Center(child: VerticalDivider(width: 1, color: p.dividerDark)),
+                    ),
+                  ),
+                ),
+              ],
+              Expanded(
+                child: ValueListenableBuilder<String?>(
+                  valueListenable: c.selectedNoteIdNotifier,
+                  builder: (ctx, noteId, _) {
+                    if (noteId == null) {
+                      return Center(
+                        child: Text(
+                          context.tr('选择或新建一篇便签'),
+                          style: TextStyle(color: p.timeText),
+                        ),
+                      );
+                    }
+                    return NoteEditorPage(
+                      key: _editorKey,
+                      controller: c,
+                      noteId: noteId,
+                      embedded: true,
+                      handle: _editorHandle,
+                      isNewNote: c.newNoteId == noteId,
+                      initialSearchQuery: _initialEditorSearchQuery,
+                      sidebarCollapsed: _sidebarCollapsed,
+                      onToggleSidebar: () => setState(() => _sidebarCollapsed = !_sidebarCollapsed),
+                      onPinStickyNote: (detail) => setState(() => _stickyNote = detail),
+                      onOpenLinkedNote: _switchNote,
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+          if (_sidebarCollapsed)
+            Positioned(
+              left: 10,
+              top: 6,
+              child: Tooltip(
+                message: context.tr('展开左侧便签列表'),
+                child: IconButton(
+                  icon: Icon(Icons.view_sidebar_outlined, size: 20, color: p.titleBarText),
+                  onPressed: () => setState(() => _sidebarCollapsed = false),
+                ),
+              ),
+            ),
+          if (_stickyNote != null)
+            StickyNoteFloatingCard(
+              note: _stickyNote!,
               palette: p,
-              isSplitPane: true,
-              onOpenDialogue: _openDialogue,
-              onBeforeChange: _editorHandle.prepareClose,
-              onOpenNote: (NoteSummaryModel n) => _switchNote(n.id),
-              onCreateNote: () => _createAndOpen(isWide: true),
-              onOpenSettings: _openSettings,
-            ),
-          ),
-          VerticalDivider(width: 1, color: p.dividerDark),
-          Expanded(
-            child: ValueListenableBuilder<String?>(
-              valueListenable: c.selectedNoteIdNotifier,
-              builder: (ctx, noteId, _) {
-                if (noteId == null) {
-                  return Center(
-                    child: Text(context.tr('选择或新建一篇便签'), style: TextStyle(color: p.timeText)),
-                  );
-                }
-                return NoteEditorPage(
-                  key: _editorKey,
-                  controller: c,
-                  noteId: noteId,
-                  embedded: true,
-                  handle: _editorHandle,
-                  isNewNote: c.newNoteId == noteId,
-                  onOpenLinkedNote: _switchNote,
-                );
+              onJumpToNote: () {
+                final targetId = _stickyNote!.id;
+                setState(() => _stickyNote = null);
+                _switchNote(targetId, wide: true);
               },
+              onClose: () => setState(() => _stickyNote = null),
             ),
-          ),
         ],
       ),
     );

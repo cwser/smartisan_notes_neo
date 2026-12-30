@@ -4,6 +4,8 @@
 <dict>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>连接你指定的局域网 NAS 或 WebDAV 服务器以同步便签。</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>用于便签语音速记录音与 AI 语音转文字。</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleExecutable</key>

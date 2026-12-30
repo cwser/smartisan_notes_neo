@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:smartisan_notes_neo/bridge/rust_bridge.dart';
 import 'package:smartisan_notes_neo/features/ai_assistant/ai_conversation.dart';
 import 'package:smartisan_notes_neo/features/ai_assistant/chat_controls.dart';
+import 'package:smartisan_notes_neo/features/ai_assistant/context_settings.dart';
 import 'package:smartisan_notes_neo/features/settings/settings_page.dart';
 import 'package:smartisan_notes_neo/models/models.dart';
 import 'package:smartisan_notes_neo/state/app_controller.dart';
@@ -106,7 +107,9 @@ void main() {
     final rect = tester.getRect(title);
     double position() => tester.getTopLeft(find.text('对话信息')).dy;
     final start = position();
-    await tester.tap(find.byType(SmartisanSwitch));
+    await tester.tap(
+      find.descendant(of: find.byType(ContextSettings), matching: find.byType(SmartisanSwitch)),
+    );
     await tester.pumpAndSettle();
     expect(position(), start);
     await tester.tap(find.byTooltip('减少轮次'));

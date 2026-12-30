@@ -5,10 +5,14 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use anyhow::{Context, Result, anyhow};
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
-use core_ai::{AiChatMessage, AiProfile, AiWriteAction, stream_ai_write, stream_chat};
+use core_ai::{
+    AiChatMessage, AiProfile, AiStreamChunk, AiWriteAction, ReasoningEffort, cosine_similarity,
+    download_remote_image, embed_texts, fetch_page_title, ocr_image, stream_ai_write,
+    stream_chat_events, transcribe_audio,
+};
 use core_crypto::{create_passphrase_verifier, verify_passphrase};
 use core_domain::{NoteFilter, PaperStyle, SyncStatus, compute_line_diff, to_markdown_document};
-use core_storage::NoteStore;
+use core_storage::{EmbeddingChunk, NoteStore};
 use core_sync::{SyncConfig, SyncEngine, WebDavBackend};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -335,6 +339,123 @@ fn dispatch_call(app: &AppRuntime, method: &str, p: Value) -> Result<Value> {
             let title = req_str(&p, "title")?;
             Ok(serde_json::to_value(store.get_backlinks(&title)?)?)
         }
+        "todos.list" => Ok(serde_json::to_value(store.list_todos()?)?),
+        "todos.toggle" => {
+            let note_id = req_str(&p, "note_id")?;
+            let line_index =
+                p.get("line_index")
+                    .and_then(|v| v.as_u64())
+                    .ok_or_else(|| anyhow!("Missing line_index"))? as usize;
+            let checked = p
+                .get("checked")
+                .and_then(|v| v.as_bool())
+                .ok_or_else(|| anyhow!("Missing checked"))?;
+            Ok(serde_json::to_value(
+                store.toggle_todo_item(&note_id, line_index, checked)?,
+            )?)
+        }
+        "notes.dates" => {
+            let year = p
+                .get("year")
+                .and_then(|v| v.as_i64())
+                .ok_or_else(|| anyhow!("Missing year"))? as i32;
+            let month = p
+                .get("month")
+                .and_then(|v| v.as_u64())
+                .ok_or_else(|| anyhow!("Missing month"))? as u32;
+            Ok(serde_json::to_value(store.list_note_dates(year, month)?)?)
+        }
+        "notes.batch_update" => {
+            let ids: Vec<String> = serde_json::from_value(
+                p.get("ids")
+                    .cloned()
+                    .ok_or_else(|| anyhow!("Missing ids"))?,
+            )?;
+            let folder_id = if p.get("update_folder").and_then(|v| v.as_bool()) == Some(true) {
+                Some(
+                    p.get("folder_id")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string),
+                )
+            } else {
+                None
+            };
+            let is_pinned = p.get("is_pinned").and_then(|v| v.as_bool());
+            let is_starred = p.get("is_starred").and_then(|v| v.as_bool());
+            let soft_delete = p
+                .get("soft_delete")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let updated =
+                store.batch_update_notes(&ids, folder_id, is_pinned, is_starred, soft_delete)?;
+            Ok(json!({ "updated": updated }))
+        }
+        "notes.merge" => {
+            let ids: Vec<String> = serde_json::from_value(
+                p.get("ids")
+                    .cloned()
+                    .ok_or_else(|| anyhow!("Missing ids"))?,
+            )?;
+            let folder_id = p
+                .get("folder_id")
+                .and_then(|v| v.as_str())
+                .map(str::to_string);
+            Ok(serde_json::to_value(store.merge_notes(&ids, folder_id)?)?)
+        }
+        "backups.dir" => {
+            let dir = store.backups_dir()?;
+            Ok(json!({ "path": dir.to_string_lossy() }))
+        }
+        "web.fetch_title" => {
+            let url = req_str(&p, "url")?;
+            let title = app.rt.block_on(fetch_page_title(&url))?;
+            Ok(json!({ "title": title }))
+        }
+        "attachments.download_remote" => {
+            let url = req_str(&p, "url")?;
+            let (bytes, mime) = app.rt.block_on(download_remote_image(&url))?;
+            let meta = store.save_attachment(&bytes, &mime, None, None)?;
+            let path = store.attachment_path(&meta.sha256);
+            Ok(json!({
+                "meta": meta,
+                "path": path.to_string_lossy(),
+            }))
+        }
+        "ai.ocr_image" => {
+            let profile: AiProfile =
+                serde_json::from_value(p["profile"].clone()).context("请先配置 AI 接口")?;
+            let image_base64 = req_str(&p, "image_base64")?;
+            let text = app.rt.block_on(ocr_image(&profile, &image_base64))?;
+            Ok(json!({ "text": text }))
+        }
+        "ai.transcribe_audio" => {
+            let profile: AiProfile =
+                serde_json::from_value(p["profile"].clone()).context("请先配置 AI 接口")?;
+            let b64 = req_str(&p, "audio_base64")?;
+            let filename = p
+                .get("filename")
+                .and_then(|v| v.as_str())
+                .unwrap_or("voice.m4a");
+            let model_override = p.get("model").and_then(|v| v.as_str());
+            let bytes = B64.decode(b64.trim())?;
+            let text =
+                app.rt
+                    .block_on(transcribe_audio(&profile, &bytes, filename, model_override))?;
+            Ok(json!({ "text": text }))
+        }
+        "ai.retrieve_notes" => {
+            let query = req_str(&p, "query")?;
+            let limit = p.get("limit").and_then(|v| v.as_u64()).unwrap_or(5) as usize;
+            let profile: Option<AiProfile> = p
+                .get("profile")
+                .and_then(|v| serde_json::from_value(v.clone()).ok());
+            Ok(retrieve_notes_for_rag(
+                app,
+                &query,
+                limit.clamp(1, 12),
+                profile.as_ref(),
+            )?)
+        }
         "notes.versions" => {
             let id = req_str(&p, "id")?;
             Ok(serde_json::to_value(store.list_versions(&id)?)?)
@@ -507,17 +628,26 @@ fn dispatch_call(app: &AppRuntime, method: &str, p: Value) -> Result<Value> {
 }
 
 async fn run_stream(method: &str, mut p: Value, cb: StreamCallback) -> Result<Value> {
-    let profile: AiProfile =
+    let mut profile: AiProfile =
         serde_json::from_value(p["profile"].take()).context("请先配置 AI 接口")?;
-    let emit = |delta: &str| emit_event(cb, json!({"type":"delta","text":delta}));
+    if let Some(ws) = p.get("web_search").and_then(Value::as_bool) {
+        profile.web_search = ws;
+    }
+    if let Some(effort_val) = p.get("reasoning_effort")
+        && let Ok(effort) = serde_json::from_value::<ReasoningEffort>(effort_val.clone())
+    {
+        profile.reasoning_effort = effort;
+    }
     match method {
         "ai.stream_write" => {
+            profile.web_search = false;
             #[derive(Deserialize)]
             struct WritePayload {
                 action: AiWriteAction,
                 selected_text: String,
             }
             let wp: WritePayload = serde_json::from_value(p)?;
+            let emit = |delta: &str| emit_event(cb, json!({"type":"delta","text":delta}));
             let full = stream_ai_write(&profile, &wp.action, &wp.selected_text, emit).await?;
             Ok(json!({"type":"done","full_text":full}))
         }
@@ -527,11 +657,166 @@ async fn run_stream(method: &str, mut p: Value, cb: StreamCallback) -> Result<Va
                     .cloned()
                     .ok_or_else(|| anyhow!("Missing messages"))?,
             )?;
-            let answer = stream_chat(&profile, &messages, emit).await?;
-            Ok(json!({"type":"done","full_text":answer}))
+            let res = stream_chat_events(&profile, &messages, |chunk| match chunk {
+                AiStreamChunk::Status(text) => {
+                    emit_event(cb, json!({"type": "status", "text": text}));
+                }
+                AiStreamChunk::Thinking(text) => {
+                    emit_event(cb, json!({"type": "thinking", "text": text}));
+                }
+                AiStreamChunk::Text(text) => {
+                    emit_event(cb, json!({"type": "delta", "text": text}));
+                }
+                AiStreamChunk::Sources(sources) => {
+                    emit_event(cb, json!({"type": "sources", "sources": sources}));
+                }
+            })
+            .await?;
+            Ok(json!({
+                "type": "done",
+                "full_text": res.text,
+                "thinking": res.thinking,
+                "sources": res.sources,
+            }))
         }
         _ => Err(anyhow!("Unknown stream method: {method}")),
     }
+}
+
+fn retrieve_notes_for_rag(
+    app: &AppRuntime,
+    query: &str,
+    limit: usize,
+    profile: Option<&AiProfile>,
+) -> Result<Value> {
+    let store = &app.store;
+    let q = query.trim();
+    if q.is_empty() {
+        return Ok(json!([]));
+    }
+    let mut scores: HashMap<String, f64> = HashMap::new();
+    for hit in store.search_notes(q, limit * 4)? {
+        scores
+            .entry(hit.note.id.clone())
+            .and_modify(|s| *s = s.max(hit.score))
+            .or_insert(hit.score);
+    }
+    // Recall fallback for multi-clause questions: search shorter keywords extracted from query.
+    if scores.len() < limit {
+        for piece in q
+            .split(|c: char| {
+                c.is_whitespace()
+                    || matches!(
+                        c,
+                        '，' | '。'
+                            | '？'
+                            | '！'
+                            | '、'
+                            | ','
+                            | '.'
+                            | '?'
+                            | '!'
+                            | ';'
+                            | '；'
+                            | ':'
+                            | '：'
+                    )
+            })
+            .filter(|s| s.chars().count() >= 2)
+            .take(6)
+        {
+            for hit in store.search_notes(piece, limit * 2)? {
+                scores
+                    .entry(hit.note.id.clone())
+                    .and_modify(|s| *s += hit.score * 0.6)
+                    .or_insert(hit.score * 0.6);
+            }
+        }
+    }
+
+    // Optional vector reranking when an embedding model is configured.
+    if let Some(prof) = profile
+        && !prof.embedding_model.trim().is_empty()
+    {
+        let model_id = prof.embedding_model.trim().to_string();
+        let plain_notes = store.list_plain_notes(80)?;
+        let cached = store.load_all_embeddings(&model_id).unwrap_or_default();
+        let mut cached_map: HashMap<String, EmbeddingChunk> =
+            cached.into_iter().map(|c| (c.note_id.clone(), c)).collect();
+        let mut stale = Vec::new();
+        for note in &plain_notes {
+            let needs = cached_map
+                .get(&note.id)
+                .is_none_or(|c| c.content_hash != note.content_hash);
+            if needs && !note.content.trim().is_empty() {
+                stale.push(note);
+            }
+        }
+        if !stale.is_empty() {
+            let batch: Vec<_> = stale.into_iter().take(24).collect();
+            let inputs: Vec<String> = batch
+                .iter()
+                .map(|n| n.content.chars().take(1200).collect())
+                .collect();
+            if let Ok(vectors) = app.rt.block_on(embed_texts(prof, &inputs)) {
+                for (note, vec) in batch.into_iter().zip(vectors.into_iter()) {
+                    let chunk = EmbeddingChunk {
+                        chunk_id: format!("{}:0", note.id),
+                        note_id: note.id.clone(),
+                        chunk_index: 0,
+                        chunk_text: note.excerpt.clone(),
+                        content_hash: note.content_hash.clone(),
+                        model_id: model_id.clone(),
+                        dims: vec.len(),
+                        vector: vec,
+                    };
+                    let _ = store.replace_note_embeddings(&note.id, std::slice::from_ref(&chunk));
+                    cached_map.insert(note.id.clone(), chunk);
+                }
+            }
+        }
+        if !cached_map.is_empty()
+            && let Ok(q_vecs) = app.rt.block_on(embed_texts(prof, &[q.to_string()]))
+            && let Some(q_vec) = q_vecs.first()
+        {
+            for (note_id, chunk) in &cached_map {
+                let sim = cosine_similarity(q_vec, &chunk.vector) as f64;
+                if sim > 0.25 {
+                    scores
+                        .entry(note_id.clone())
+                        .and_modify(|s| *s += sim * 100.0)
+                        .or_insert(sim * 100.0);
+                }
+            }
+        }
+    }
+
+    // If still empty (e.g. generic summary question like "总结我最近记录了什么"), include latest notes.
+    if scores.is_empty() {
+        for (idx, note) in store.list_plain_notes(limit)?.into_iter().enumerate() {
+            scores.insert(note.id, (limit - idx) as f64);
+        }
+    }
+
+    let mut ranked: Vec<(String, f64)> = scores.into_iter().collect();
+    ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let mut results = Vec::new();
+    for (id, score) in ranked.into_iter().take(limit) {
+        if let Ok(Some(note)) = store.get_note(&id)
+            && !note.is_locked
+            && note.deleted_at.is_none()
+        {
+            results.push(json!({
+                "id": note.id,
+                "title": note.title,
+                "excerpt": note.excerpt,
+                "content": note.content,
+                "score": score,
+                "updated_at": note.updated_at.to_rfc3339(),
+            }));
+        }
+    }
+    Ok(Value::Array(results))
 }
 
 fn req_str(v: &Value, key: &str) -> Result<String> {

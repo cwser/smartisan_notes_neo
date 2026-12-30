@@ -396,6 +396,35 @@ List<AiReasoning> availableReasoning(String address, String kind, String modelId
       .toList();
 }
 
+class AiWebSource {
+  const AiWebSource({required this.title, required this.url});
+
+  final String title;
+  final String url;
+
+  Map<String, dynamic> toJson() => {'title': title, 'url': url};
+
+  factory AiWebSource.fromJson(Map<String, dynamic> j) => AiWebSource(
+    title: (j['title'] as String?)?.trim() ?? '',
+    url: (j['url'] as String?)?.trim() ?? '',
+  );
+
+  static List<AiWebSource> parseList(Object? raw) {
+    if (raw is! List) return const [];
+    final out = <AiWebSource>[];
+    final seen = <String>{};
+    for (final item in raw) {
+      if (item is! Map) continue;
+      final src = AiWebSource.fromJson(item.cast<String, dynamic>());
+      final uri = Uri.tryParse(src.url);
+      if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) continue;
+      if (!seen.add(src.url)) continue;
+      out.add(AiWebSource(title: src.title.isEmpty ? uri.host : src.title, url: src.url));
+    }
+    return out;
+  }
+}
+
 class AiProfileModel {
   const AiProfileModel({
     required this.id,
@@ -408,6 +437,7 @@ class AiProfileModel {
     required this.temperature,
     required this.maxTokens,
     this.reasoning = AiReasoning.auto,
+    this.webSearch = false,
     this.contextRounds = 6,
     this.contextTokens = 0,
     this.modelWindow = 0,
@@ -425,6 +455,15 @@ class AiProfileModel {
   final double temperature;
   final int maxTokens;
   final AiReasoning reasoning;
+  final bool webSearch;
+  bool get deepThinking => reasoning != AiReasoning.auto;
+  AiReasoning defaultDeepThinkingEffort() {
+    final options = availableReasoning(baseUrl, kind, chatModel);
+    if (options.contains(AiReasoning.high)) return AiReasoning.high;
+    if (options.contains(AiReasoning.medium)) return AiReasoning.medium;
+    return options.where((e) => e != AiReasoning.auto).firstOrNull ?? AiReasoning.high;
+  }
+
   final int contextRounds;
   // 0 follows the endpoint, -1 additionally caps history by complete turns.
   final int contextTokens;
@@ -464,6 +503,7 @@ class AiProfileModel {
     'temperature': temperature,
     'max_tokens': maxTokens,
     'reasoning_effort': reasoning.name,
+    'web_search': webSearch,
     'context_rounds': contextRounds,
     'context_tokens': contextTokens,
     'model_window': modelWindow,
@@ -483,6 +523,7 @@ class AiProfileModel {
     reasoning:
         AiReasoning.values.where((e) => e.name == j['reasoning_effort']).firstOrNull ??
         AiReasoning.auto,
+    webSearch: j['web_search'] == true,
     contextTokens:
         ((j['context_tokens'] as num?)?.toInt() ?? (j.containsKey('context_rounds') ? -1 : 0))
             .clamp(-1, 100000000),
@@ -517,5 +558,81 @@ class DiffHunkModel {
         .toList(),
     added: (j['added'] as num?)?.toInt() ?? 0,
     removed: (j['removed'] as num?)?.toInt() ?? 0,
+  );
+}
+
+class TagCountModel {
+  const TagCountModel({required this.tag, required this.count});
+
+  final String tag;
+  final int count;
+
+  factory TagCountModel.fromJson(Map<String, dynamic> j) => TagCountModel(
+    tag: (j['tag'] as String?) ?? '',
+    count: (j['count'] as num?)?.toInt() ?? 0,
+  );
+}
+
+class TodoItemModel {
+  const TodoItemModel({
+    required this.noteId,
+    required this.noteTitle,
+    required this.lineIndex,
+    required this.text,
+    required this.checked,
+    required this.indent,
+    required this.updatedAt,
+  });
+
+  final String noteId;
+  final String noteTitle;
+  final int lineIndex;
+  final String text;
+  final bool checked;
+  final int indent;
+  final DateTime updatedAt;
+
+  factory TodoItemModel.fromJson(Map<String, dynamic> j) => TodoItemModel(
+    noteId: j['note_id'] as String,
+    noteTitle: (j['note_title'] as String?) ?? '无标题便签',
+    lineIndex: (j['line_index'] as num?)?.toInt() ?? 0,
+    text: (j['text'] as String?) ?? '',
+    checked: (j['checked'] as bool?) ?? false,
+    indent: (j['indent'] as num?)?.toInt() ?? 0,
+    updatedAt: DateTime.tryParse(j['updated_at'] as String? ?? '') ?? DateTime.now(),
+  );
+}
+
+class RagMatchModel {
+  const RagMatchModel({
+    required this.id,
+    required this.title,
+    required this.excerpt,
+    required this.content,
+    required this.score,
+    required this.updatedAt,
+  });
+
+  final String id;
+  final String title;
+  final String excerpt;
+  final String content;
+  final double score;
+  final DateTime updatedAt;
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'title': title,
+    'excerpt': excerpt,
+    'score': score,
+  };
+
+  factory RagMatchModel.fromJson(Map<String, dynamic> j) => RagMatchModel(
+    id: (j['id'] as String?) ?? '',
+    title: (j['title'] as String?) ?? '无标题便签',
+    excerpt: (j['excerpt'] as String?) ?? '',
+    content: (j['content'] as String?) ?? '',
+    score: (j['score'] as num?)?.toDouble() ?? 0.0,
+    updatedAt: DateTime.tryParse(j['updated_at'] as String? ?? '') ?? DateTime.now(),
   );
 }

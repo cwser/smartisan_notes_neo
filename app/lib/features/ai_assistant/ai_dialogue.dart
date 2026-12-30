@@ -4,6 +4,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../bridge/rust_bridge.dart';
 import '../../models/models.dart';
@@ -33,6 +34,7 @@ class AiDialoguePage extends StatefulWidget {
     this.editorId,
     this.references = const [],
     this.onEdited,
+    this.onOpenNote,
     this.applyLabel = '用于便签',
   });
 
@@ -44,6 +46,7 @@ class AiDialoguePage extends StatefulWidget {
   final String? editorId;
   final List<NoteDetailModel> references;
   final Future<void> Function(String)? onEdited;
+  final void Function(String noteId)? onOpenNote;
   final String applyLabel;
 
   @override
@@ -134,6 +137,7 @@ class _AiDialoguePageState extends State<AiDialoguePage> {
     _sessions.removeWhere((c) => c.turns.isEmpty && c.draft.isEmpty);
     _sessions.insert(0, target..profile = profile);
     _attachments.clear();
+    _expandedThinking.clear();
     _input.value = TextEditingValue(
       text: target.draft,
       selection: TextSelection.collapsed(offset: target.draft.length),
@@ -311,18 +315,35 @@ class _AiDialoguePageState extends State<AiDialoguePage> {
   String? _pending;
   String? _error;
   final _partial = ValueNotifier('');
+  final _partialThinking = ValueNotifier('');
+  final _partialStatus = ValueNotifier<String?>(null);
+  final _partialSources = ValueNotifier<List<AiWebSource>>(const []);
+  final _partialNoteRefs = ValueNotifier<List<AiNoteRef>>(const []);
+  bool _allowSearchNotes = false;
   final _buffer = StringBuffer();
+  final _thinkingBuffer = StringBuffer();
+  final _expandedThinking = <int>{};
   Timer? _renderTimer;
   String? _draft;
 
-  void _append(String text) {
-    _buffer.write(text);
+  void _scheduleRenderFlush() {
     // Group provider chunks so long Markdown replies don't reparse for each token.
     _renderTimer ??= Timer(const Duration(milliseconds: 48), () {
       _renderTimer = null;
       _partial.value = _buffer.toString();
+      _partialThinking.value = _thinkingBuffer.toString();
       _follow();
     });
+  }
+
+  void _append(String text) {
+    _buffer.write(text);
+    _scheduleRenderFlush();
+  }
+
+  void _appendThinking(String text) {
+    _thinkingBuffer.write(text);
+    _scheduleRenderFlush();
   }
 
   @override
@@ -333,6 +354,10 @@ class _AiDialoguePageState extends State<AiDialoguePage> {
     _handle?.cancel();
     _renderTimer?.cancel();
     _partial.dispose();
+    _partialThinking.dispose();
+    _partialStatus.dispose();
+    _partialSources.dispose();
+    _partialNoteRefs.dispose();
     _scroll.dispose();
     _focus.dispose();
     _input.dispose();
@@ -348,7 +373,10 @@ class _AiDialoguePageState extends State<AiDialoguePage> {
     });
   }
 
-  Future<String?> _run(List<Map<String, String>> messages, int generation) async {
+  Future<({String answer, String thinking, List<AiWebSource> sources})?> _run(
+    List<Map<String, String>> messages,
+    int generation,
+  ) async {
     final allowed = await widget.canSend();
     if (!mounted || generation != _generation) return null;
     if (!allowed ||
@@ -356,29 +384,54 @@ class _AiDialoguePageState extends State<AiDialoguePage> {
         widget.controller.activeAiProfile.baseUrl != _chat.profile.baseUrl) {
       throw StateError('便签或接口已变更，请返回后重新打开对话');
     }
-    final handle = widget.controller.core.startStream(
-      'ai.stream_chat',
-      chatPayload(messages, _compressing ? [] : _attachments),
-    );
+    final payload = <String, dynamic>{
+      ...chatPayload(messages, _compressing ? [] : _attachments),
+      if (_compressing) ...const {'web_search': false, 'reasoning_effort': 'auto'},
+    };
+    final handle = widget.controller.core.startStream('ai.stream_chat', payload);
     _handle = handle;
     String? result;
+    String? finalThinking;
+    List<AiWebSource> finalSources = const [];
     String? error;
     await for (final event in handle.stream) {
       if (generation != _generation || !mounted) return null;
       switch (event['type']) {
+        case 'status':
+          if (!_compressing) {
+            final text = (event['text'] as String?)?.trim();
+            _partialStatus.value = text != null && text.isNotEmpty ? text : null;
+          }
+        case 'thinking':
+          if (!_compressing) {
+            _partialStatus.value = null;
+            _appendThinking(event['text'] as String);
+          }
         case 'delta':
           if (!_compressing) {
+            _partialStatus.value = null;
             _append(event['text'] as String);
+          }
+        case 'sources':
+          if (!_compressing) {
+            final parsed = AiWebSource.parseList(event['sources']);
+            if (parsed.isNotEmpty) _partialSources.value = parsed;
           }
         case 'error':
           error = event['message'] as String? ?? '请求失败';
         case 'done':
           result = (event['full_text'] as String?)?.trim();
+          final rawThinking = (event['thinking'] as String?)?.trim();
+          finalThinking = rawThinking != null && rawThinking.isNotEmpty
+              ? rawThinking
+              : _thinkingBuffer.toString().trim();
+          final parsedDoneSources = AiWebSource.parseList(event['sources']);
+          finalSources = parsedDoneSources.isNotEmpty ? parsedDoneSources : _partialSources.value;
       }
     }
     if (error != null) throw StateError(error);
     if (result == null || result.isEmpty) throw StateError('生成中断，请重试');
-    return result;
+    return (answer: result, thinking: finalThinking ?? '', sources: finalSources);
   }
 
   Future<void> _send({bool manual = false}) async {
@@ -426,7 +479,7 @@ class _AiDialoguePageState extends State<AiDialoguePage> {
         final summary = await _run(_chat.compressionRequest(batch), generation);
         if (!mounted || generation != _generation || summary == null) return;
         setState(() {
-          _chat.summary = summary;
+          _chat.summary = summary.answer;
           _chat.summarized += batch;
           count -= batch;
           _compressing = count > 0;
@@ -435,13 +488,45 @@ class _AiDialoguePageState extends State<AiDialoguePage> {
         if (manual && count == 0) showSmartisanToast(context, '已压缩，原对话仍可查看');
       }
       if (question != null) {
-        final answer = await _run(_chat.request(question, source, images: images), generation);
-        if (!mounted || generation != _generation || answer == null) return;
+        final turnIndex = _chat.turns.length;
+        var turnSource = source;
+        List<AiNoteRef> foundRefs = const [];
+        if (_allowSearchNotes) {
+          _partialStatus.value = '正在查找相关便签…';
+          try {
+            final matches = await widget.controller.core.retrieveNotesForAi(question, limit: 5);
+            if (!mounted || generation != _generation) return;
+            if (matches.isNotEmpty) {
+              foundRefs = [
+                for (final m in matches)
+                  (id: m.id, title: m.title.trim().isEmpty ? '无标题便签' : m.title.trim()),
+              ];
+              _partialNoteRefs.value = foundRefs;
+              final foundBlock = [
+                for (final m in matches) '【${m.title}】\n${m.content}',
+              ].join('\n\n---\n\n');
+              turnSource = turnSource.isEmpty ? foundBlock : '$turnSource\n\n---\n\n$foundBlock';
+            }
+          } catch (_) {
+            // Gracefully fall back to answering without extra note search if lookup fails.
+          }
+        }
+        final reply = await _run(_chat.request(question, turnSource, images: images), generation);
+        if (!mounted || generation != _generation || reply == null) return;
         if (_attachments.isNotEmpty) {
-          _chat.filenames[_chat.turns.length] = [for (final f in _attachments) f.name];
+          _chat.filenames[turnIndex] = [for (final f in _attachments) f.name];
           _attachments.clear();
         }
-        _chat.turns.add((question: question, answer: answer));
+        if (reply.thinking.isNotEmpty) {
+          _chat.thinking[turnIndex] = reply.thinking;
+        }
+        if (reply.sources.isNotEmpty) {
+          _chat.sources[turnIndex] = reply.sources;
+        }
+        if (foundRefs.isNotEmpty) {
+          _chat.noteRefs[turnIndex] = foundRefs;
+        }
+        _chat.turns.add((question: question, answer: reply.answer));
         _draft = null;
         _chat.draft = '';
         unawaited(_save());
@@ -462,7 +547,12 @@ class _AiDialoguePageState extends State<AiDialoguePage> {
       _renderTimer?.cancel();
       _renderTimer = null;
       _buffer.clear();
+      _thinkingBuffer.clear();
       _partial.value = '';
+      _partialThinking.value = '';
+      _partialStatus.value = null;
+      _partialSources.value = const [];
+      _partialNoteRefs.value = const [];
       if (_draft != null) {
         _input.value = TextEditingValue(
           text: _draft!,
@@ -493,6 +583,37 @@ class _AiDialoguePageState extends State<AiDialoguePage> {
       confirmText: '压缩',
     );
     if (yes == true && mounted) await _send(manual: true);
+  }
+
+  Future<void> _updateProfileQuick(Map<String, dynamic> patch) async {
+    if (_restoring || _busy || _working) return;
+    HapticFeedback.selectionClick();
+    final c = widget.controller;
+    final previous = _chat.profile;
+    final next = AiProfileModel.fromJson({...previous.toJson(), ...patch});
+    setState(() {
+      _chat.profile = next;
+      _working = true;
+    });
+    try {
+      await c.saveAiProfiles([next, ...c.aiProfiles.where((a) => a.id != next.id)], next.id);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _chat.profile = previous);
+        showSmartisanToast(context, '保存失败，请检查系统凭据存储权限');
+      }
+    } finally {
+      if (mounted) setState(() => _working = false);
+    }
+  }
+
+  Future<void> _openSourceUrl(String rawUrl) async {
+    final uri = Uri.tryParse(rawUrl);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) return;
+    final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!launched && mounted) {
+      showSmartisanToast(context, '无法打开链接');
+    }
   }
 
   Future<void> _more(SmartisanPalette p) async {
@@ -568,7 +689,8 @@ class _AiDialoguePageState extends State<AiDialoguePage> {
           _ => [
             next.chatModel,
             Uri.tryParse(next.baseUrl)?.host ?? '',
-            context.tr(next.reasoning.label),
+            '${context.tr("推理强度")}：${context.tr(next.reasoning.label)}',
+            '${context.tr("联网搜索")}：${context.tr(next.webSearch ? "已开启" : "已关闭")}',
             context.english
                 ? 'Window: ${next.tokenWindow} tokens · ${_chat.recent} turns'
                 : '上下文：${next.tokenWindow} tokens · ${_chat.recent} 轮',
@@ -584,6 +706,291 @@ class _AiDialoguePageState extends State<AiDialoguePage> {
           ),
         );
     }
+  }
+
+  Widget _statusRow(String text, SmartisanPalette p) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox.square(
+            dimension: 14,
+            child: CircularProgressIndicator.adaptive(
+              strokeWidth: 1.8,
+              valueColor: AlwaysStoppedAnimation(p.quoteText),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              context.tr(text),
+              style: TextStyle(color: p.quoteText, fontSize: 13.5, height: 1.35),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _thinkingCard(
+    int turnIndex,
+    String thinking,
+    SmartisanPalette p, {
+    required bool streaming,
+    required bool stillThinking,
+  }) {
+    final expanded = streaming ? (stillThinking || _expandedThinking.contains(turnIndex)) : _expandedThinking.contains(turnIndex);
+    final ink = p.bodyText;
+    final accent = p.isDark ? const Color(0xffd1af85) : p.titleBarColor;
+    final label = stillThinking ? '深度思考中…' : '深度思考过程';
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      decoration: BoxDecoration(
+        color: Color.alphaBlend(ink.withValues(alpha: p.isDark ? .06 : .035), p.paperBg),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: p.dividerDark, width: .6),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: () => setState(() {
+              if (!_expandedThinking.remove(turnIndex)) {
+                _expandedThinking.add(turnIndex);
+              }
+            }),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+              child: Row(
+                children: [
+                  if (stillThinking)
+                    SizedBox.square(
+                      dimension: 14,
+                      child: CircularProgressIndicator.adaptive(
+                        strokeWidth: 1.8,
+                        valueColor: AlwaysStoppedAnimation(accent),
+                      ),
+                    )
+                  else
+                    Icon(Icons.psychology_alt_outlined, size: 16, color: accent),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text(
+                      context.tr(label),
+                      style: TextStyle(
+                        color: p.quoteText,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                  Icon(
+                    expanded ? Icons.expand_less_rounded : Icons.expand_more_rounded,
+                    size: 18,
+                    color: p.quoteText,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          SmartisanResize(
+            child: expanded && thinking.isNotEmpty
+                ? Container(
+                    margin: const EdgeInsets.fromLTRB(11, 0, 11, 10),
+                    padding: const EdgeInsets.only(left: 10),
+                    decoration: BoxDecoration(
+                      border: Border(left: BorderSide(color: accent.withValues(alpha: .45), width: 2)),
+                    ),
+                    child: streaming
+                        ? Text(
+                            thinking,
+                            style: TextStyle(
+                              color: p.quoteText,
+                              fontSize: 13.5,
+                              height: 1.55,
+                            ),
+                          )
+                        : SelectableText(
+                            thinking,
+                            style: TextStyle(
+                              color: p.quoteText,
+                              fontSize: 13.5,
+                              height: 1.55,
+                            ),
+                          ),
+                  )
+                : const SizedBox.shrink(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _openNoteRef(AiNoteRef ref, SmartisanPalette p) async {
+    if (widget.onOpenNote != null) {
+      Navigator.pop(context);
+      widget.onOpenNote!(ref.id);
+      return;
+    }
+    final detail = await widget.controller.core.getNote(ref.id);
+    if (!mounted) return;
+    if (detail == null) {
+      showSmartisanToast(context, '未找到该便签');
+      return;
+    }
+    await showChatPanel<void>(
+      context,
+      p,
+      SingleChildScrollView(
+        padding: const EdgeInsets.all(22),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              detail.title.isEmpty ? context.tr('无标题便签') : detail.title,
+              style: TextStyle(color: p.listTitle, fontSize: 17, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 12),
+            SelectableText(
+              detail.content,
+              style: TextStyle(color: p.bodyText, fontSize: 15.5, height: 1.65),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _noteRefsSection(List<AiNoteRef> refs, SmartisanPalette p) {
+    final ink = p.bodyText;
+    final accent = p.isDark ? const Color(0xffd1af85) : p.titleBarColor;
+    return Padding(
+      padding: const EdgeInsets.only(top: 10, bottom: 2),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.description_outlined, size: 14, color: p.quoteText),
+              const SizedBox(width: 5),
+              Text(
+                '${context.tr("参考便签")} (${refs.length})',
+                style: TextStyle(color: p.quoteText, fontSize: 12.5, fontWeight: FontWeight.w500),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final r in refs)
+                InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: () => _openNoteRef(r, p),
+                  child: Container(
+                    constraints: const BoxConstraints(maxWidth: 230),
+                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: Color.alphaBlend(ink.withValues(alpha: .05), p.paperBg),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: p.dividerDark, width: .6),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.sticky_note_2_outlined, size: 13, color: accent),
+                        const SizedBox(width: 4),
+                        Flexible(
+                          child: Text(
+                            r.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: ink.withValues(alpha: .85), fontSize: 12),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _sourcesSection(List<AiWebSource> sources, SmartisanPalette p) {
+    final ink = p.bodyText;
+    final accent = p.isDark ? const Color(0xffd1af85) : p.titleBarColor;
+    return Padding(
+      padding: const EdgeInsets.only(top: 10, bottom: 2),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.public_rounded, size: 14, color: p.quoteText),
+              const SizedBox(width: 5),
+              Text(
+                '${context.tr("联网参考")} (${sources.length})',
+                style: TextStyle(color: p.quoteText, fontSize: 12.5, fontWeight: FontWeight.w500),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (var idx = 0; idx < sources.length; idx++)
+                Tooltip(
+                  message: sources[idx].url,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: () => _openSourceUrl(sources[idx].url),
+                    child: Container(
+                      constraints: const BoxConstraints(maxWidth: 230),
+                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: Color.alphaBlend(ink.withValues(alpha: .05), p.paperBg),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: p.dividerDark, width: .6),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            '${idx + 1}.',
+                            style: TextStyle(
+                              color: accent,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Flexible(
+                            child: Text(
+                              sources[idx].title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: ink.withValues(alpha: .85), fontSize: 12),
+                            ),
+                          ),
+                          const SizedBox(width: 3),
+                          Icon(Icons.open_in_new_rounded, size: 12, color: p.quoteText),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _reply(String text, SmartisanPalette p, {bool streaming = false}) {
@@ -691,12 +1098,53 @@ class _AiDialoguePageState extends State<AiDialoguePage> {
           ),
         ),
         if (pending)
-          ValueListenableBuilder(
-            valueListenable: _partial,
-            builder: (_, text, _) => _reply(text, p, streaming: true),
+          ListenableBuilder(
+            listenable: Listenable.merge([
+              _partial,
+              _partialThinking,
+              _partialStatus,
+              _partialSources,
+              _partialNoteRefs,
+            ]),
+            builder: (_, _) {
+              final text = _partial.value;
+              final thinking = _partialThinking.value;
+              final status = _partialStatus.value;
+              final sources = _partialSources.value;
+              final noteRefs = _partialNoteRefs.value;
+              final stillThinking = thinking.isNotEmpty && text.isEmpty;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (status != null && text.isEmpty) _statusRow(status, p),
+                  if (thinking.isNotEmpty)
+                    _thinkingCard(
+                      i,
+                      thinking,
+                      p,
+                      streaming: true,
+                      stillThinking: stillThinking,
+                    ),
+                  if (text.isNotEmpty || (status == null && thinking.isEmpty))
+                    _reply(text, p, streaming: true),
+                  if (noteRefs.isNotEmpty) _noteRefsSection(noteRefs, p),
+                  if (sources.isNotEmpty) _sourcesSection(sources, p),
+                ],
+              );
+            },
           )
         else ...[
+          if ((_chat.thinking[i] ?? '').isNotEmpty)
+            _thinkingCard(
+              i,
+              _chat.thinking[i]!,
+              p,
+              streaming: false,
+              stillThinking: false,
+            ),
           _reply(answer, p),
+          if ((_chat.noteRefs[i] ?? const []).isNotEmpty) _noteRefsSection(_chat.noteRefs[i]!, p),
+          if ((_chat.sources[i] ?? const []).isNotEmpty) _sourcesSection(_chat.sources[i]!, p),
           Padding(
             padding: const EdgeInsets.only(top: 5, bottom: 14),
             child: Wrap(
@@ -866,6 +1314,60 @@ class _AiDialoguePageState extends State<AiDialoguePage> {
     );
   }
 
+  Widget _capabilityPill({
+    required SmartisanPalette p,
+    required Color ink,
+    required Color accent,
+    required IconData icon,
+    required String label,
+    required String tooltip,
+    required bool selected,
+    required bool enabled,
+    required VoidCallback onTap,
+  }) {
+    final bg = selected
+        ? accent.withValues(alpha: p.isDark ? .22 : .13)
+        : Colors.transparent;
+    final border = selected
+        ? accent.withValues(alpha: p.isDark ? .75 : .65)
+        : ink.withValues(alpha: .2);
+    final fg = selected ? accent : ink.withValues(alpha: enabled ? .72 : .35);
+    return Tooltip(
+      message: context.tr(tooltip),
+      child: Material(
+        color: bg,
+        borderRadius: BorderRadius.circular(14),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: enabled ? onTap : null,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4.5),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: border, width: .75),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 15, color: fg),
+                const SizedBox(width: 4.5),
+                Text(
+                  context.tr(label),
+                  style: TextStyle(
+                    color: fg,
+                    fontSize: 12.5,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                    height: 1.2,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _composer(SmartisanPalette p, bool active, Color ink) {
     final tr = context.tr;
     final accent = p.isDark ? const Color(0xffd1af85) : p.titleBarColor;
@@ -968,6 +1470,62 @@ class _AiDialoguePageState extends State<AiDialoguePage> {
                   },
                 ),
               ],
+            ),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(8, 2, 8, 5),
+                child: Wrap(
+                  spacing: 7,
+                  runSpacing: 5,
+                  children: [
+                    _capabilityPill(
+                      p: p,
+                      ink: ink,
+                      accent: accent,
+                      icon: Icons.psychology_alt_outlined,
+                      label: '深度思考',
+                      tooltip: _chat.profile.deepThinking
+                          ? '关闭深度思考（恢复自动）'
+                          : '开启深度思考（推理模式）',
+                      selected: _chat.profile.deepThinking,
+                      enabled: active,
+                      onTap: () => _updateProfileQuick({
+                        'reasoning_effort': _chat.profile.deepThinking
+                            ? AiReasoning.auto.name
+                            : _chat.profile.defaultDeepThinkingEffort().name,
+                      }),
+                    ),
+                    _capabilityPill(
+                      p: p,
+                      ink: ink,
+                      accent: accent,
+                      icon: Icons.public_rounded,
+                      label: '联网搜索',
+                      tooltip: _chat.profile.webSearch ? '关闭联网搜索' : '开启联网搜索获取实时信息',
+                      selected: _chat.profile.webSearch,
+                      enabled: active,
+                      onTap: () => _updateProfileQuick({'web_search': !_chat.profile.webSearch}),
+                    ),
+                    _capabilityPill(
+                      p: p,
+                      ink: ink,
+                      accent: accent,
+                      icon: Icons.manage_search_rounded,
+                      label: '查找便签',
+                      tooltip: _allowSearchNotes
+                          ? '已允许 AI 查找我的便签，点击关闭'
+                          : '允许 AI 自动查找全部普通便签来回答（不含私密便签）',
+                      selected: _allowSearchNotes,
+                      enabled: active,
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        setState(() => _allowSearchNotes = !_allowSearchNotes);
+                      },
+                    ),
+                  ],
+                ),
+              ),
             ),
           ],
         ),

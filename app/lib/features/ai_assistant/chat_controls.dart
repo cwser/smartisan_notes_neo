@@ -68,6 +68,29 @@ class _ChatControlsState extends State<ChatControls> {
     widget.onChanged(profile);
   }
 
+  Future<void> chooseProfile() async {
+    final profiles = widget.controller.aiProfiles;
+    if (profiles.length <= 1) return;
+    final dark = widget.controller.paletteFor(context).isDark;
+    final picked = await showSmartisanActionSheet<AiProfileModel>(
+      context: context,
+      isDark: dark,
+      title: '切换接口方案',
+      actions: [
+        for (final item in profiles)
+          SmartisanSheetAction(
+            label: item.name,
+            subtitle: item.chatModel,
+            value: item,
+            checked: item.id == profile.id,
+          ),
+      ],
+    );
+    if (!mounted || picked == null || picked.id == profile.id) return;
+    setState(() => profile = picked);
+    widget.onChanged(profile);
+  }
+
   Future<void> chooseModel() async {
     if (fetching) return;
     setState(() => fetching = true);
@@ -169,6 +192,13 @@ class _ChatControlsState extends State<ChatControls> {
                 SmartisanSettingsGroup(
                   isDark: p.isDark,
                   children: [
+                    if (widget.controller.aiProfiles.length > 1)
+                      SettingsNavRow(
+                        palette: p,
+                        title: '接口方案',
+                        status: profile.name,
+                        onTap: chooseProfile,
+                      ),
                     SettingsNavRow(
                       palette: p,
                       title: fetching ? '正在拉取模型…' : '模型',
@@ -184,6 +214,36 @@ class _ChatControlsState extends State<ChatControls> {
                   efforts: availableReasoning(profile.baseUrl, profile.kind, profile.chatModel),
                   selected: profile.reasoning,
                   onChanged: (e) => update({'reasoning_effort': e.name}),
+                ),
+                space,
+                SmartisanSettingsGroup(
+                  isDark: p.isDark,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 4),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 46),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                tr('联网搜索'),
+                                style: TextStyle(
+                                  fontSize: SmartisanMetrics.settingItemTextSize,
+                                  color: p.isDark ? p.listTitle : const Color(0xcc000000),
+                                ),
+                              ),
+                            ),
+                            SmartisanSwitch(
+                              isDark: p.isDark,
+                              value: profile.webSearch,
+                              onChanged: (v) => update({'web_search': v}),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
                 space,
                 ContextSettings(

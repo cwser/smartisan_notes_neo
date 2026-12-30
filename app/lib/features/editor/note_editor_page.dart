@@ -1,5 +1,6 @@
 import '../../l10n/strings.dart';
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -29,12 +30,16 @@ import '../ai_assistant/ai_write_sheet.dart';
 import '../folders/folder_popover.dart';
 import '../settings/settings_page.dart';
 import '../share_studio/share_menu.dart';
+import 'checklist_editor.dart';
+import 'editor_overlays.dart';
 import 'image_crop_page.dart';
 import 'markdown_text_controller.dart';
 import 'markdown_preview.dart';
 import 'note_draft.dart';
+import 'outline_editor.dart';
 import 'rich_block_document.dart';
 import 'version_history_sheet.dart';
+import '../sync/conflict_merge_sheet.dart';
 
 class NoteEditorBarState {
   const NoteEditorBarState({
@@ -77,6 +82,13 @@ class NoteEditorHandle {
   Future<void> purge() async => _editor?._finishTrashAction(restore: false);
   Future<void> restore() async => _editor?._finishTrashAction(restore: true);
   void openShare() => _editor?._openShareStudio();
+  void toggleFind() => _editor?._toggleFindBar();
+  void toggleFocusMode() => _editor?._toggleFocusMode();
+  void openToc() => _editor?._openTocSheet();
+  void togglePreview() => _editor?._toggleMarkdownLivePreview();
+  void openVoiceMemo() => _editor?._openVoiceMemoFlow();
+  void applyFormatShortcut(String kind) => _editor?._applyShortcutFormat(kind);
+  NoteDetailModel? get currentNote => _editor?._note;
 
   void dispose() {
     _editor = null;
@@ -98,6 +110,10 @@ class NoteEditorPage extends StatefulWidget {
     this.isNewNote = false,
     this.handle,
     this.onRequestClose,
+    this.initialSearchQuery,
+    this.onPinStickyNote,
+    this.onToggleSidebar,
+    this.sidebarCollapsed = false,
   });
 
   final AppController controller;
@@ -111,6 +127,10 @@ class NoteEditorPage extends StatefulWidget {
   final bool isNewNote;
   final NoteEditorHandle? handle;
   final VoidCallback? onRequestClose;
+  final String? initialSearchQuery;
+  final ValueChanged<NoteDetailModel>? onPinStickyNote;
+  final VoidCallback? onToggleSidebar;
+  final bool sidebarCollapsed;
 
   @override
   State<NoteEditorPage> createState() => _NoteEditorPageState();
@@ -174,6 +194,17 @@ class _NoteEditorPageState extends State<NoteEditorPage>
   bool _loading = true;
   bool _editing = false;
   bool _livePreview = false;
+  bool _focusMode = false;
+  bool _findOpen = false;
+  final TextEditingController _findCtrl = TextEditingController();
+  final TextEditingController _replaceCtrl = TextEditingController();
+  List<int> _findMatches = const [];
+  int _activeFindIndex = 0;
+  String? _slashQuery;
+  String? _wikiQuery;
+  List<NoteSummaryModel> _backlinks = const [];
+  NoteSummaryModel? _conflictPartner;
+  bool _ocrBusy = false;
   Timer? _countDebounce;
 
   void _editMarkdown(int offset) {
@@ -480,6 +511,8 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     _mdCtrl?.removeListener(_syncMdBarState);
     _mdCtrl?.dispose();
     _mdFocusNode.dispose();
+    _findCtrl.dispose();
+    _replaceCtrl.dispose();
     _disposeBlocks();
     super.dispose();
   }
@@ -575,6 +608,21 @@ class _NoteEditorPageState extends State<NoteEditorPage>
           }
           return KeyEventResult.ignored;
         }
+        if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.tab) {
+          final target = _blocks.where((b) => b.id == id).firstOrNull;
+          if (target != null &&
+              (target.kind == RichBlockKind.bullet ||
+                  target.kind == RichBlockKind.ordered ||
+                  target.kind == RichBlockKind.todo)) {
+            final delta = HardwareKeyboard.instance.isShiftPressed ? -1 : 1;
+            final next = (target.indent + delta).clamp(0, 3);
+            if (next != target.indent) {
+              setState(() => target.indent = next);
+              _markDirtyAndSnapshot(forceSnapshot: true);
+            }
+            return KeyEventResult.handled;
+          }
+        }
         if ((event is KeyDownEvent || event is KeyRepeatEvent) &&
             event.logicalKey == LogicalKeyboardKey.backspace) {
           final sel = ctrl.selection;
@@ -588,14 +636,26 @@ class _NoteEditorPageState extends State<NoteEditorPage>
       },
     );
 
+    final toggleBodyCtrl = parsed.kind == RichBlockKind.toggle
+        ? TextEditingController(text: parsed.toggleBody)
+        : null;
+    final toggleBodyFocus = parsed.kind == RichBlockKind.toggle ? FocusNode() : null;
+
     final node = RichBlockNode(
       id: id,
       kind: parsed.kind,
       centered: parsed.centered,
       checked: parsed.checked,
       headingLevel: parsed.headingLevel,
+      indent: parsed.indent,
+      orderedIndex: parsed.orderedIndex,
+      codeLanguage: parsed.codeLanguage,
+      toggleBody: parsed.toggleBody,
+      toggleExpanded: parsed.kind == RichBlockKind.toggle && parsed.toggleBody.isNotEmpty,
       textCtrl: ctrl,
+      toggleBodyCtrl: toggleBodyCtrl,
       focusNode: focus,
+      toggleBodyFocusNode: toggleBodyFocus,
       lastCleanText: parsed.text,
     );
 
@@ -873,7 +933,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
       return;
     }
 
-    if (value.contains('\n')) {
+    if (value.contains('\n') && node.kind != RichBlockKind.code) {
       final parts = value.split('\n');
       _splitBlockLines(node, parts);
       return;
@@ -886,6 +946,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
       pendingBold: node.pendingBold,
     );
     node.lastCleanText = value;
+    _detectInlineTriggers(value, ctrl.selection.baseOffset);
 
     _markDirtyAndSnapshot(forceSnapshot: false);
     _syncRichBarState();
@@ -1290,6 +1351,12 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     _updateWordCount();
 
     final startEditing = widget.isNewNote && content.isEmpty && !note.isLocked;
+    _conflictPartner = note.isLocked || note.deletedAt != null
+        ? null
+        : findConflictSibling(note, widget.controller.notes);
+    _backlinks = const [];
+    _slashQuery = null;
+    _wikiQuery = null;
     setState(() {
       _note = note;
       _loading = false;
@@ -1299,6 +1366,16 @@ class _NoteEditorPageState extends State<NoteEditorPage>
       }
     });
     _syncHandleBarState();
+    if (!note.isLocked && note.deletedAt == null) {
+      unawaited(_loadBacklinks(note.title, generation));
+    }
+    final q = widget.initialSearchQuery?.trim();
+    if (q != null && q.isNotEmpty && !note.isLocked) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || generation != _loadGeneration) return;
+        _openFindWithQuery(q);
+      });
+    }
 
     if (startEditing) {
       void focus() {
@@ -1454,7 +1531,699 @@ class _NoteEditorPageState extends State<NoteEditorPage>
       }
     }
     _prevMdText = value;
+    _detectInlineTriggers(value, ctrl?.selection.baseOffset ?? value.length);
     _markDirtyAndSnapshot(forceSnapshot: value.endsWith('\n'));
+  }
+
+  void _onStructuredModeChanged(String value) {
+    if (_mdCtrl != null && _mdCtrl!.text != value) {
+      _mdCtrl!.text = value;
+    }
+    _prevMdText = value;
+    _markDirtyAndSnapshot(forceSnapshot: false);
+  }
+
+  Future<void> _loadBacklinks(String title, int generation) async {
+    final cleaned = title
+        .replaceAll(RegExp(r'(?:^|\s)#[\u4e00-\u9fffA-Za-z0-9_/\-]+'), '')
+        .trim();
+    final query = cleaned.isNotEmpty ? cleaned : title.trim();
+    if (query.isEmpty) return;
+    try {
+      final rows = await _core.getBacklinks(query);
+      if (!mounted || generation != _loadGeneration) return;
+      final filtered = rows.where((n) => n.id != _note?.id).toList();
+      if (filtered.length != _backlinks.length ||
+          filtered.any((n) => !_backlinks.any((b) => b.id == n.id))) {
+        setState(() => _backlinks = filtered);
+      }
+    } catch (_) {}
+  }
+
+  void _detectInlineTriggers(String text, int cursor) {
+    if (!_canEditBody || _formatMode == EditorFormatMode.plain) return;
+    if (cursor < 0 || cursor > text.length) {
+      if (_slashQuery != null || _wikiQuery != null) {
+        setState(() {
+          _slashQuery = null;
+          _wikiQuery = null;
+        });
+      }
+      return;
+    }
+    final before = text.substring(0, cursor);
+    final lineStart = before.lastIndexOf('\n') + 1;
+    final linePrefix = before.substring(lineStart);
+    String? nextWiki;
+    final wikiStart = linePrefix.lastIndexOf('[[');
+    if (wikiStart >= 0 && !linePrefix.substring(wikiStart).contains(']]')) {
+      nextWiki = linePrefix.substring(wikiStart + 2);
+    }
+    String? nextSlash;
+    if (nextWiki == null) {
+      final slashMatch = RegExp(r'(?:^|\s)/([^\s/]{0,20})$').firstMatch(linePrefix);
+      if (slashMatch != null) {
+        nextSlash = slashMatch.group(1) ?? '';
+      }
+    }
+    if (nextSlash != _slashQuery || nextWiki != _wikiQuery) {
+      setState(() {
+        _slashQuery = nextSlash;
+        _wikiQuery = nextWiki;
+      });
+    }
+  }
+
+  void _clearActiveSlashOrWikiToken({required String tokenPrefix}) {
+    if (_formatMode == EditorFormatMode.richText) {
+      final node = _findActiveTextBlock();
+      final ctrl = node?.textCtrl;
+      if (node == null || ctrl == null) return;
+      final pos = ctrl.selection.baseOffset.clamp(0, ctrl.text.length);
+      final idx = ctrl.text.substring(0, pos).lastIndexOf(tokenPrefix);
+      if (idx < 0) return;
+      final next = ctrl.text.replaceRange(idx, pos, '');
+      _internalMutating = true;
+      node.lastCleanText = next;
+      ctrl.value = TextEditingValue(
+        text: next,
+        selection: TextSelection.collapsed(offset: idx),
+      );
+      _internalMutating = false;
+      _markDirtyAndSnapshot(forceSnapshot: false);
+    } else if (_mdCtrl != null) {
+      final ctrl = _mdCtrl!;
+      final pos = ctrl.selection.baseOffset.clamp(0, ctrl.text.length);
+      final idx = ctrl.text.substring(0, pos).lastIndexOf(tokenPrefix);
+      if (idx < 0) return;
+      final next = ctrl.text.replaceRange(idx, pos, '');
+      ctrl.value = TextEditingValue(
+        text: next,
+        selection: TextSelection.collapsed(offset: idx),
+      );
+      _prevMdText = next;
+      _markDirtyAndSnapshot(forceSnapshot: false);
+    }
+  }
+
+  void _insertTextAtCursor(String snippet) {
+    if (_formatMode == EditorFormatMode.richText) {
+      final node = _findActiveTextBlock();
+      final ctrl = node?.textCtrl;
+      if (node == null || ctrl == null) return;
+      final sel = ctrl.selection;
+      final start = sel.isValid ? sel.start.clamp(0, ctrl.text.length) : ctrl.text.length;
+      final end = sel.isValid ? sel.end.clamp(0, ctrl.text.length) : ctrl.text.length;
+      final next = ctrl.text.replaceRange(start, end, snippet);
+      _onBlockTextChanged(node, next);
+      if (!next.contains('\n')) {
+        _internalMutating = true;
+        ctrl.value = TextEditingValue(
+          text: next,
+          selection: TextSelection.collapsed(offset: start + snippet.length),
+        );
+        _internalMutating = false;
+      }
+      _markDirtyAndSnapshot(forceSnapshot: true);
+      setState(() {});
+    } else if (_mdCtrl != null) {
+      final ctrl = _mdCtrl!;
+      final sel = ctrl.selection;
+      final start = sel.isValid ? sel.start.clamp(0, ctrl.text.length) : ctrl.text.length;
+      final end = sel.isValid ? sel.end.clamp(0, ctrl.text.length) : ctrl.text.length;
+      final next = ctrl.text.replaceRange(start, end, snippet);
+      ctrl.value = TextEditingValue(
+        text: next,
+        selection: TextSelection.collapsed(offset: start + snippet.length),
+      );
+      _prevMdText = next;
+      _markDirtyAndSnapshot(forceSnapshot: true);
+      setState(() {});
+    }
+  }
+
+  Future<void> _executeSlashCommand(SlashCommandKind kind) async {
+    setState(() => _slashQuery = null);
+    _clearActiveSlashOrWikiToken(tokenPrefix: '/');
+    final p = _resolvePalette(context);
+    switch (kind) {
+      case SlashCommandKind.heading1:
+        _applyShortcutFormat('h1');
+        break;
+      case SlashCommandKind.heading2:
+        _applyShortcutFormat('h2');
+        break;
+      case SlashCommandKind.heading3:
+        _applyShortcutFormat('h3');
+        break;
+      case SlashCommandKind.todo:
+        _applyShortcutFormat('todo');
+        break;
+      case SlashCommandKind.bullet:
+        _applyShortcutFormat('bullet');
+        break;
+      case SlashCommandKind.ordered:
+        if (_formatMode == EditorFormatMode.richText) {
+          _toggleRichBlockKind(RichBlockKind.ordered);
+        } else {
+          _toggleMdLinePrefix('1. ');
+        }
+        break;
+      case SlashCommandKind.quote:
+        if (_formatMode == EditorFormatMode.richText) {
+          _toggleRichBlockKind(RichBlockKind.quote);
+        } else {
+          _toggleMdLinePrefix('> ');
+        }
+        break;
+      case SlashCommandKind.codeBlock:
+        if (_formatMode == EditorFormatMode.richText) {
+          final active = _findActiveTextBlock();
+          final idx = active == null ? _blocks.length - 1 : _blocks.indexOf(active);
+          final codeNode = _createBlockNode(
+            const ParsedRichBlock(kind: RichBlockKind.code, codeLanguage: 'text'),
+            p,
+          );
+          setState(() => _blocks.insert((idx + 1).clamp(0, _blocks.length), codeNode));
+          _markDirtyAndSnapshot(forceSnapshot: true);
+          WidgetsBinding.instance.addPostFrameCallback((_) => codeNode.focusNode?.requestFocus());
+        } else {
+          _insertTextAtCursor('```\n\n```');
+        }
+        break;
+      case SlashCommandKind.toggleBlock:
+        if (_formatMode == EditorFormatMode.richText) {
+          final active = _findActiveTextBlock();
+          final idx = active == null ? _blocks.length - 1 : _blocks.indexOf(active);
+          final toggleNode = _createBlockNode(
+            const ParsedRichBlock(kind: RichBlockKind.toggle, text: '折叠标题', toggleBody: ''),
+            p,
+          )..toggleExpanded = true;
+          setState(() => _blocks.insert((idx + 1).clamp(0, _blocks.length), toggleNode));
+          _markDirtyAndSnapshot(forceSnapshot: true);
+          WidgetsBinding.instance.addPostFrameCallback((_) => toggleNode.focusNode?.requestFocus());
+        } else {
+          _insertTextAtCursor('<details><summary>折叠标题</summary>\n内容\n</details>');
+        }
+        break;
+      case SlashCommandKind.divider:
+        if (_formatMode == EditorFormatMode.richText) {
+          final active = _findActiveTextBlock();
+          final idx = active == null ? _blocks.length - 1 : _blocks.indexOf(active);
+          final div = _createBlockNode(const ParsedRichBlock(kind: RichBlockKind.divider), p);
+          final after = _createBlockNode(const ParsedRichBlock(kind: RichBlockKind.paragraph), p);
+          setState(() {
+            final pos = (idx + 1).clamp(0, _blocks.length);
+            _blocks.insert(pos, div);
+            _blocks.insert(pos + 1, after);
+          });
+          _markDirtyAndSnapshot(forceSnapshot: true);
+          WidgetsBinding.instance.addPostFrameCallback((_) => after.focusNode?.requestFocus());
+        } else {
+          _insertTextAtCursor('\n---\n');
+        }
+        break;
+      case SlashCommandKind.table:
+        final tableMd = await showMarkdownTableEditor(context, p);
+        if (tableMd != null && mounted) _insertTextAtCursor('\n$tableMd\n');
+        break;
+      case SlashCommandKind.mathBlock:
+        _insertTextAtCursor('\n\$\$\nE = mc^2\n\$\$\n');
+        break;
+      case SlashCommandKind.dateStamp:
+        final stamp = DateFormat('yyyy-MM-dd HH:mm').format(DateTime.now());
+        _insertTextAtCursor(stamp);
+        break;
+      case SlashCommandKind.wikiLink:
+        _insertTextAtCursor('[[');
+        setState(() => _wikiQuery = '');
+        break;
+      case SlashCommandKind.image:
+        await _pickAndInsertImage();
+        break;
+      case SlashCommandKind.smartLink:
+        await _pasteSmartWebLink();
+        break;
+      case SlashCommandKind.voiceMemo:
+        await _openVoiceMemoFlow();
+        break;
+      case SlashCommandKind.aiWrite:
+        await _openAiAssistant();
+        break;
+    }
+  }
+
+  void _insertWikiLinkSelection(String title) {
+    setState(() => _wikiQuery = null);
+    _clearActiveSlashOrWikiToken(tokenPrefix: '[[');
+    _insertTextAtCursor('[[$title]]');
+  }
+
+  Future<void> _openOrCreateWikiLink(String targetTitle) async {
+    final clean = targetTitle.trim();
+    if (clean.isEmpty) return;
+    if (!await _flushSave() || !mounted) return;
+    final lower = clean.toLowerCase();
+    NoteSummaryModel? hit = widget.controller.notes
+        .where((n) => !n.isLocked && n.deletedAt == null && n.title.trim().toLowerCase() == lower)
+        .firstOrNull;
+    if (hit == null) {
+      try {
+        final searchHits = await _core.searchNotes(clean);
+        hit = searchHits
+            .map((h) => h.note)
+            .where((n) => n.title.trim().toLowerCase() == lower)
+            .firstOrNull;
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    if (hit != null) {
+      widget.onOpenLinkedNote(hit.id);
+      return;
+    }
+    final create = await showSmartisanDialog(
+      context: context,
+      isDark: _resolvePalette(context).isDark,
+      title: '创建关联便签？',
+      message: context.english
+          ? 'Note "$clean" does not exist yet. Create and open it?'
+          : '未找到便签「$clean」，是否立即新建并跳转？',
+      confirmText: '新建并打开',
+    );
+    if (create == true && mounted) {
+      final created = await widget.controller.createNewNote(initialContent: '# $clean\n\n');
+      if (mounted) widget.onOpenLinkedNote(created.id);
+    }
+  }
+
+  void _toggleFindBar() {
+    if (_note == null || (_note!.isLocked && !_unlockedForSession)) return;
+    setState(() {
+      _findOpen = !_findOpen;
+      if (!_findOpen) {
+        _findMatches = const [];
+        _activeFindIndex = 0;
+      } else {
+        _recomputeFindMatches(_findCtrl.text);
+      }
+    });
+  }
+
+  void _openFindWithQuery(String query) {
+    _findCtrl.text = query;
+    setState(() => _findOpen = true);
+    _recomputeFindMatches(query, jump: true);
+  }
+
+  void _recomputeFindMatches(String query, {bool jump = false}) {
+    final q = query.trim().toLowerCase();
+    final content = _currentMarkdown();
+    final matches = <int>[];
+    if (q.isNotEmpty) {
+      final lower = content.toLowerCase();
+      var from = 0;
+      while (from <= lower.length - q.length) {
+        final idx = lower.indexOf(q, from);
+        if (idx < 0) break;
+        matches.add(idx);
+        from = idx + q.length;
+      }
+    }
+    setState(() {
+      _findMatches = matches;
+      _activeFindIndex = matches.isEmpty ? 0 : _activeFindIndex.clamp(0, matches.length - 1);
+    });
+    if (jump && matches.isNotEmpty) _jumpToActiveFindMatch();
+  }
+
+  void _jumpToActiveFindMatch() {
+    if (_findMatches.isEmpty) return;
+    final offset = _findMatches[_activeFindIndex];
+    final len = _findCtrl.text.trim().length;
+    final total = _currentMarkdown().length;
+    if (_formatMode == EditorFormatMode.markdown || _formatMode == EditorFormatMode.plain) {
+      if (_readingMarkdown) setState(() => _editing = true);
+      final ctrl = _mdCtrl;
+      if (ctrl != null && offset + len <= ctrl.text.length) {
+        ctrl.selection = TextSelection(baseOffset: offset, extentOffset: offset + len);
+      }
+    }
+    if (_editorScrollCtrl.hasClients && total > 0) {
+      final maxScroll = _editorScrollCtrl.position.maxScrollExtent;
+      final ratio = (offset / total).clamp(0.0, 1.0);
+      _editorScrollCtrl.animateTo(
+        (ratio * maxScroll).clamp(0.0, maxScroll),
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
+  void _stepFindMatch(int delta) {
+    if (_findMatches.isEmpty) return;
+    setState(() {
+      _activeFindIndex = (_activeFindIndex + delta) % _findMatches.length;
+      if (_activeFindIndex < 0) _activeFindIndex += _findMatches.length;
+    });
+    _jumpToActiveFindMatch();
+  }
+
+  void _replaceCurrentFindMatch() {
+    if (!_canEditBody || _findMatches.isEmpty) return;
+    final q = _findCtrl.text.trim();
+    if (q.isEmpty) return;
+    final content = _currentMarkdown();
+    final start = _findMatches[_activeFindIndex];
+    if (start + q.length > content.length) return;
+    final replacement = _replaceCtrl.text;
+    final updated = content.replaceRange(start, start + q.length, replacement);
+    _undoStack.add(content);
+    _redoStack.clear();
+    _lastSnapshot = updated;
+    _applySerializedDocument(updated);
+    _scheduleSave(updated);
+    _recomputeFindMatches(q, jump: true);
+  }
+
+  void _replaceAllFindMatches() {
+    if (!_canEditBody || _findMatches.isEmpty) return;
+    final q = _findCtrl.text.trim();
+    if (q.isEmpty) return;
+    final content = _currentMarkdown();
+    final replacement = _replaceCtrl.text;
+    final updated = content.replaceAll(RegExp(RegExp.escape(q), caseSensitive: false), replacement);
+    if (updated == content) return;
+    final count = _findMatches.length;
+    _undoStack.add(content);
+    _redoStack.clear();
+    _lastSnapshot = updated;
+    _applySerializedDocument(updated);
+    _scheduleSave(updated);
+    _recomputeFindMatches(q);
+    showSmartisanToast(context, context.english ? 'Replaced $count matches' : '已替换 $count 处');
+  }
+
+  void _toggleFocusMode() {
+    HapticFeedback.selectionClick();
+    setState(() => _focusMode = !_focusMode);
+    if (widget.onToggleSidebar != null && _focusMode != widget.sidebarCollapsed) {
+      widget.onToggleSidebar!();
+    }
+  }
+
+  void _toggleMarkdownLivePreview() {
+    if (_formatMode != EditorFormatMode.markdown) return;
+    setState(() {
+      if (!_editing) _editing = true;
+      _livePreview = !_livePreview;
+    });
+    _syncHandleBarState();
+  }
+
+  Future<void> _openTocSheet() async {
+    final p = _resolvePalette(context);
+    final selected = await showDocumentTocSheet(context, p, _currentMarkdown());
+    if (selected == null || !mounted) return;
+    final total = _currentMarkdown().length;
+    if (_editorScrollCtrl.hasClients && total > 0) {
+      final ratio = (selected.charOffset / total).clamp(0.0, 1.0);
+      final target = ratio * _editorScrollCtrl.position.maxScrollExtent;
+      await _editorScrollCtrl.animateTo(
+        target,
+        duration: const Duration(milliseconds: 240),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
+  Future<void> _openVoiceMemoFlow() async {
+    if (!_canEditBody) return;
+    final p = _resolvePalette(context);
+    final transcript = await showVoiceMemoSheet(context, widget.controller, p);
+    if (transcript == null || transcript.trim().isEmpty || !mounted) return;
+    final current = _currentMarkdown();
+    final next = current.trim().isEmpty
+        ? transcript.trim()
+        : '${current.trimRight()}\n\n${transcript.trim()}';
+    _undoStack.add(current);
+    _redoStack.clear();
+    _lastSnapshot = next;
+    _applySerializedDocument(next);
+    await _flushSave();
+    if (mounted) showSmartisanToast(context, '已插入语音转写内容');
+  }
+
+  Future<void> _pasteSmartWebLink() async {
+    if (!_canEditBody) return;
+    final clip = await Clipboard.getData(Clipboard.kTextPlain);
+    final raw = clip?.text?.trim() ?? '';
+    final uri = Uri.tryParse(raw);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https') || uri.host.isEmpty) {
+      if (mounted) showSmartisanToast(context, '剪贴板中未检测到 HTTP/HTTPS 网页链接');
+      return;
+    }
+    if (mounted) showSmartisanToast(context, '正在获取网页标题…');
+    String title = uri.host;
+    try {
+      title = await _core.fetchPageTitle(raw);
+    } catch (_) {}
+    if (!mounted) return;
+    final safeTitle = title.replaceAll('[', '【').replaceAll(']', '】');
+    _insertTextAtCursor('[$safeTitle]($raw)');
+    showSmartisanToast(context, '已插入网页标题链接');
+  }
+
+  static final RegExp _kExternalImgRe = RegExp(r'!\[([^\]]*)\]\((https?://[^)\s]+)\)');
+
+  Future<void> _localizeExternalImages() async {
+    if (!_canEditBody) return;
+    final content = _currentMarkdown();
+    final matches = _kExternalImgRe.allMatches(content).toList();
+    if (matches.isEmpty) {
+      showSmartisanToast(context, '当前便签没有需要本地化的外链图片');
+      return;
+    }
+    setState(() => _importingPhotos = true);
+    var updated = content;
+    var okCount = 0;
+    try {
+      for (final m in matches) {
+        final alt = m.group(1) ?? '';
+        final url = m.group(2)!;
+        try {
+          final saved = await _core.downloadRemoteImage(url);
+          final hash = saved['meta']['sha256'] as String;
+          final path = saved['path'] as String?;
+          if (path != null) await _readImageSize(path);
+          updated = updated.replaceFirst(m.group(0)!, '![$alt](attachment://$hash)');
+          okCount++;
+        } catch (_) {}
+      }
+      if (!mounted) return;
+      if (okCount > 0) {
+        _undoStack.add(content);
+        _redoStack.clear();
+        _lastSnapshot = updated;
+        _applySerializedDocument(updated);
+        await _flushSave();
+        if (mounted) showSmartisanToast(context, '已将 $okCount 张外链图片保存至本机');
+      } else {
+        showSmartisanToast(context, '外链图片下载失败，请检查网络连接');
+      }
+    } finally {
+      if (mounted) setState(() => _importingPhotos = false);
+    }
+  }
+
+  Future<void> _ocrImageBlock(RichBlockNode block, String path) async {
+    if (_ocrBusy) return;
+    if (!widget.controller.hasAiConfigured) {
+      showSmartisanToast(context, '请先在设置中配置支持识图的 AI 模型');
+      return;
+    }
+    setState(() => _ocrBusy = true);
+    showSmartisanToast(context, '正在识别图片文字…');
+    try {
+      final bytes = await File(path).readAsBytes();
+      final text = await _core.ocrImage(base64Encode(bytes));
+      if (!mounted) return;
+      final clean = text.trim();
+      if (clean.isEmpty) {
+        showSmartisanToast(context, '未识别到文字');
+        return;
+      }
+      final p = _resolvePalette(context);
+      final action = await showDialog<String>(
+        context: context,
+        builder: (dCtx) => AlertDialog(
+          backgroundColor: p.isDark ? const Color(0xFF262426) : const Color(0xFFFFFCF6),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          title: Text(dCtx.tr('图片文字识别结果'), style: TextStyle(color: p.listTitle, fontSize: 16)),
+          content: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 280, maxWidth: 420),
+            child: SingleChildScrollView(
+              child: SelectableText(
+                clean,
+                style: TextStyle(color: p.bodyText, fontSize: 14.5, height: 1.55),
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dCtx, 'copy'),
+              child: Text(dCtx.tr('复制')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dCtx, 'insert'),
+              child: Text(dCtx.tr('插入图片下方')),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || action == null) return;
+      if (action == 'copy') {
+        await Clipboard.setData(ClipboardData(text: clean));
+        if (mounted) showSmartisanToast(context, '已复制识别文字');
+      } else if (action == 'insert') {
+        final idx = _blocks.indexOf(block);
+        final inserted = parseMarkdownToBlocks(clean)
+            .map((parsed) => _createBlockNode(parsed, _resolvePalette(context)))
+            .toList();
+        setState(() {
+          _blocks.insertAll((idx + 1).clamp(0, _blocks.length), inserted);
+        });
+        _markDirtyAndSnapshot(forceSnapshot: true);
+        await _flushSave();
+        if (mounted) showSmartisanToast(context, '已插入识别文字');
+      }
+    } catch (e) {
+      if (mounted) showSmartisanToast(context, e is StateError ? e.message : '识图失败，请确认模型支持图片输入');
+    } finally {
+      if (mounted) setState(() => _ocrBusy = false);
+    }
+  }
+
+  Future<void> _openConflictMergeFlow() async {
+    final note = _note;
+    final partnerSummary = _conflictPartner;
+    if (note == null || partnerSummary == null) return;
+    if (!await _flushSave() || !mounted) return;
+    final partner = await _core.getNote(partnerSummary.id);
+    if (partner == null || !mounted) return;
+    final res = await showConflictMergeSheet(
+      context,
+      controller: widget.controller,
+      palette: _resolvePalette(context),
+      currentNote: note.copyWith(content: _currentMarkdown()),
+      partnerNote: partner,
+    );
+    if (res == null || !mounted) return;
+    final prev = _currentMarkdown();
+    if (res.mergedContent != prev) {
+      _undoStack.add(prev);
+      _redoStack.clear();
+      _lastSnapshot = res.mergedContent;
+      _applySerializedDocument(res.mergedContent);
+      await _flushSave();
+    }
+    if (res.deletePartner) {
+      await widget.controller.softDeleteNote(partner.id);
+    }
+    if (mounted) {
+      setState(() => _conflictPartner = null);
+      showSmartisanToast(context, '冲突已合并解决');
+    }
+  }
+
+  void _applyShortcutFormat(String kind) {
+    if (!_canEditBody) return;
+    if (_formatMode == EditorFormatMode.richText) {
+      switch (kind) {
+        case 'bold':
+          _toggleRichBold();
+          break;
+        case 'italic':
+          _wrapRichInline('*', '*');
+          break;
+        case 'code':
+          _wrapRichInline('`', '`');
+          break;
+        case 'highlight':
+          _wrapRichInline('==', '==');
+          break;
+        case 'h1':
+        case 'h2':
+        case 'h3':
+          final level = int.parse(kind.substring(1));
+          _applyBlockFormat((targets) {
+            for (final b in targets) {
+              b.kind = b.textCtrl!.kind = RichBlockKind.heading;
+              b.headingLevel = b.textCtrl!.headingLevel = level;
+            }
+          });
+          break;
+        case 'todo':
+          _toggleRichBlockKind(RichBlockKind.todo);
+          break;
+        case 'bullet':
+          _toggleRichBlockKind(RichBlockKind.bullet);
+          break;
+      }
+      return;
+    }
+    if (_formatMode == EditorFormatMode.markdown) {
+      switch (kind) {
+        case 'bold':
+          _insertMdFormatting('**', '**');
+          break;
+        case 'italic':
+          _insertMdFormatting('*', '*');
+          break;
+        case 'code':
+          _insertMdFormatting('`', '`');
+          break;
+        case 'highlight':
+          _insertMdFormatting('==', '==');
+          break;
+        case 'h1':
+          _toggleMdLinePrefix('# ');
+          break;
+        case 'h2':
+          _toggleMdLinePrefix('## ');
+          break;
+        case 'h3':
+          _toggleMdLinePrefix('### ');
+          break;
+        case 'todo':
+          _toggleMdTodo();
+          break;
+        case 'bullet':
+          _toggleMdLinePrefix('- ');
+          break;
+      }
+    }
+  }
+
+  void _wrapRichInline(String left, String right) {
+    final node = _findActiveTextBlock();
+    final ctrl = node?.textCtrl;
+    if (node == null || ctrl == null) return;
+    final sel = ctrl.selection;
+    final start = sel.isValid ? sel.start.clamp(0, ctrl.text.length) : ctrl.text.length;
+    final end = sel.isValid ? sel.end.clamp(0, ctrl.text.length) : ctrl.text.length;
+    final inner = ctrl.text.substring(start, end);
+    final next = ctrl.text.replaceRange(start, end, '$left$inner$right');
+    _internalMutating = true;
+    node.lastCleanText = next;
+    ctrl.value = TextEditingValue(
+      text: next,
+      selection: TextSelection.collapsed(
+        offset: inner.isEmpty ? start + left.length : start + left.length + inner.length + right.length,
+      ),
+    );
+    _internalMutating = false;
+    _markDirtyAndSnapshot(forceSnapshot: true);
+    setState(() {});
   }
 
   void _applySerializedDocument(String nextContent) {
@@ -2397,6 +3166,18 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     final p = _resolvePalette(context);
 
     final options = <SmartisanMenuOption<String>>[
+      if (!note.isLocked) const SmartisanMenuOption(label: '页内查找与替换', value: 'find'),
+      if (!note.isLocked) const SmartisanMenuOption(label: '文档目录', value: 'toc'),
+      if (!note.isLocked)
+        SmartisanMenuOption(label: _focusMode ? '退出专注写作' : '专注写作模式', value: 'focus'),
+      if (!note.isLocked) const SmartisanMenuOption(label: '语音速记转文字', value: 'voice'),
+      if (!note.isLocked) const SmartisanMenuOption(label: '粘贴网页标题链接', value: 'smart_link'),
+      if (!note.isLocked && _kExternalImgRe.hasMatch(_currentMarkdown()))
+        const SmartisanMenuOption(label: '下载外链图片到本机', value: 'localize_images'),
+      if (!note.isLocked && _conflictPartner != null)
+        const SmartisanMenuOption(label: '对比合并冲突副本', value: 'conflict_merge'),
+      if (!note.isLocked && widget.onPinStickyNote != null)
+        const SmartisanMenuOption(label: '固定为悬浮便签', value: 'pin_sticky'),
       if (!note.isLocked) const SmartisanMenuOption(label: '时光机历史版本', value: 'history'),
       SmartisanMenuOption(label: note.isLocked ? '解除此便签加密' : '私密加密此便签', value: 'lock'),
       SmartisanMenuOption(label: note.isPinned ? '取消置顶' : '置顶此便签', value: 'pin'),
@@ -2412,6 +3193,30 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     if (choice == null || !mounted) return;
 
     switch (choice) {
+      case 'find':
+        _toggleFindBar();
+        break;
+      case 'toc':
+        await _openTocSheet();
+        break;
+      case 'focus':
+        _toggleFocusMode();
+        break;
+      case 'voice':
+        await _openVoiceMemoFlow();
+        break;
+      case 'smart_link':
+        await _pasteSmartWebLink();
+        break;
+      case 'localize_images':
+        await _localizeExternalImages();
+        break;
+      case 'conflict_merge':
+        await _openConflictMergeFlow();
+        break;
+      case 'pin_sticky':
+        widget.onPinStickyNote?.call(note.copyWith(content: _currentMarkdown()));
+        break;
       case 'history':
         if (!await _flushSave() || !mounted) return;
         showModalBottomSheet<void>(
@@ -2693,7 +3498,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
         (!note.isLocked || _unlockedForSession) &&
         _editing &&
         !_aiPanelActive &&
-        _formatMode != EditorFormatMode.plain &&
+        (_formatMode == EditorFormatMode.richText || _formatMode == EditorFormatMode.markdown) &&
         _hasTextFocus &&
         !_keyboardDismissed;
 
@@ -2834,6 +3639,66 @@ class _NoteEditorPageState extends State<NoteEditorPage>
                   child: paper,
                 ),
         ),
+        if (_slashQuery != null && _canEditBody && !_aiPanelActive)
+          SlashCommandBar(
+            palette: p,
+            query: _slashQuery!,
+            onSelect: _executeSlashCommand,
+            onDismiss: () => setState(() => _slashQuery = null),
+          ),
+        if (_wikiQuery != null && _canEditBody && !_aiPanelActive)
+          WikiLinkSuggestBar(
+            palette: p,
+            query: _wikiQuery!,
+            candidates: widget.controller.notes,
+            onSelect: _insertWikiLinkSelection,
+            onDismiss: () => setState(() => _wikiQuery = null),
+          ),
+        if (_focusMode && note != null)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
+            decoration: BoxDecoration(
+              color: p.isDark ? const Color(0xFF222022) : const Color(0xFFF6ECDA),
+              border: Border(top: BorderSide(color: p.dividerDark, width: .6)),
+            ),
+            child: ValueListenableBuilder<int>(
+              valueListenable: _wordCountNotifier,
+              builder: (_, count, _) {
+                final paras = _currentMarkdown()
+                    .split('\n')
+                    .where((l) => l.trim().isNotEmpty)
+                    .length;
+                final mins = (count / 300).ceil().clamp(1, 999);
+                return Row(
+                  children: [
+                    Icon(Icons.center_focus_strong_outlined, size: 14, color: p.quoteText),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        context.english
+                            ? 'Focus mode · $count chars · $paras paragraphs · ~$mins min read'
+                            : '专注写作 · $count 字 · $paras 段 · 约 $mins 分钟阅读',
+                        style: TextStyle(fontSize: 12, color: p.quoteText),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    GestureDetector(
+                      onTap: _toggleFocusMode,
+                      child: Text(
+                        context.tr('退出专注'),
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: p.isDark ? const Color(0xFFD1AF85) : p.titleBarColor,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
         AnimatedSwitcher(
           duration: const Duration(milliseconds: 225),
           reverseDuration: const Duration(milliseconds: 175),
@@ -3045,6 +3910,59 @@ class _NoteEditorPageState extends State<NoteEditorPage>
             bottom: 0,
             child: Column(
               children: [
+                if (_findOpen)
+                  EditorFindBar(
+                    palette: p,
+                    findController: _findCtrl,
+                    replaceController: _replaceCtrl,
+                    matchCount: _findMatches.length,
+                    activeMatchIndex: _activeFindIndex,
+                    readOnly: !_canEditBody,
+                    onQueryChanged: (q) => _recomputeFindMatches(q, jump: true),
+                    onPrevious: () => _stepFindMatch(-1),
+                    onNext: () => _stepFindMatch(1),
+                    onReplaceOne: _replaceCurrentFindMatch,
+                    onReplaceAll: _replaceAllFindMatches,
+                    onClose: _toggleFindBar,
+                  ),
+                if (_conflictPartner != null && !note.isLocked && note.deletedAt == null)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                    decoration: BoxDecoration(
+                      color: isDark ? const Color(0xFF33291E) : const Color(0xFFFDF2DF),
+                      border: Border(bottom: BorderSide(color: p.dividerDark, width: .6)),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.compare_arrows_rounded,
+                          size: 16,
+                          color: isDark ? const Color(0xFFE6B566) : const Color(0xFFB56E18),
+                        ),
+                        const SizedBox(width: 7),
+                        Expanded(
+                          child: Text(
+                            context.tr('检测到同步冲突副本，可对比合并两版内容'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 12.5, color: p.pullRefreshText),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        GestureDetector(
+                          onTap: _openConflictMergeFlow,
+                          child: Text(
+                            context.tr('对比合并'),
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: isDark ? const Color(0xFFE6B566) : const Color(0xFFB56E18),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 if (_formatMode == EditorFormatMode.markdown)
                   AnimatedSize(
                     duration: const Duration(milliseconds: 190),
@@ -3061,6 +3979,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
                               palette: p,
                               scale: widget.controller.fontScale,
                               attachment: _core.cachedAttachmentPath,
+                              onTapWikiLink: _openOrCreateWikiLink,
                             ),
                           ),
                   ),
@@ -3286,14 +4205,49 @@ class _NoteEditorPageState extends State<NoteEditorPage>
                                       ),
                                       KeyedSubtree(
                                         key: _bodyKey,
-                                        child: _formatMode == EditorFormatMode.richText
-                                            ? _buildWysiwygBlocks(
-                                                p,
-                                                note.deletedAt != null || _aiPanelActive,
-                                                lineH,
-                                              )
-                                            : _buildMarkdownOrPlainEditor(p, note, lineH),
+                                        child: switch (_formatMode) {
+                                          EditorFormatMode.richText => _buildWysiwygBlocks(
+                                            p,
+                                            note.deletedAt != null || _aiPanelActive,
+                                            lineH,
+                                          ),
+                                          EditorFormatMode.checklist => SmartisanChecklistEditor(
+                                            key: ValueKey('checklist_${note.id}'),
+                                            markdown: _mdCtrl?.text ?? note.content,
+                                            palette: p,
+                                            fontScale: widget.controller.fontScale,
+                                            readOnly: note.deletedAt != null || _aiPanelActive,
+                                            onChanged: _onStructuredModeChanged,
+                                            onEditingStarted: () {
+                                              if (!_editing) {
+                                                setState(() => _editing = true);
+                                                _syncHandleBarState();
+                                              }
+                                            },
+                                          ),
+                                          EditorFormatMode.outline => SmartisanOutlineEditor(
+                                            key: ValueKey('outline_${note.id}'),
+                                            markdown: _mdCtrl?.text ?? note.content,
+                                            palette: p,
+                                            fontScale: widget.controller.fontScale,
+                                            readOnly: note.deletedAt != null || _aiPanelActive,
+                                            onChanged: _onStructuredModeChanged,
+                                            onEditingStarted: () {
+                                              if (!_editing) {
+                                                setState(() => _editing = true);
+                                                _syncHandleBarState();
+                                              }
+                                            },
+                                          ),
+                                          _ => _buildMarkdownOrPlainEditor(p, note, lineH),
+                                        },
                                       ),
+                                      if (!_aiPanelActive && _backlinks.isNotEmpty)
+                                        BacklinksPanel(
+                                          palette: p,
+                                          backlinks: _backlinks,
+                                          onOpenNote: widget.onOpenLinkedNote,
+                                        ),
                                       if (_aiPanelActive) _buildInlineAiSection(p, aiTextColor),
                                       SizedBox(
                                         height: _aiPanelActive
@@ -3612,6 +4566,157 @@ class _NoteEditorPageState extends State<NoteEditorPage>
       );
     }
 
+    if (block.kind == RichBlockKind.code) {
+      final ctrl = block.textCtrl!;
+      final focus = block.focusNode!;
+      return Padding(
+        key: ValueKey(block.id),
+        padding: const EdgeInsets.fromLTRB(33, 6, 14, 6),
+        child: Container(
+          decoration: BoxDecoration(
+            color: palette.bodyText.withValues(alpha: palette.isDark ? .08 : .05),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: palette.dividerDark, width: .6),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(10, 4, 6, 4),
+                child: Row(
+                  children: [
+                    Text(
+                      (block.codeLanguage.isEmpty ? 'CODE' : block.codeLanguage).toUpperCase(),
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: palette.quoteText,
+                      ),
+                    ),
+                    const Spacer(),
+                    InkWell(
+                      onTap: () async {
+                        await Clipboard.setData(ClipboardData(text: ctrl.text));
+                        if (mounted) showSmartisanToast(context, '已复制代码');
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        child: Text(
+                          context.tr('复制'),
+                          style: TextStyle(fontSize: 11, color: palette.quoteText),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Divider(height: 1, color: palette.dividerDark.withValues(alpha: .6)),
+              Padding(
+                padding: const EdgeInsets.all(10),
+                child: TextField(
+                  controller: ctrl,
+                  focusNode: focus,
+                  readOnly: readOnly,
+                  maxLines: null,
+                  style: ctrl.resolveBaseStyle(),
+                  cursorColor: palette.cursorColor,
+                  onChanged: (v) => _onBlockTextChanged(block, v),
+                  decoration: InputDecoration(
+                    border: InputBorder.none,
+                    isCollapsed: true,
+                    hintText: context.tr('输入代码…'),
+                    hintStyle: TextStyle(color: palette.timeText.withValues(alpha: .5)),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (block.kind == RichBlockKind.toggle) {
+      final ctrl = block.textCtrl!;
+      final focus = block.focusNode!;
+      final bodyCtrl = block.toggleBodyCtrl ??= TextEditingController(text: block.toggleBody);
+      final bodyFocus = block.toggleBodyFocusNode ??= FocusNode();
+      return Padding(
+        key: ValueKey(block.id),
+        padding: const EdgeInsets.fromLTRB(30, 4, 14, 4),
+        child: Container(
+          decoration: BoxDecoration(
+            color: palette.bodyText.withValues(alpha: palette.isDark ? .05 : .03),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: palette.dividerDark, width: .6),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  IconButton(
+                    icon: Icon(
+                      block.toggleExpanded
+                          ? Icons.arrow_drop_down_rounded
+                          : Icons.arrow_right_rounded,
+                      size: 20,
+                      color: palette.quoteText,
+                    ),
+                    visualDensity: VisualDensity.compact,
+                    constraints: const BoxConstraints.tightFor(width: 30, height: 34),
+                    padding: EdgeInsets.zero,
+                    onPressed: () => setState(() => block.toggleExpanded = !block.toggleExpanded),
+                  ),
+                  Expanded(
+                    child: TextField(
+                      controller: ctrl,
+                      focusNode: focus,
+                      readOnly: readOnly,
+                      maxLines: 1,
+                      style: ctrl.resolveBaseStyle(),
+                      cursorColor: palette.cursorColor,
+                      onChanged: (v) => _onBlockTextChanged(block, v),
+                      decoration: InputDecoration(
+                        border: InputBorder.none,
+                        isDense: true,
+                        hintText: context.tr('折叠标题'),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if (block.toggleExpanded)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(30, 0, 12, 10),
+                  child: TextField(
+                    controller: bodyCtrl,
+                    focusNode: bodyFocus,
+                    readOnly: readOnly,
+                    maxLines: null,
+                    style: TextStyle(
+                      color: palette.bodyText,
+                      fontSize: SmartisanMetrics.detailBodySize * widget.controller.fontScale,
+                      height: 1.55,
+                    ),
+                    cursorColor: palette.cursorColor,
+                    onChanged: (v) {
+                      block.toggleBody = v;
+                      _markDirtyAndSnapshot(forceSnapshot: false);
+                    },
+                    decoration: InputDecoration(
+                      border: InputBorder.none,
+                      isCollapsed: true,
+                      hintText: context.tr('输入折叠内容…'),
+                      hintStyle: TextStyle(color: palette.timeText.withValues(alpha: .5)),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+    }
+
     if (block.kind == RichBlockKind.image && block.imageHash != null) {
       final isDragging = _draggingImageBlockId == block.id;
       final path = _core.cachedAttachmentPath(block.imageHash!);
@@ -3650,6 +4755,9 @@ class _NoteEditorPageState extends State<NoteEditorPage>
             onSelect: _unfocusAll,
             onEdit: (path) => _editImageBlock(block, path),
             onDownload: (path) => _downloadAttachmentImage(path),
+            onOcr: !readOnly && path != null && widget.controller.hasAiConfigured
+                ? () => _ocrImageBlock(block, path)
+                : null,
             onDelete: () async {
               _unfocusAll();
               final confirm = await showSmartisanDialog(
@@ -3739,6 +4847,17 @@ class _NoteEditorPageState extends State<NoteEditorPage>
           color: palette.isDark ? palette.quoteText : null,
         ),
       ),
+      RichBlockKind.ordered => Center(
+        child: Text(
+          '${_orderedNumberFor(block)}.',
+          style: TextStyle(
+            color: palette.quoteText,
+            fontSize: 13.5 * widget.controller.fontScale,
+            fontWeight: FontWeight.w600,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+      ),
       RichBlockKind.quote => Center(
         child: Image(
           image: editorImage('rtf_top_quote', false),
@@ -3751,8 +4870,8 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     };
     return Padding(
       key: ValueKey(block.id),
-      padding: const EdgeInsets.fromLTRB(
-        2 + SmartisanMetrics.detailPaddingLeft,
+      padding: EdgeInsets.fromLTRB(
+        2 + SmartisanMetrics.detailPaddingLeft + block.indent * 20.0,
         0,
         2 + SmartisanMetrics.detailPaddingRight,
         0,
@@ -3814,6 +4933,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
           scale: widget.controller.fontScale,
           attachment: _core.cachedAttachmentPath,
           onEdit: _canEditBody ? _editMarkdown : null,
+          onTapWikiLink: _openOrCreateWikiLink,
         ),
       );
     }
@@ -3874,6 +4994,17 @@ class _NoteEditorPageState extends State<NoteEditorPage>
         ],
       ),
     );
+  }
+
+  int _orderedNumberFor(RichBlockNode block) {
+    final idx = _blocks.indexOf(block);
+    if (idx < 0) return 1;
+    var count = 1;
+    for (var i = idx - 1; i >= 0; i--) {
+      if (_blocks[i].kind != RichBlockKind.ordered) break;
+      if (_blocks[i].indent == block.indent) count++;
+    }
+    return count;
   }
 }
 
@@ -3961,6 +5092,13 @@ class _FormatMenuButtonState extends State<_FormatMenuButton> {
       EditorFormatMode.plain => 'style_icon_full',
       EditorFormatMode.markdown => 'md_active',
       EditorFormatMode.richText => 'icon_detail_mode_rtf',
+      EditorFormatMode.checklist => null,
+      EditorFormatMode.outline => null,
+    };
+    final vectorIcon = switch (widget.mode) {
+      EditorFormatMode.checklist => Icons.checklist_rounded,
+      EditorFormatMode.outline => Icons.account_tree_outlined,
+      _ => null,
     };
     return Tooltip(
       message: context.tr('排版模式'),
@@ -3975,12 +5113,23 @@ class _FormatMenuButtonState extends State<_FormatMenuButton> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Image(
-                image: editorImage(icon, widget.dark),
-                width: 28,
-                height: 17,
-                fit: BoxFit.contain,
-              ),
+              if (icon != null)
+                Image(
+                  image: editorImage(icon, widget.dark),
+                  width: 28,
+                  height: 17,
+                  fit: BoxFit.contain,
+                )
+              else
+                SizedBox(
+                  width: 28,
+                  height: 17,
+                  child: Icon(
+                    vectorIcon,
+                    size: 16,
+                    color: widget.dark ? const Color(0xFFD1AF85) : const Color(0xFF7D634A),
+                  ),
+                ),
               Image(
                 image: editorImage(_down ? 'icon_arrows_press' : 'icon_arrows_normal', widget.dark),
                 width: 24,
@@ -4078,7 +5227,7 @@ class _AnchoredFormatModePopover extends StatelessWidget {
   final EditorFormatMode currentMode;
   final ValueChanged<EditorFormatMode> onSelectMode;
 
-  String _iconKeyFor(EditorFormatMode mode) {
+  String? _iconKeyFor(EditorFormatMode mode) {
     switch (mode) {
       case EditorFormatMode.plain:
         return 'style_icon_full';
@@ -4086,6 +5235,20 @@ class _AnchoredFormatModePopover extends StatelessWidget {
         return 'style_icon_rich';
       case EditorFormatMode.markdown:
         return 'style_icon_markdown';
+      case EditorFormatMode.checklist:
+      case EditorFormatMode.outline:
+        return null;
+    }
+  }
+
+  IconData? _vectorIconFor(EditorFormatMode mode) {
+    switch (mode) {
+      case EditorFormatMode.checklist:
+        return Icons.checklist_rounded;
+      case EditorFormatMode.outline:
+        return Icons.account_tree_outlined;
+      default:
+        return null;
     }
   }
 
@@ -4105,6 +5268,7 @@ class _AnchoredFormatModePopover extends StatelessWidget {
             _PopoverMenuRow(
               isDark: isDark,
               iconKey: _iconKeyFor(modes[i]),
+              iconData: _vectorIconFor(modes[i]),
               label: modes[i].displayName,
               textColor: textColor,
               checked: currentMode == modes[i],
@@ -4219,7 +5383,8 @@ class _PopoverTopArrowPainter extends CustomPainter {
 class _PopoverMenuRow extends StatefulWidget {
   const _PopoverMenuRow({
     required this.isDark,
-    required this.iconKey,
+    this.iconKey,
+    this.iconData,
     required this.label,
     required this.textColor,
     required this.onTap,
@@ -4227,7 +5392,8 @@ class _PopoverMenuRow extends StatefulWidget {
   });
 
   final bool isDark;
-  final String iconKey;
+  final String? iconKey;
+  final IconData? iconData;
   final String label;
   final Color textColor;
   final VoidCallback onTap;
@@ -4258,12 +5424,23 @@ class _PopoverMenuRowState extends State<_PopoverMenuRow> {
         padding: const EdgeInsets.symmetric(horizontal: 12),
         child: Row(
           children: [
-            Image(
-              image: editorImage(widget.iconKey, widget.isDark),
-              width: 23,
-              height: 17,
-              fit: BoxFit.contain,
-            ),
+            if (widget.iconKey != null)
+              Image(
+                image: editorImage(widget.iconKey!, widget.isDark),
+                width: 23,
+                height: 17,
+                fit: BoxFit.contain,
+              )
+            else
+              SizedBox(
+                width: 23,
+                height: 17,
+                child: Icon(
+                  widget.iconData ?? Icons.notes_rounded,
+                  size: 16,
+                  color: widget.textColor,
+                ),
+              ),
             const SizedBox(width: 10),
             Expanded(
               child: Text(
@@ -4308,6 +5485,7 @@ class _SmartisanImageBlockCard extends StatefulWidget {
     required this.onCaptionChanged,
     required this.onEdit,
     required this.onDownload,
+    this.onOcr,
     required this.onDelete,
     required this.onQuickMoveTap,
     required this.onDragStart,
@@ -4331,6 +5509,7 @@ class _SmartisanImageBlockCard extends StatefulWidget {
   final ValueChanged<String> onCaptionChanged;
   final ValueChanged<String> onEdit;
   final ValueChanged<String> onDownload;
+  final VoidCallback? onOcr;
   final VoidCallback onDelete;
   final VoidCallback onQuickMoveTap;
   final ValueChanged<Offset> onDragStart;
@@ -4461,6 +5640,41 @@ class _SmartisanImageBlockCardState extends State<_SmartisanImageBlockCard> {
                                     _action('insert', '裁剪旋转', '裁剪', () => widget.onEdit(path)),
                                 ],
                                 if (path != null) ...[
+                                  if (widget.onOcr != null)
+                                    Tooltip(
+                                      message: context.tr('识别图中文字'),
+                                      child: GestureDetector(
+                                        behavior: HitTestBehavior.opaque,
+                                        onTap: () {
+                                          HapticFeedback.selectionClick();
+                                          setState(() => _expanded = false);
+                                          widget.onOcr!();
+                                        },
+                                        child: SizedBox(
+                                          width: 44,
+                                          height: 52,
+                                          child: Column(
+                                            mainAxisAlignment: MainAxisAlignment.center,
+                                            children: [
+                                              const Icon(
+                                                Icons.document_scanner_outlined,
+                                                size: 22,
+                                                color: Colors.white,
+                                              ),
+                                              const SizedBox(height: 3),
+                                              Text(
+                                                context.tr('识字'),
+                                                style: const TextStyle(
+                                                  color: Colors.white,
+                                                  fontSize: 10,
+                                                  height: 1.15,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ),
                                   _action('save', '导出图片', '导出', () => widget.onDownload(path)),
                                   _action(
                                     'detail',
