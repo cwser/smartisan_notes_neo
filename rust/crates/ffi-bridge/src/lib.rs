@@ -46,8 +46,8 @@ fn ok_json(val: Value) -> *mut c_char {
     to_c_string(json!({ "ok": true, "data": val }).to_string())
 }
 
-fn err_json(msg: impl ToString) -> *mut c_char {
-    to_c_string(json!({ "ok": false, "error": msg.to_string() }).to_string())
+fn err_json(msg: impl std::fmt::Display) -> *mut c_char {
+    to_c_string(json!({ "ok": false, "error": format!("{msg:#}") }).to_string())
 }
 
 fn read_c_str(ptr: *const c_char) -> Result<String> {

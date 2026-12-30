@@ -10,11 +10,26 @@ use crate::backend::RemoteObject;
 
 type BeforePublish = Box<dyn FnOnce() -> Result<()> + Send>;
 
-#[derive(Default)]
 struct MockWebDav {
+    mode: WriteMode,
     reject_probe: bool,
     before_publish: Mutex<Option<BeforePublish>>,
     files: Mutex<HashMap<String, (Vec<u8>, String)>>,
+    get_calls: Mutex<usize>,
+    list_calls: Mutex<usize>,
+}
+
+impl Default for MockWebDav {
+    fn default() -> Self {
+        Self {
+            mode: WriteMode::Conditional,
+            reject_probe: false,
+            before_publish: Mutex::new(None),
+            files: Mutex::new(HashMap::new()),
+            get_calls: Mutex::new(0),
+            list_calls: Mutex::new(0),
+        }
+    }
 }
 
 #[async_trait]
@@ -27,7 +42,26 @@ impl SyncBackend for MockWebDav {
     }
     async fn test_connection(&self) -> Result<(String, WriteMode)> {
         ensure!(!self.reject_probe, "条件写入不可用");
-        Ok(("ok".into(), WriteMode::Conditional))
+        Ok(("ok".into(), self.mode))
+    }
+    async fn list_dir(&self, rel_dir: &str) -> Result<Vec<String>> {
+        *self.list_calls.lock().unwrap() += 1;
+        let prefix = if rel_dir.is_empty() || rel_dir.ends_with('/') {
+            rel_dir.to_string()
+        } else {
+            format!("{rel_dir}/")
+        };
+        let mut names: Vec<String> = self
+            .files
+            .lock()
+            .unwrap()
+            .keys()
+            .filter_map(|k| k.strip_prefix(&prefix))
+            .filter(|rel| !rel.is_empty() && !rel.contains('/'))
+            .map(str::to_string)
+            .collect();
+        names.sort();
+        Ok(names)
     }
     async fn head_etag(&self, rel_path: &str) -> Result<Option<String>> {
         Ok(self
@@ -38,6 +72,7 @@ impl SyncBackend for MockWebDav {
             .map(|(_, e)| e.clone()))
     }
     async fn get_bytes(&self, rel_path: &str) -> Result<Option<RemoteObject>> {
+        *self.get_calls.lock().unwrap() += 1;
         Ok(self
             .files
             .lock()
@@ -55,18 +90,20 @@ impl SyncBackend for MockWebDav {
         _ct: &str,
         condition: WriteCondition<'_>,
     ) -> Result<Option<String>> {
-        if rel_path == MANIFEST_PATH
+        if (rel_path == MANIFEST_PATH || rel_path.starts_with(MANIFESTS_DIR))
             && let Some(action) = self.before_publish.lock().unwrap().take()
         {
             action()?;
         }
         let mut files = self.files.lock().unwrap();
-        match condition {
-            WriteCondition::Create => ensure!(!files.contains_key(rel_path)),
-            WriteCondition::Match(etag) => {
-                ensure!(files.get(rel_path).is_some_and(|(_, e)| e == etag))
+        if self.mode == WriteMode::Conditional {
+            match condition {
+                WriteCondition::Create => ensure!(!files.contains_key(rel_path)),
+                WriteCondition::Match(etag) => {
+                    ensure!(files.get(rel_path).is_some_and(|(_, e)| e == etag))
+                }
+                WriteCondition::Unconditional => {}
             }
-            WriteCondition::Unconditional => {}
         }
         let etag = format!("\"{}\"", sha256_hex(&bytes));
         files.insert(rel_path.to_string(), (bytes, etag.clone()));
@@ -480,5 +517,258 @@ async fn concurrent_starter_edits_are_both_kept_and_deleted_samples_do_not_reapp
     let reopened = NoteStore::open(b.path())?;
     assert!(reopened.get_note(&starters[1].id)?.is_none());
     assert_eq!(reopened.list_notes(&NoteFilter::default())?.len(), 3);
+    Ok(())
+}
+
+#[tokio::test]
+async fn immutable_snapshots_concurrent_race_merges_without_lost_writes_and_idle_is_one_request()
+-> Result<()> {
+    let cloud = MockWebDav {
+        mode: WriteMode::ImmutableSnapshots,
+        ..Default::default()
+    };
+    let (a, b) = (TempDir::new()?, TempDir::new()?);
+    let (store_a, store_b) = (NoteStore::open(a.path())?, NoteStore::open(b.path())?);
+    let eng_a = SyncEngine::new(&store_a, &cloud);
+    let eng_b = SyncEngine::new(&store_b, &cloud);
+
+    let shared = store_a.create_note(None, "# 共同笔记\n第一行\n第二行\n第三行\n")?;
+    let note2 = store_a.create_note(None, "便签二原文")?;
+    let note3 = store_a.create_note(None, "待验证删除与并发编辑")?;
+    eng_a.sync().await?;
+    eng_b.sync().await?;
+
+    // Idle sync on ImmutableSnapshots must only do 1 list_dir and 0 get_bytes.
+    *cloud.list_calls.lock().unwrap() = 0;
+    *cloud.get_calls.lock().unwrap() = 0;
+    let idle = eng_b.sync().await?;
+    assert!(idle.skipped_no_change);
+    assert_eq!(*cloud.list_calls.lock().unwrap(), 1);
+    assert_eq!(*cloud.get_calls.lock().unwrap(), 0);
+
+    // Snapshot the remote files BEFORE the simultaneous race so we can simulate
+    // both devices reading M0 concurrently on a lockless server like Nutstore.
+    let before_race_snap: Vec<(String, (Vec<u8>, String))> = cloud
+        .files
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(k, _)| k.starts_with(MANIFESTS_DIR))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    assert_eq!(before_race_snap.len(), 1);
+
+    // Device A edits shared line 1, creates a new note, and edits note3.
+    let mut s_a = store_a.get_note(&shared.id)?.unwrap();
+    s_a.content = "# 共同笔记\n第一行-A修改\n第二行\n第三行\n".into();
+    store_a.update_note(&s_a, true)?;
+    let only_a = store_a.create_note(None, "仅来自设备A")?;
+    let mut n3_a = store_a.get_note(&note3.id)?.unwrap();
+    n3_a.content = "设备A编辑了这条便签".into();
+    store_a.update_note(&n3_a, true)?;
+    eng_a.sync().await?;
+
+    // Capture Device A's newly published snapshot, then restore M0 temporarily
+    // so Device B syncs strictly against M0 (simulating exact simultaneous write).
+    let snap_a: Vec<(String, (Vec<u8>, String))> = cloud
+        .files
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(k, _)| k.starts_with(MANIFESTS_DIR))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    assert_eq!(snap_a.len(), 1);
+    {
+        let mut files = cloud.files.lock().unwrap();
+        for (k, _) in &snap_a {
+            files.remove(k);
+        }
+        for (k, v) in &before_race_snap {
+            files.insert(k.clone(), v.clone());
+        }
+    }
+
+    // Device B edits shared line 3, edits note2, and purges note3 concurrently.
+    let mut s_b = store_b.get_note(&shared.id)?.unwrap();
+    s_b.content = "# 共同笔记\n第一行\n第二行\n第三行-B修改\n".into();
+    store_b.update_note(&s_b, true)?;
+    let mut n2_b = store_b.get_note(&note2.id)?.unwrap();
+    n2_b.content = "便签二-B修改".into();
+    store_b.update_note(&n2_b, true)?;
+    store_b.purge_note(&note3.id)?;
+    eng_b.sync().await?;
+
+    // Put Device A's snapshot back alongside Device B's snapshot (as Nutstore would
+    // naturally hold both immutable files in manifests/ after a simultaneous write).
+    {
+        let mut files = cloud.files.lock().unwrap();
+        for (k, v) in snap_a {
+            files.insert(k, v);
+        }
+    }
+    assert_eq!(cloud.list_dir(MANIFESTS_DIR).await?.len(), 2);
+
+    // Next sync on Device A consolidates both snapshots cleanly with zero lost writes.
+    let consolidated = eng_a.sync().await?;
+    assert_eq!(consolidated.merged, 1);
+    assert_eq!(cloud.list_dir(MANIFESTS_DIR).await?.len(), 1);
+
+    // Device B pulls the consolidated snapshot.
+    eng_b.sync().await?;
+
+    for store in [&store_a, &store_b] {
+        let merged = store.get_note(&shared.id)?.unwrap();
+        assert!(
+            merged.content.contains("第一行-A修改"),
+            "{}",
+            merged.content
+        );
+        assert!(
+            merged.content.contains("第三行-B修改"),
+            "{}",
+            merged.content
+        );
+        assert_eq!(store.get_note(&note2.id)?.unwrap().content, "便签二-B修改");
+        assert_eq!(store.get_note(&only_a.id)?.unwrap().content, "仅来自设备A");
+        // Concurrent edit on note3 must beat stale purge so user work is not lost.
+        assert_eq!(
+            store.get_note(&note3.id)?.unwrap().content,
+            "设备A编辑了这条便签"
+        );
+    }
+
+    // Now simulate an overlapping same-line simultaneous race -> must keep both via conflict copy.
+    let before_overlap: Vec<(String, (Vec<u8>, String))> = cloud
+        .files
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(k, _)| k.starts_with(MANIFESTS_DIR))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    let mut ov_a = store_a.get_note(&note2.id)?.unwrap();
+    ov_a.content = "同行冲突-A版本".into();
+    store_a.update_note(&ov_a, true)?;
+    eng_a.sync().await?;
+    let snap_ov_a: Vec<(String, (Vec<u8>, String))> = cloud
+        .files
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(k, _)| k.starts_with(MANIFESTS_DIR))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    {
+        let mut files = cloud.files.lock().unwrap();
+        for (k, _) in &snap_ov_a {
+            files.remove(k);
+        }
+        for (k, v) in &before_overlap {
+            files.insert(k.clone(), v.clone());
+        }
+    }
+    let mut ov_b = store_b.get_note(&note2.id)?.unwrap();
+    ov_b.content = "同行冲突-B版本".into();
+    store_b.update_note(&ov_b, true)?;
+    eng_b.sync().await?;
+    {
+        let mut files = cloud.files.lock().unwrap();
+        for (k, v) in snap_ov_a {
+            files.insert(k, v);
+        }
+    }
+    assert_eq!(cloud.list_dir(MANIFESTS_DIR).await?.len(), 2);
+    let overlap_res = eng_a.sync().await?;
+    assert!(overlap_res.conflicts >= 1);
+    eng_b.sync().await?;
+    for store in [&store_a, &store_b] {
+        let snap = store.sync_snapshot()?;
+        assert!(
+            snap.notes
+                .values()
+                .any(|n| n.content.contains("同行冲突-A版本"))
+        );
+        assert!(
+            snap.notes
+                .values()
+                .any(|n| n.content.contains("同行冲突-B版本"))
+        );
+        assert!(
+            snap.notes
+                .values()
+                .any(|n| n.title.contains("同步冲突副本"))
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn immutable_snapshots_migrates_legacy_manifest_seamlessly() -> Result<()> {
+    let cloud = MockWebDav {
+        mode: WriteMode::ImmutableSnapshots,
+        ..Default::default()
+    };
+    let (a, b) = (TempDir::new()?, TempDir::new()?);
+    let (store_a, store_b) = (NoteStore::open(a.path())?, NoteStore::open(b.path())?);
+
+    // Seed legacy v2 manifest.json at root (no manifests/ directory yet).
+    let legacy_note = Note::new(None, "旧版同步便签", 1.0);
+    let doc = to_markdown_document(&legacy_note)?;
+    let oid = Uuid::now_v7();
+    let note_path = format!("notes/{}-{oid}.md", legacy_note.id);
+    cloud
+        .put_bytes(
+            &note_path,
+            doc.as_bytes().to_vec(),
+            "text/markdown",
+            WriteCondition::Unconditional,
+        )
+        .await?;
+    let mut legacy_manifest = SyncManifest {
+        version: 2,
+        updated_at: legacy_note.updated_at,
+        ..Default::default()
+    };
+    legacy_manifest.notes.insert(
+        legacy_note.id.clone(),
+        ManifestNoteEntry {
+            id: legacy_note.id.clone(),
+            rev: legacy_note.rev,
+            content_hash: legacy_note.content_hash.clone(),
+            updated_at: legacy_note.updated_at,
+            deleted_at: None,
+            is_locked: false,
+            attachments: vec![],
+            object_id: Some(oid),
+            document_hash: Some(sha256_hex(doc.as_bytes())),
+            lineage: vec![],
+        },
+    );
+    cloud
+        .put_bytes(
+            MANIFEST_PATH,
+            serde_json::to_vec(&legacy_manifest)?,
+            "application/json",
+            WriteCondition::Unconditional,
+        )
+        .await?;
+
+    // Device A connects in ImmutableSnapshots mode: pulls legacy note, adds a new note, publishes into manifests/.
+    let eng_a = SyncEngine::new(&store_a, &cloud);
+    eng_a.sync().await?;
+    assert_eq!(
+        store_a.get_note(&legacy_note.id)?.unwrap().content,
+        "旧版同步便签"
+    );
+    assert_eq!(cloud.list_dir(MANIFESTS_DIR).await?.len(), 1);
+
+    // Device B joins from manifests/ and sees the migrated legacy note cleanly.
+    let eng_b = SyncEngine::new(&store_b, &cloud);
+    eng_b.sync().await?;
+    assert_eq!(
+        store_b.get_note(&legacy_note.id)?.unwrap().content,
+        "旧版同步便签"
+    );
     Ok(())
 }

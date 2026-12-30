@@ -2,6 +2,8 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, ensure};
 use async_trait::async_trait;
+use quick_xml::Reader;
+use quick_xml::events::Event;
 use reqwest::{Client, Method, StatusCode};
 use url::Url;
 use uuid::Uuid;
@@ -9,6 +11,7 @@ use uuid::Uuid;
 use crate::backend::{RemoteObject, SyncBackend, WriteCondition, WriteMode};
 
 const LOCK_DIR: &str = "neo-manifest-write-lock/";
+const PROPFIND_MINIMAL_BODY: &str = r#"<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>"#;
 
 pub struct WebDavBackend {
     client: Client,
@@ -77,7 +80,7 @@ impl WebDavBackend {
         Ok(url)
     }
 
-    async fn send_with_retry<F>(&self, mut build: F) -> Result<reqwest::Response>
+    async fn send_raw_with_retry<F>(&self, mut build: F) -> Result<reqwest::Response>
     where
         F: FnMut() -> reqwest::RequestBuilder,
     {
@@ -121,11 +124,6 @@ impl WebDavBackend {
                 StatusCode::UNAUTHORIZED => {
                     return Err(anyhow!("认证失败（401），请检查用户名和应用专用密码"));
                 }
-                StatusCode::FORBIDDEN => {
-                    return Err(anyhow!(
-                        "访问被拒绝（403），请检查目录权限、可用空间和请求限额"
-                    ));
-                }
                 StatusCode::INSUFFICIENT_STORAGE => {
                     return Err(anyhow!("WebDAV 空间不足（507），请先释放空间"));
                 }
@@ -143,16 +141,43 @@ impl WebDavBackend {
         }
     }
 
-    async fn directory_status(&self) -> Result<StatusCode> {
+    async fn send_with_retry<F>(&self, build: F) -> Result<reqwest::Response>
+    where
+        F: FnMut() -> reqwest::RequestBuilder,
+    {
+        let resp = self.send_raw_with_retry(build).await?;
+        if resp.status() == StatusCode::FORBIDDEN {
+            return Err(anyhow!(
+                "访问被拒绝（403），请检查目录权限、可用空间和请求限额"
+            ));
+        }
+        Ok(resp)
+    }
+
+    async fn directory_status_at(&self, rel_dir: &str) -> Result<StatusCode> {
+        let url = self.resolve(rel_dir)?;
         let propfind = Method::from_bytes(b"PROPFIND")?;
         let response = self
             .send_with_retry(|| {
                 self.client
-                    .request(propfind.clone(), self.base_url.clone())
+                    .request(propfind.clone(), url.clone())
                     .header("Depth", "0")
             })
             .await?;
         Ok(response.status())
+    }
+
+    async fn directory_status(&self) -> Result<StatusCode> {
+        self.directory_status_at("").await
+    }
+
+    async fn create_collection_raw(&self, rel_dir: &str) -> Result<StatusCode> {
+        let url = self.resolve(rel_dir)?;
+        let mkcol = Method::from_bytes(b"MKCOL")?;
+        let resp = self
+            .send_raw_with_retry(|| self.client.request(mkcol.clone(), url.clone()))
+            .await?;
+        Ok(resp.status())
     }
 
     async fn create_collection(&self, rel_dir: &str) -> Result<StatusCode> {
@@ -165,16 +190,81 @@ impl WebDavBackend {
     }
 
     async fn mkcol(&self, rel_dir: &str) -> Result<()> {
-        let st = self.create_collection(rel_dir).await?;
+        let st = self.create_collection_raw(rel_dir).await?;
         if st.is_success() || st == StatusCode::METHOD_NOT_ALLOWED {
-            Ok(())
-        } else if st == StatusCode::CONFLICT {
+            return Ok(());
+        }
+        if matches!(st, StatusCode::CONFLICT | StatusCode::FORBIDDEN)
+            && self.directory_status_at(rel_dir).await? == StatusCode::MULTI_STATUS
+        {
+            return Ok(());
+        }
+        if st == StatusCode::CONFLICT {
             Err(anyhow!(
                 "无法创建同步目录，请先确认上级 WebDAV 目录存在且有写入权限"
+            ))
+        } else if st == StatusCode::FORBIDDEN {
+            Err(anyhow!(
+                "访问被拒绝（403），请检查目录权限、可用空间和请求限额"
             ))
         } else {
             Err(anyhow!("无法创建 WebDAV 目录（HTTP {st}）"))
         }
+    }
+
+    async fn ensure_dir(&self, rel_dir: &str) -> Result<()> {
+        let status = self.directory_status_at(rel_dir).await?;
+        if status == StatusCode::MULTI_STATUS {
+            return Ok(());
+        }
+        if status == StatusCode::NOT_FOUND {
+            return self.mkcol(rel_dir).await;
+        }
+        Err(anyhow!("请填写 WebDAV 目录地址（HTTP {status}）"))
+    }
+
+    async fn probe_conditional(&self, path: &str, tag: &str) -> Result<bool> {
+        let accepted = self
+            .put_raw(
+                path,
+                vec![2],
+                "application/octet-stream",
+                WriteCondition::Match(tag),
+            )
+            .await?;
+        if !accepted.status().is_success() {
+            return Ok(false);
+        }
+        for condition in [WriteCondition::Create, WriteCondition::Match(tag)] {
+            let response = self
+                .put_raw(path, vec![1], "application/octet-stream", condition)
+                .await?;
+            if response.status() != StatusCode::PRECONDITION_FAILED {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    async fn probe_exclusion(&self) -> Result<bool> {
+        let probe = format!("sync-check-{}/", Uuid::new_v4());
+        let first = self.create_collection_raw(&probe).await?;
+        if !first.is_success() {
+            return Ok(false);
+        }
+        let duplicate = self.create_collection_raw(&probe).await;
+        let _ = self.delete(&probe).await;
+        let second = duplicate?;
+        Ok(first == StatusCode::CREATED
+            && matches!(
+                second,
+                StatusCode::METHOD_NOT_ALLOWED | StatusCode::CONFLICT
+            ))
+    }
+
+    async fn probe_snapshots(&self, expected_file: &str) -> Result<bool> {
+        let entries = self.list_dir("").await?;
+        Ok(entries.iter().any(|name| name == expected_file))
     }
 
     async fn verify_conditions(&self, path: &str) -> Result<WriteMode> {
@@ -186,62 +276,20 @@ impl WebDavBackend {
             probe.bytes == path.as_bytes(),
             "WebDAV 读写校验失败，请检查目录地址"
         );
-        let Some(tag) = probe.etag.as_deref().filter(|v| is_strong_tag(v)) else {
-            return self
-                .verify_exclusion()
-                .await
-                .context("服务器未提供强 ETag，也未通过目录互斥校验");
-        };
-        let accepted = self
-            .put(
-                path,
-                vec![2],
-                "application/octet-stream",
-                WriteCondition::Match(tag),
-            )
-            .await?;
-        ensure!(
-            accepted.status().is_success(),
-            "服务器拒绝按 ETag 更新文件（HTTP {}），请检查 WebDAV 服务",
-            accepted.status()
-        );
-        for condition in [WriteCondition::Create, WriteCondition::Match(tag)] {
-            let response = self
-                .put(path, vec![1], "application/octet-stream", condition)
-                .await?;
-            let status = response.status();
-            if status.is_success() {
-                return self
-                    .verify_exclusion()
-                    .await
-                    .context("服务器忽略条件写入，且未通过目录互斥校验");
-            }
-            ensure!(
-                status == StatusCode::PRECONDITION_FAILED,
-                "条件写入校验失败（HTTP {status}）"
-            );
+        if let Some(tag) = probe.etag.as_deref().filter(|v| is_strong_tag(v))
+            && self.probe_conditional(path, tag).await?
+        {
+            return Ok(WriteMode::Conditional);
         }
-        Ok(WriteMode::Conditional)
-    }
-
-    async fn verify_exclusion(&self) -> Result<WriteMode> {
-        let probe = format!("sync-check-{}/", Uuid::new_v4());
-        let status = self.create_collection(&probe).await?;
-        ensure!(
-            status == StatusCode::CREATED,
-            "无法创建互斥测试目录（HTTP {status}）"
-        );
-        let duplicate = self.create_collection(&probe).await;
-        self.delete(&probe).await.context("无法清理互斥测试目录")?;
-        let status = duplicate?;
-        ensure!(
-            matches!(
-                status,
-                StatusCode::METHOD_NOT_ALLOWED | StatusCode::CONFLICT
-            ),
-            "服务器允许重复创建同名目录（HTTP {status}），已停止以免覆盖便签"
-        );
-        Ok(WriteMode::ExclusiveDirectory)
+        if self.probe_exclusion().await? {
+            return Ok(WriteMode::ExclusiveDirectory);
+        }
+        if self.probe_snapshots(path).await? {
+            return Ok(WriteMode::ImmutableSnapshots);
+        }
+        Err(anyhow!(
+            "服务器既不支持条件写入与目录互斥，也未通过目录列表校验（PROPFIND Depth: 1），已停止写入"
+        ))
     }
 
     // Only the manifest is mutable. Stage unique note objects first and hold
@@ -267,7 +315,7 @@ impl WebDavBackend {
         Ok(())
     }
 
-    async fn put(
+    async fn put_raw(
         &self,
         rel_path: &str,
         bytes: Vec<u8>,
@@ -276,7 +324,7 @@ impl WebDavBackend {
     ) -> Result<reqwest::Response> {
         let url = self.resolve(rel_path)?;
         let ct = content_type.to_string();
-        self.send_with_retry(|| {
+        self.send_raw_with_retry(|| {
             let request = self
                 .client
                 .put(url.clone())
@@ -290,6 +338,24 @@ impl WebDavBackend {
         })
         .await
     }
+
+    async fn put(
+        &self,
+        rel_path: &str,
+        bytes: Vec<u8>,
+        content_type: &str,
+        condition: WriteCondition<'_>,
+    ) -> Result<reqwest::Response> {
+        let resp = self
+            .put_raw(rel_path, bytes, content_type, condition)
+            .await?;
+        if resp.status() == StatusCode::FORBIDDEN {
+            return Err(anyhow!(
+                "访问被拒绝（403），请检查目录权限、可用空间和请求限额"
+            ));
+        }
+        Ok(resp)
+    }
 }
 
 #[async_trait]
@@ -299,18 +365,35 @@ impl SyncBackend for WebDavBackend {
     }
 
     async fn ensure_layout(&self) -> Result<()> {
-        let status = self.directory_status().await?;
-        if status == StatusCode::NOT_FOUND {
-            self.mkcol("").await?;
-        } else {
-            ensure!(
-                status == StatusCode::MULTI_STATUS,
-                "请填写 WebDAV 目录地址（HTTP {status}）"
-            );
-        }
-        self.mkcol("notes/").await?;
-        self.mkcol("attachments/").await?;
+        self.ensure_dir("").await?;
+        self.ensure_dir("notes/").await?;
+        self.ensure_dir("attachments/").await?;
+        self.ensure_dir("manifests/").await?;
         Ok(())
+    }
+
+    async fn list_dir(&self, rel_dir: &str) -> Result<Vec<String>> {
+        let dir_url = self.resolve(rel_dir)?;
+        let propfind = Method::from_bytes(b"PROPFIND")?;
+        let resp = self
+            .send_with_retry(|| {
+                self.client
+                    .request(propfind.clone(), dir_url.clone())
+                    .header("Depth", "1")
+                    .header("Content-Type", "application/xml; charset=utf-8")
+                    .body(PROPFIND_MINIMAL_BODY)
+            })
+            .await?;
+        if resp.status() == StatusCode::NOT_FOUND {
+            return Ok(Vec::new());
+        }
+        ensure!(
+            resp.status() == StatusCode::MULTI_STATUS,
+            "无法列出 WebDAV 目录（HTTP {}）",
+            resp.status()
+        );
+        let body = resp.bytes().await?;
+        parse_propfind_entries(&body, &dir_url)
     }
 
     async fn test_connection(&self) -> Result<(String, WriteMode)> {
@@ -329,7 +412,7 @@ impl SyncBackend for WebDavBackend {
             &path,
             path.as_bytes().to_vec(),
             "application/octet-stream",
-            WriteCondition::Create,
+            WriteCondition::Unconditional,
         )
         .await?;
         let result = self.verify_conditions(&path).await;
@@ -337,12 +420,11 @@ impl SyncBackend for WebDavBackend {
             .await
             .context("无法删除 WebDAV 测试文件，请检查删除权限")?;
         let mode = result?;
-        let message = if mode == WriteMode::ExclusiveDirectory {
-            "读写校验通过，已启用兼容同步"
-        } else if created {
-            "已自动创建同步目录，读写校验通过"
-        } else {
-            "连接成功，读写校验通过"
+        let message = match mode {
+            WriteMode::ImmutableSnapshots => "读写校验通过，已启用多端快照同步",
+            WriteMode::ExclusiveDirectory => "读写校验通过，已启用兼容同步",
+            WriteMode::Conditional if created => "已自动创建同步目录，读写校验通过",
+            WriteMode::Conditional => "连接成功，读写校验通过",
         };
         Ok((message.to_string(), mode))
     }
@@ -459,6 +541,88 @@ fn extract_etag(resp: &reqwest::Response) -> Option<String> {
         .map(str::to_owned)
 }
 
+fn percent_decode_utf8(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
+                out.push((hi << 4) | lo);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+pub(crate) fn parse_propfind_entries(xml: &[u8], dir_url: &Url) -> Result<Vec<String>> {
+    let mut reader = Reader::from_reader(xml);
+    reader.config_mut().trim_text(true);
+    let mut buf = Vec::new();
+    let mut in_href = false;
+    let mut current_href = String::new();
+    let mut entries = std::collections::BTreeSet::new();
+
+    let dir_path = percent_decode_utf8(dir_url.path());
+    let dir_prefix = if dir_path.ends_with('/') {
+        dir_path
+    } else {
+        format!("{dir_path}/")
+    };
+
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(e)) if e.local_name().as_ref().eq_ignore_ascii_case(b"href") => {
+                in_href = true;
+                current_href.clear();
+            }
+            Ok(Event::Text(e)) if in_href => {
+                if let Ok(text) = e.unescape() {
+                    current_href.push_str(&text);
+                }
+            }
+            Ok(Event::CData(e)) if in_href => {
+                current_href.push_str(&String::from_utf8_lossy(&e));
+            }
+            Ok(Event::End(e)) if e.local_name().as_ref().eq_ignore_ascii_case(b"href") => {
+                in_href = false;
+                let trimmed = current_href.trim();
+                if !trimmed.is_empty()
+                    && let Ok(resolved) = dir_url.join(trimmed)
+                {
+                    let resolved_path = percent_decode_utf8(resolved.path());
+                    if let Some(rel) = resolved_path.strip_prefix(&dir_prefix)
+                        && !rel.is_empty()
+                        && !rel.ends_with('/')
+                        && !rel.contains('/')
+                    {
+                        entries.insert(rel.to_string());
+                    }
+                }
+                current_href.clear();
+            }
+            Ok(Event::Eof) => break,
+            Err(e) => return Err(anyhow!("解析 WebDAV 目录列表失败：{e}")),
+            _ => {}
+        }
+        buf.clear();
+    }
+    Ok(entries.into_iter().collect())
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::{BufRead, BufReader, Read, Write};
@@ -550,6 +714,7 @@ mod tests {
         stale_code: u16,
         freshly_written: bool,
         duplicate: u16,
+        propfind_list_ok: bool,
     ) -> Result<String> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let url = format!("http://{}/dav/SmartisanNotes", listener.local_addr()?);
@@ -558,25 +723,34 @@ mod tests {
                 ("PROPFIND", "depth: 0".to_string(), 404),
                 ("MKCOL", "".into(), 201),
                 ("PROPFIND", "depth: 0".into(), 207),
-                ("PUT", "if-none-match: *".into(), 201),
+                ("PUT", "".into(), 201),
                 ("GET", "".into(), 200),
             ];
             if freshly_written || etag.starts_with("W/") {
                 actions.push(("GET", "".into(), 200));
             }
             if !etag.starts_with("W/") {
-                actions.extend([
-                    ("PUT", format!("if-match: {etag}"), 204),
-                    ("PUT", "if-none-match: *".into(), 412),
-                    ("PUT", format!("if-match: {etag}"), stale_code),
-                ]);
+                if stale_code == 403 {
+                    // Server rejects If-Match outright with 403
+                    actions.push(("PUT", format!("if-match: {etag}"), 403));
+                } else {
+                    actions.extend([
+                        ("PUT", format!("if-match: {etag}"), 204),
+                        ("PUT", "if-none-match: *".into(), 412),
+                        ("PUT", format!("if-match: {etag}"), stale_code),
+                    ]);
+                }
             }
-            if etag.starts_with("W/") || stale_code == 204 {
+            let fell_past_conditional = etag.starts_with("W/") || stale_code != 412;
+            if fell_past_conditional {
                 actions.extend([
                     ("MKCOL", "".into(), 201),
                     ("MKCOL", "".into(), duplicate),
                     ("DELETE", "".into(), 204),
                 ]);
+                if duplicate != 405 && duplicate != 409 {
+                    actions.push(("PROPFIND", "depth: 1".into(), 207));
+                }
             }
             actions.push(("DELETE", "".into(), 204));
             let mut check = None;
@@ -605,6 +779,8 @@ mod tests {
                 let target = if request[0].contains("/sync-check-") {
                     let url = request[0].split_whitespace().nth(1).unwrap();
                     check.get_or_insert_with(|| url.to_owned()).clone()
+                } else if method == "PROPFIND" && header == "depth: 1" {
+                    "/dav/SmartisanNotes/".to_string()
                 } else {
                     format!("/dav/SmartisanNotes/{path}")
                 };
@@ -614,16 +790,32 @@ mod tests {
                         .iter()
                         .any(|h| h.to_ascii_lowercase().starts_with(&header))
                 );
-                if method == "PUT" {
-                    let size: usize = request
-                        .iter()
-                        .find_map(|s| s.strip_prefix("content-length: "))
-                        .unwrap()
-                        .parse()?;
-                    bytes.resize(size, 0);
-                    input.read_exact(&mut bytes)?;
+                if let Some(size) = request.iter().find_map(|s| {
+                    s.to_ascii_lowercase()
+                        .strip_prefix("content-length: ")
+                        .and_then(|v| v.trim().parse::<usize>().ok())
+                }) {
+                    let mut body = vec![0; size];
+                    input.read_exact(&mut body)?;
+                    if method == "PUT" {
+                        bytes = body;
+                    }
                 }
-                let response = if method == "GET" { &bytes[..] } else { &[] };
+                let xml_body;
+                let response: &[u8] = if method == "GET" {
+                    &bytes[..]
+                } else if method == "PROPFIND" && header == "depth: 1" {
+                    xml_body = if propfind_list_ok {
+                        format!(
+                            r#"<?xml version="1.0" encoding="utf-8"?><d:multistatus xmlns:d="DAV:"><d:response><d:href>/dav/SmartisanNotes/</d:href></d:response><d:response><d:href>/dav/SmartisanNotes/{path}</d:href></d:response></d:multistatus>"#
+                        )
+                    } else {
+                        r#"<?xml version="1.0" encoding="utf-8"?><d:multistatus xmlns:d="DAV:"><d:response><d:href>/dav/SmartisanNotes/</d:href></d:response></d:multistatus>"#.to_string()
+                    };
+                    xml_body.as_bytes()
+                } else {
+                    &[]
+                };
                 let prefix = if method == "GET" && std::mem::take(&mut first_read) {
                     "W/"
                 } else {
@@ -651,7 +843,7 @@ mod tests {
     {
         for tag in ["\"version-1\"", "b281e2fea739"] {
             assert!(
-                probe_server(tag, 412, false, 405)
+                probe_server(tag, 412, false, 405, true)
                     .await?
                     .contains("已自动创建")
             );
@@ -662,7 +854,7 @@ mod tests {
     #[tokio::test]
     async fn fresh_webdav_file_becomes_strong_after_rereading() -> Result<()> {
         assert!(
-            probe_server("\"v1\"", 412, true, 405)
+            probe_server("\"v1\"", 412, true, 405, true)
                 .await?
                 .contains("校验通过")
         );
@@ -673,7 +865,7 @@ mod tests {
     async fn ignores_stale_match_or_lacks_strong_tags_but_supports_exclusive_mkcol() -> Result<()> {
         for tag in ["\"v1\"", "W/\"v1\""] {
             assert!(
-                probe_server(tag, 204, false, 405)
+                probe_server(tag, 204, false, 405, true)
                     .await?
                     .contains("兼容同步")
             );
@@ -682,21 +874,55 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn rejects_weak_or_ignored_preconditions_and_cleans_up_probe() {
+    async fn nutstore_style_servers_fall_back_to_immutable_snapshots() -> Result<()> {
+        // Ignored If-Match (204) + idempotent MKCOL (201/204)
+        for duplicate in [201, 204, 403] {
+            assert!(
+                probe_server("\"v1\"", 204, false, duplicate, true)
+                    .await?
+                    .contains("多端快照同步")
+            );
+        }
+        // Conditional PUT rejected with 403 + idempotent MKCOL (201)
         assert!(
-            probe_server("W/\"weak\"", 412, false, 201)
+            probe_server("\"v1\"", 403, false, 201, true)
+                .await?
+                .contains("多端快照同步")
+        );
+        // Weak ETag + idempotent MKCOL (201)
+        assert!(
+            probe_server("W/\"weak\"", 412, false, 201, true)
+                .await?
+                .contains("多端快照同步")
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn rejects_broken_propfind_listing_when_conditional_and_mkcol_unavailable() {
+        assert!(
+            probe_server("\"v1\"", 204, false, 201, false)
                 .await
                 .unwrap_err()
                 .to_string()
-                .contains("强 ETag")
+                .contains("PROPFIND")
         );
-        assert!(
-            probe_server("\"v1\"", 204, false, 201)
-                .await
-                .unwrap_err()
-                .to_string()
-                .contains("条件写入")
-        );
+    }
+
+    #[test]
+    fn parse_propfind_entries_handles_nutstore_synology_and_percent_encoding() -> Result<()> {
+        let dir_url = Url::parse("https://dav.jianguoyun.com/dav/%E4%BE%BF%E7%AD%BE/manifests/")?;
+        let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+        <d:multistatus xmlns:d="DAV:">
+          <d:response><d:href>/dav/%E4%BE%BF%E7%AD%BE/manifests/</d:href></d:response>
+          <d:response><d:href>/dav/%E4%BE%BF%E7%AD%BE/manifests/1000-a.json</d:href></d:response>
+          <d:response><d:href>https://dav.jianguoyun.com/dav/%E4%BE%BF%E7%AD%BE/manifests/2000-b.json</d:href></d:response>
+          <d:response><d:href>/dav/%E4%BE%BF%E7%AD%BE/manifests/subdir/</d:href></d:response>
+          <d:response><d:href>/dav/%E4%BE%BF%E7%AD%BE/manifests/subdir/nested.json</d:href></d:response>
+        </d:multistatus>"#;
+        let entries = parse_propfind_entries(xml.as_bytes(), &dir_url)?;
+        assert_eq!(entries, vec!["1000-a.json", "2000-b.json"]);
+        Ok(())
     }
 
     #[tokio::test]

@@ -191,6 +191,8 @@ const _english = <String, String>{
   "密码": "Password",
   "应用专用密码": "App password",
   "WebDAV 密码": "WebDAV password",
+  "读写校验通过，已启用多端快照同步，设置已保存":
+      "Read and write verified. Multi-device snapshot sync enabled. Settings saved.",
   "读写校验通过，已启用兼容同步，设置已保存": "Read and write verified. Compatibility mode enabled. Settings saved.",
   "连接成功，读写校验通过，设置已保存": "Read and write verified. Settings saved.",
   "已自动创建同步目录，读写校验通过，设置已保存": "Folder created. Read and write verified. Settings saved.",

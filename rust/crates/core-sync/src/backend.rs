@@ -18,6 +18,7 @@ pub enum WriteCondition<'a> {
 pub enum WriteMode {
     Conditional,
     ExclusiveDirectory,
+    ImmutableSnapshots,
 }
 
 #[async_trait]
@@ -25,6 +26,9 @@ pub trait SyncBackend: Send + Sync {
     fn scope(&self) -> String;
     async fn ensure_layout(&self) -> Result<()>;
     async fn test_connection(&self) -> Result<(String, WriteMode)>;
+    async fn list_dir(&self, _rel_dir: &str) -> Result<Vec<String>> {
+        anyhow::bail!("服务器未提供目录列表查询")
+    }
     async fn publish_exclusive(
         &self,
         _path: &str,
