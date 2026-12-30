@@ -1,6 +1,6 @@
 import 'dart:typed_data';
 
-enum TransferFormat { backup, markdown, text, html, json, csv }
+enum TransferFormat { backup, markdown, text, html, json, csv, enex }
 
 enum TransferException { empty, tooLarge, missingImage, busy }
 
@@ -42,4 +42,22 @@ class ImportResult {
   final int imported;
   final int skipped;
   final int failed;
+}
+
+String? imageMime(Uint8List bytes) {
+  bool starts(List<int> prefix, [int offset = 0]) {
+    if (bytes.length < offset + prefix.length) return false;
+    for (var i = 0; i < prefix.length; i++) {
+      if (bytes[i + offset] != prefix[i]) return false;
+    }
+    return true;
+  }
+
+  if (starts(const [137, 80, 78, 71, 13, 10, 26, 10])) return 'image/png';
+  if (starts(const [255, 216, 255])) return 'image/jpeg';
+  if (starts(const [71, 73, 70, 56, 55, 97]) || starts(const [71, 73, 70, 56, 57, 97])) {
+    return 'image/gif';
+  }
+  if (starts(const [82, 73, 70, 70]) && starts(const [87, 69, 66, 80], 8)) return 'image/webp';
+  return null;
 }

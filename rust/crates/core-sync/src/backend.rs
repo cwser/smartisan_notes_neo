@@ -14,11 +14,25 @@ pub enum WriteCondition<'a> {
     Match(&'a str),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WriteMode {
+    Conditional,
+    ExclusiveDirectory,
+}
+
 #[async_trait]
 pub trait SyncBackend: Send + Sync {
     fn scope(&self) -> String;
     async fn ensure_layout(&self) -> Result<()>;
-    async fn test_connection(&self) -> Result<String>;
+    async fn test_connection(&self) -> Result<(String, WriteMode)>;
+    async fn publish_exclusive(
+        &self,
+        _path: &str,
+        _previous: Option<&[u8]>,
+        _next: &[u8],
+    ) -> Result<()> {
+        anyhow::bail!("服务器未提供目录互斥写入")
+    }
     async fn head_etag(&self, rel_path: &str) -> Result<Option<String>>;
     async fn get_bytes(&self, rel_path: &str) -> Result<Option<RemoteObject>>;
     async fn get_versioned(&self, rel_path: &str) -> Result<Option<RemoteObject>> {

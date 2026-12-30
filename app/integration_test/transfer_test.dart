@@ -10,6 +10,8 @@ import 'package:integration_test/integration_test.dart';
 import 'package:smartisan_notes_neo/bridge/rust_bridge.dart';
 import 'package:smartisan_notes_neo/main.dart';
 import 'package:smartisan_notes_neo/features/transfer/transfer_archive.dart';
+import 'package:smartisan_notes_neo/features/transfer/import_files.dart';
+import 'package:smartisan_notes_neo/features/transfer/transfer_data.dart';
 
 class _Selection extends FileSelectorPlatform {
   List<XFile> files = [];
@@ -126,7 +128,11 @@ void main() {
     await tap(find.text('导出便签'));
     await waitFor(find.text('导出文件已生成'));
     final bundle = openNoteArchive(await output.readAsBytes());
-    expect(bundle.length, 7);
+    expect(bundle.length, TransferFormat.values.length + 1);
+    final enex = readEnex(bundle['notes.enex']!.readBytes()!);
+    expect(enex.length, 5);
+    expect(enex.singleWhere((n) => n.images.isNotEmpty).images[hash], await png.readAsBytes());
+    expect(enex.singleWhere((n) => n.title == '周末旅行').content, contains('- [x] 准备相机'));
     final copy = parseNoteArchive(bundle['backup.zip']!.readBytes()!);
     expect(copy.length, 5);
     expect(copy.singleWhere((n) => n.images.isNotEmpty).images[hash], await png.readAsBytes());

@@ -208,6 +208,10 @@ class _TransferPageState extends State<TransferPage> {
       title: 'JSON',
       detail: _en ? 'Structured data without images' : '结构化便签数据，不含图片',
     ),
+    TransferFormat.enex => (
+      title: _en ? 'Evernote ENEX' : '印象笔记 ENEX',
+      detail: _en ? 'Text, checklists and images' : '正文、待办和图片',
+    ),
     TransferFormat.csv => (
       title: 'CSV',
       detail: _en ? 'One row per note, without images' : '表格中每篇便签一行，不含图片',
@@ -306,8 +310,8 @@ class _TransferPageState extends State<TransferPage> {
                         padding: const EdgeInsets.fromLTRB(6, 9, 6, 22),
                         child: Text(
                           _en
-                              ? 'Select multiple files to preview. Existing notes stay unchanged.\nTXT, Markdown, HTML, CSV, TSV, JSON, DOCX, XLSX, PPTX, PDF, images and ZIP.'
-                              : '可多选文件，预览后新增，不覆盖已有便签。\n支持 TXT、Markdown、HTML、CSV、TSV、JSON、DOCX、XLSX、PPTX、PDF、图片和 ZIP。',
+                              ? 'Select multiple files to preview. Existing notes stay unchanged.\nEvernote ENEX, Markdown, TXT, HTML, CSV, TSV, JSON, Office, PDF, images and ZIP.'
+                              : '可多选文件，预览后新增，不覆盖已有便签。\n支持印象笔记 ENEX、Markdown、TXT、HTML、CSV、TSV、JSON、Office、PDF、图片和 ZIP。',
                           style: hint,
                         ),
                       ),
@@ -480,9 +484,7 @@ class _SelectionPageState extends State<_SelectionPage> {
                                                 }
                                               }),
                                         style: TextButton.styleFrom(
-                                          foregroundColor: p.isDark
-                                              ? const Color(0xFF85ACFF)
-                                              : const Color(0xFF3965CC),
+                                          foregroundColor: p.actionBlue,
                                           padding: const EdgeInsets.symmetric(horizontal: 6),
                                         ),
                                         child: Text(

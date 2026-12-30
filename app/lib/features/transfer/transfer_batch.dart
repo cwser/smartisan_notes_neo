@@ -25,6 +25,7 @@ const transferExtensions = [
   'htm',
   'json',
   'jsonl',
+  'enex',
   ..._officeExtensions,
   ..._imageExtensions,
   'zip',
@@ -34,6 +35,7 @@ const _filenames = {
   TransferFormat.backup: 'backup.zip',
   TransferFormat.html: 'html.zip',
   TransferFormat.markdown: 'markdown.zip',
+  TransferFormat.enex: 'notes.enex',
   TransferFormat.text: 'text.zip',
   TransferFormat.json: 'notes.json',
   TransferFormat.csv: 'notes.csv',
@@ -52,17 +54,18 @@ List<TransferNote> _unpack(Uint8List bytes) {
     if (item == null) continue;
     if (item.size > 64 * _mb) throw TransferException.tooLarge;
     final data = item.readBytes()!;
+    if (file.endsWith('.enex')) return readEnex(data);
     return file.endsWith('.zip') ? parseNoteArchive(data) : parseTextNotes(file, data);
   }
   throw const FormatException();
 }
 
-Future<List<TransferNote>> _readFile(XFile file) async {
+Future<List<TransferNote>> _readFile(XFile file, List<String> errors) async {
   final name = file.name;
   final ext = name.split('.').last.toLowerCase();
   final image = _imageExtensions.contains(ext);
   final limit =
-      (ext == 'zip'
+      (ext == 'zip' || ext == 'enex'
           ? 64
           : image
           ? 16
@@ -72,6 +75,7 @@ Future<List<TransferNote>> _readFile(XFile file) async {
   final data = await file.readAsBytes();
   if (data.length > limit) throw TransferException.tooLarge;
   if (ext == 'zip') return _unpack(data);
+  if (ext == 'enex') return readEnex(data, onSkipped: (title) => errors.add('$name · $title'));
   if (_officeExtensions.contains(ext)) return parseNoteFile(name, data);
   if (!image) return parseTextNotes(name, data);
   if (imageMime(data) == null) throw const FormatException();
@@ -110,7 +114,7 @@ Future<ImportPlan> readTransferBatch(
   ];
   for (final (i, file) in ordered.indexed) {
     try {
-      final incoming = await _readFile(file);
+      final incoming = await _readFile(file, errors);
       for (final n in incoming) {
         final content = utf8.encode(n.content);
         final folder = n.folder?.trim() ?? '';
@@ -176,6 +180,7 @@ String _quoted(Object? field) {
 }
 
 Uint8List _encode(List<TransferNote> notes, TransferFormat format) {
+  if (format == TransferFormat.enex) return writeEnex(notes);
   if (format == TransferFormat.json || format == TransferFormat.csv) {
     final rows = notes.map((note) => {'title': note.title, ...transferFields(note)});
     final bytes = format == TransferFormat.json

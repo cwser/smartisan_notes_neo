@@ -203,6 +203,12 @@ class SmartisanPalette {
   final Color searchMatch;
   final Color favStar;
   final Color linkBlue;
+
+  static Color actionBlueFor(bool dark) => dark ? const Color(0xFF6B9DFF) : const Color(0xFF3965CC);
+  Color get actionBlue => actionBlueFor(isDark);
+  Color get settingsValueColor => isDark ? const Color(0xFF696969) : actionBlue;
+  Color get activeSyncColor => isDark ? const Color(0xFF4274D6) : actionBlue;
+  Color get inactiveSyncColor => isDark ? const Color(0x4DCFCFCF) : const Color(0x66000000);
   final Color warningRed;
   final Color successGreen;
   final Color pullRefreshText;
@@ -280,7 +286,7 @@ class SmartisanPalette {
       markdownAccentPressed: const Color(0xFF7D9812),
       searchMatch: const Color(0xFFD16D62),
       favStar: const Color(0xFFFDB92A),
-      linkBlue: const Color(0xFF5C89F2),
+      linkBlue: const Color(0xFF295ACC),
       warningRed: const Color(0xFFCC3E39),
       successGreen: const Color(0xFF79AD31),
       pullRefreshText: const Color(0xFFB9A691),

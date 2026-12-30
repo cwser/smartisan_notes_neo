@@ -136,4 +136,77 @@ void main() {
     expect(result.first.pinned, isTrue);
     expect(result.first.folder, 'Keep');
   });
+
+  test('Keep Takeout 图片、待办、标签与置顶，跳过网页副本和已删记录', () {
+    final files = pack({
+      'Takeout/Keep/游记.html': utf8.encode('<p>本条重复</p>'),
+      'Takeout/Keep/游记.json': utf8.encode(
+        jsonEncode({
+          'title': '游记',
+          'isPinned': true,
+          'listContent': [
+            {'text': '登山', 'isChecked': true},
+          ],
+          'attachments': [
+            {'filePath': '海边 (1).png', 'mimetype': 'image/png'},
+          ],
+          'labels': [
+            {'name': '旅行'},
+          ],
+        }),
+      ),
+      'Takeout/Keep/海边 (1).png': png,
+      'Takeout/Keep/照片.json': utf8.encode(
+        '{"title":"照片","attachments":[{"filePath":"海边 (1).png"}]}',
+      ),
+      'Takeout/Keep/垃圾.json': utf8.encode(
+        '{"title":"已删除","isTrashed":true,"attachments":[{"filePath":"海边 (1).png"}]}',
+      ),
+    });
+    final copy = parseNoteArchive(files);
+    expect(copy.length, 2);
+    expect(copy.first.folder, '旅行');
+    expect(copy.first.content, contains('- [x] 登山'));
+    expect(copy.first.images[hash], png);
+    expect(copy.last.title, '照片');
+    expect(copy.last.content, contains('attachment://$hash'));
+    expect(copy.first.pinned, isTrue);
+  });
+  test('Obsidian 唯一短文件名和库根路径图片，重名文件不猜测，保留双链', () {
+    final copy = parseNoteArchive(
+      pack({
+        '资料库/记录/游记.md': utf8.encode(
+          '# 去看海\n![[海.jpg|320x200]]\n![[图/路线.png|路线图]]\n![[重复.png]]\n[[西湖]]\n![[../行程]]',
+        ),
+        '资料库/图/海.jpg': png,
+        '资料库/图/路线.png': png,
+        '资料库/图/重复.png': png,
+        '资料库/其他/重复.png': png,
+        '资料库/.obsidian/设置.json': utf8.encode('{"content":"隐藏"}'),
+      }),
+    ).single;
+    expect(copy.images[hash], png);
+    expect(copy.content, contains('![](attachment://$hash)'));
+    expect(copy.content, contains('![路线图](attachment://$hash)'));
+    expect(copy.content, contains('![[重复.png]]\n[[西湖]]\n![[../行程]]'));
+  });
+  test('Joplin Markdown 含元信息、资源 ID 和常规相对链接，Notion 目录去除页面 ID', () {
+    const id = 'abcdef0123456789abcdef0123456789';
+    final notes = parseNoteArchive(
+      pack({
+        'Joplin/旅行/行程.md': utf8.encode(
+          '---\ntitle: "一次旅行"\ncreated: 2025-01-01 00:05:25Z\nupdated: 2026-01-01 00:05:25Z\n---\n\n日记\n![](:/$id)\n![图](../_resources/$id.png)',
+        ),
+        'Joplin/_resources/$id.png': png,
+        'Notion/周末 $id/旅行 $id.md': utf8.encode('# 旅行\n![图](旅行%20$id/海%20(1).png)'),
+        'Notion/周末 $id/旅行 $id/海 (1).png': png,
+      }),
+    );
+    expect(notes.first.title, '一次旅行');
+    expect(notes.first.content, contains('日记\n![](attachment://$hash)\n![图](attachment://$hash)'));
+    expect(notes.first.images[hash], png);
+    expect(notes.last.title, '旅行');
+    expect(notes.last.folder, '周末');
+    expect(notes.last.images[hash], png);
+  });
 }

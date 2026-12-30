@@ -5,6 +5,7 @@ import 'package:smartisan_notes_neo/bridge/rust_bridge.dart';
 import 'package:smartisan_notes_neo/features/settings/settings_page.dart';
 import 'package:smartisan_notes_neo/features/share_studio/share_studio_page.dart';
 import 'package:smartisan_notes_neo/models/models.dart';
+import 'package:smartisan_notes_neo/l10n/strings.dart';
 import 'package:smartisan_notes_neo/state/app_controller.dart';
 
 class _FooterCore extends Fake implements RustCore {
@@ -57,7 +58,11 @@ void main() {
     await restored.setShareFooter(show: true, style: 'smartisan');
     expect(restored.shareFooterText, '我的 便签 落款');
     await expectLater(c.setShareFooter(text: 'x' * 41, style: 'custom'), throwsFormatException);
-    await expectLater(c.setShareFooter(text: '  ', style: 'custom'), throwsFormatException);
+    await c.setShareFooter(text: '  ', style: 'custom');
+    expect(c.shareFooterText, isEmpty);
+    expect(c.showShareFooter, isFalse);
+    expect(c.shareFooterStyle, 'smartisan');
+    await expectLater(c.setShareFooter(style: 'custom'), throwsFormatException);
     core.fail = true;
     await expectLater(restored.setShareFooter(show: false, style: 'some'), throwsStateError);
     expect(restored.showShareFooter, isTrue);
@@ -138,4 +143,62 @@ void main() {
     expect(render.size.height, height);
     expect(tester.takeException(), isNull);
   });
+
+  test('清除备用落款不更换当前预设，写入失败也不丢失原先的文字', () async {
+    final core = _FooterCore();
+    final c = AppController(core: core);
+    addTearDown(c.dispose);
+    await c.setShareFooter(text: '旧落款', style: 'custom');
+    await c.setShareFooter(style: 'some');
+    core.fail = true;
+    await expectLater(c.setShareFooter(text: ''), throwsStateError);
+    expect(c.shareFooterText, '旧落款');
+    core.fail = false;
+    await c.setShareFooter(text: '');
+    final restored = AppController(core: core);
+    addTearDown(restored.dispose);
+    await restored.init();
+    expect(restored.shareFooterText, isEmpty);
+    expect(restored.shareFooterStyle, 'some');
+    expect(restored.showShareFooter, isTrue);
+  });
+
+  for (final en in [false, true]) {
+    testWidgets('清空自定义页脚保存，重开不添加默认落款 ${en ? "EN" : "中文"}', (tester) async {
+      final core = _FooterCore();
+      final controller = AppController(core: core);
+      addTearDown(controller.dispose);
+      await controller.setShareFooter(text: '旧落款', style: 'custom');
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: [if (en) const NotesLanguage()],
+          home: SettingsPage(controller: controller),
+        ),
+      );
+      await tester.tap(find.text(en ? 'Sharing footer' : '便签分享时的页脚显示'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip(en ? 'Edit footer' : '编辑页脚'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), en ? '  ' : '');
+      await tester.pump();
+      if (en) {
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+      } else {
+        await tester.tap(find.text('保存'));
+      }
+      await tester.pumpAndSettle();
+      expect(find.byType(TextField), findsNothing);
+      expect(find.text('旧落款'), findsNothing);
+      final reopened = AppController(core: core);
+      addTearDown(reopened.dispose);
+      await reopened.init();
+      expect(reopened.showShareFooter, isFalse);
+      expect(reopened.shareFooterText, isEmpty);
+      await tester.tap(find.byTooltip(en ? 'Edit footer' : '编辑页脚'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, isEmpty);
+      await tester.tap(find.text(en ? 'Cancel' : '取消'));
+      await tester.pumpAndSettle();
+    });
+  }
 }

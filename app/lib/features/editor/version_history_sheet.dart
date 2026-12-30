@@ -108,7 +108,7 @@ class _VersionHistorySheetState extends State<VersionHistorySheet> {
                           child: Text(
                             context.tr('恢复此版本'),
                             style: TextStyle(
-                              color: isDark ? const Color(0xFF7CA7FF) : const Color(0xFF3965CC),
+                              color: p.actionBlue,
                               fontSize: 13.5,
                               fontWeight: FontWeight.w600,
                             ),

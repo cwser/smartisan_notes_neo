@@ -59,6 +59,8 @@ class NoteEditorHandle {
 
   _NoteEditorPageState? _editor;
 
+  bool get canSwipeBack => _editor?._canSwipeBack ?? false;
+
   Future<bool> prepareClose() async => await _editor?._prepareClose() ?? true;
   Future<void> reloadIfSelected(String id) async {
     final editor = _editor;
@@ -373,11 +375,34 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     await _flushSave();
   }
 
+  bool get _canSwipeBack {
+    if (_loading ||
+        _closing != null ||
+        _pickingImage ||
+        _importingPhotos ||
+        _draggingImageBlockId != null ||
+        _documentSelection != null ||
+        _aiPanelActive ||
+        _aiTopicInputOpen) {
+      return false;
+    }
+    if (!_hasTextFocus) return true;
+    if (_mdFocusNode.hasFocus) return _mdCtrl?.selection.isCollapsed ?? true;
+    for (final block in _blocks) {
+      if (block.captionFocusNode?.hasFocus ?? false) return false;
+      if (block.focusNode?.hasFocus ?? false) return block.textCtrl?.selection.isCollapsed ?? true;
+    }
+    return true;
+  }
+
   Future<bool> _prepareClose() => _closing ??= _finishEditing().whenComplete(() {
     _closing = null;
   });
 
   Future<bool> _finishEditing() async {
+    // A failed save must leave the same editing surface and selection in place.
+    if (_draft?.hasUnsavedChanges == true && !await _flushSave()) return false;
+    if (!mounted) return false;
     _unfocusAll();
     final note = _note;
     final draft = _draft;
@@ -1197,7 +1222,9 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     final id = widget.noteId;
     final controller = widget.controller;
     final prefetched = initial ? widget.prefetchedNote : refreshed;
-    final format = _loadFormatMode(id);
+    final format = initial && widget.isNewNote && prefetched != null
+        ? Future.value(controller.defaultFormatMode)
+        : _loadFormatMode(id);
     bool current() => mounted && generation == _loadGeneration;
     _endImageDrag();
     _pendingDeleteId = null;
@@ -1274,9 +1301,24 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     _syncHandleBarState();
 
     if (startEditing) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (current() && _editing) _focusEndOfDocument();
-      });
+      void focus() {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (current() && _editing && _closing == null) _focusEndOfDocument();
+        });
+      }
+
+      final page = widget.pageEntrance;
+      if (page == null || page.isCompleted) {
+        focus();
+      } else {
+        void finished(AnimationStatus status) {
+          if (status != AnimationStatus.completed && status != AnimationStatus.dismissed) return;
+          page.removeStatusListener(finished);
+          if (status == AnimationStatus.completed && current()) focus();
+        }
+
+        page.addStatusListener(finished);
+      }
     }
   }
 

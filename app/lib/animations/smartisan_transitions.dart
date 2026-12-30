@@ -1,12 +1,43 @@
-import 'package:flutter/cupertino.dart' show CupertinoPageRoute;
+import 'package:flutter/cupertino.dart' show CupertinoFullscreenDialogTransition;
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../theme/smartisan_theme.dart';
 
 // MyNoteTableViewController.showAboutView presents a full-screen navigation
 // controller. Only subsequent settings screens are pushed horizontally.
-class SmartisanSettingsRoute<T> extends CupertinoPageRoute<T> {
-  SmartisanSettingsRoute({required super.builder}) : super(fullscreenDialog: true);
+class SmartisanSettingsRoute<T> extends SmartisanPaperRoute<T> {
+  SmartisanSettingsRoute({required super.builder});
+
+  @override
+  Duration get transitionDuration => const Duration(milliseconds: 500);
+
+  @override
+  Duration get reverseTransitionDuration => transitionDuration;
+
+  @override
+  bool canTransitionFrom(TransitionRoute<dynamic> previousRoute) => false;
+
+  @override
+  Widget buildTransitions(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    final swipe = navigator?.userGestureInProgress ?? false;
+    return CupertinoFullscreenDialogTransition(
+      primaryRouteAnimation: swipe ? kAlwaysCompleteAnimation : animation,
+      secondaryRouteAnimation: kAlwaysDismissedAnimation,
+      linearTransition: swipe,
+      child: super.buildTransitions(
+        context,
+        swipe ? animation : kAlwaysCompleteAnimation,
+        secondaryAnimation,
+        child,
+      ),
+    );
+  }
 }
 
 // AddNoteViewController scales only the paper, once per newly opened note.
@@ -104,32 +135,24 @@ class SmartisanPaperRoute<T> extends PageRoute<T> {
     return true;
   }
 
-  void _updatePopGesture(double deltaFraction) {
+  void _updatePopGesture(double progress) {
     final ctrl = controller;
     if (ctrl == null || !isCurrent) return;
-    ctrl.value = (ctrl.value - deltaFraction).clamp(0.0, 1.0);
+    ctrl.value = 1 - progress;
   }
 
-  void _endPopGesture({required double? velocity}) {
+  void _endPopGesture(bool commit, Duration settle) {
     final nav = navigator;
     final ctrl = controller;
     if (nav == null || ctrl == null) return;
-    final shouldPop =
-        isCurrent &&
-        popDisposition != RoutePopDisposition.doNotPop &&
-        velocity != null &&
-        ctrl.value < 0.5;
+    final shouldPop = isCurrent && popDisposition != RoutePopDisposition.doNotPop && commit;
     if (shouldPop) {
       nav.pop();
       if (ctrl.isAnimating) {
-        ctrl.animateBack(
-          0.0,
-          duration: SmartisanMotion.pageReverse,
-          curve: SmartisanMotion.pageCurve,
-        );
+        ctrl.animateBack(0.0, duration: settle, curve: SmartisanMotion.pageCurve);
       }
     } else {
-      ctrl.animateTo(1.0, duration: SmartisanMotion.pageReverse, curve: SmartisanMotion.pageCurve);
+      ctrl.animateTo(1.0, duration: settle, curve: SmartisanMotion.pageCurve);
     }
 
     if (ctrl.isAnimating) {
@@ -150,11 +173,16 @@ class SmartisanPaperRoute<T> extends PageRoute<T> {
     Animation<double> animation,
     Animation<double> secondaryAnimation,
   ) {
-    return _InteractivePopEdge(
-      onStart: _startPopGesture,
-      onUpdate: _updatePopGesture,
-      onEnd: _endPopGesture,
-      child: builder(context),
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        RepaintBoundary(child: builder(context)),
+        SmartisanEdgeBack(
+          onStart: _startPopGesture,
+          onProgress: _updatePopGesture,
+          onRelease: _endPopGesture,
+        ),
+      ],
     );
   }
 
@@ -187,66 +215,109 @@ class SmartisanPaperRoute<T> extends PageRoute<T> {
   }
 }
 
-class _InteractivePopEdge extends StatefulWidget {
-  const _InteractivePopEdge({
+/// A left-edge hit target for a Stack. Position is measured in screen
+/// coordinates so the translating route never moves the gesture's origin.
+class SmartisanEdgeBack extends StatefulWidget {
+  const SmartisanEdgeBack({
+    super.key,
     required this.onStart,
-    required this.onUpdate,
-    required this.onEnd,
-    required this.child,
+    required this.onProgress,
+    required this.onRelease,
+    this.enabled,
   });
 
+  final bool Function()? enabled;
   final bool Function() onStart;
-  final ValueChanged<double> onUpdate;
-  final void Function({required double? velocity}) onEnd;
-  final Widget child;
+  final ValueChanged<double> onProgress;
+  final void Function(bool commit, Duration settle) onRelease;
 
   @override
-  State<_InteractivePopEdge> createState() => _InteractivePopEdgeState();
+  State<SmartisanEdgeBack> createState() => _SmartisanEdgeBackState();
 }
 
-class _InteractivePopEdgeState extends State<_InteractivePopEdge> {
+class _SmartisanEdgeBackState extends State<SmartisanEdgeBack> {
+  Offset? _start;
   bool _dragging = false;
+  double _width = 0;
+  double _offset = 0;
 
-  void _cancelDrag() {
+  void _move(DragUpdateDetails details) {
+    final origin = _start;
+    if (origin == null || _width <= 0) return;
+    final travel = details.globalPosition - origin;
+    if (!_dragging) {
+      if (travel.dx.abs() < 5 && travel.dy.abs() < 5) return;
+      if (travel.dx <= travel.dy.abs() || !widget.onStart()) {
+        _start = null;
+        return;
+      }
+      _dragging = true;
+    }
+    _offset = travel.dx.clamp(0.0, _width);
+    widget.onProgress(_offset / _width);
+  }
+
+  void _finish(double? velocity) {
+    _start = null;
     if (!_dragging) return;
     _dragging = false;
-    widget.onEnd(velocity: null);
+    // Slow drags use distance. A decisive flick wins in either direction.
+    final commit =
+        velocity != null &&
+        velocity > -400 &&
+        (_offset >= (_width * .30).clamp(0, 140) || (_offset >= 18 && velocity >= 400));
+    final distance = commit ? _width - _offset : _offset;
+    final speed = commit ? (velocity ?? 0) : -(velocity ?? 0);
+    final limit = SmartisanMotion.pageReverse.inMilliseconds;
+    final duration = (115 + (limit - 115) * distance / _width - speed.clamp(0, 1600) * .05)
+        .clamp(100, limit)
+        .round();
+    widget.onRelease(commit, Duration(milliseconds: duration));
   }
 
   @override
   Widget build(BuildContext context) {
-    return Stack(
-      fit: StackFit.passthrough,
-      children: [
-        widget.child,
-        Positioned(
-          left: 0,
-          top: 0,
-          bottom: 0,
-          width: 22,
-          child: Listener(
-            behavior: HitTestBehavior.translucent,
-            onPointerCancel: (_) => _cancelDrag(),
-            child: GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onHorizontalDragStart: (_) {
-                _dragging = widget.onStart();
+    return Positioned(
+      left: 0,
+      top: 0,
+      bottom: 0,
+      width: 28,
+      child: Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerCancel: (_) => _finish(null),
+        child: RawGestureDetector(
+          behavior: HitTestBehavior.translucent,
+          excludeFromSemantics: true,
+          gestures: {
+            _EdgeRecognizer: GestureRecognizerFactoryWithHandlers<_EdgeRecognizer>(
+              _EdgeRecognizer.new,
+              (recognizer) {
+                recognizer
+                  ..allowed = widget.enabled
+                  ..dragStartBehavior = DragStartBehavior.down
+                  ..gestureSettings = const DeviceGestureSettings(touchSlop: 5)
+                  ..onStart = (details) {
+                    _width = MediaQuery.sizeOf(context).width;
+                    _start = details.globalPosition;
+                  }
+                  ..onUpdate = _move
+                  ..onEnd = (details) {
+                    _finish(details.primaryVelocity ?? 0);
+                  }
+                  ..onCancel = () => _finish(null);
               },
-              onHorizontalDragUpdate: (details) {
-                if (!_dragging) return;
-                final w = MediaQuery.sizeOf(context).width;
-                if (w > 0) widget.onUpdate(details.delta.dx / w);
-              },
-              onHorizontalDragEnd: (details) {
-                if (!_dragging) return;
-                _dragging = false;
-                widget.onEnd(velocity: details.primaryVelocity ?? 0);
-              },
-              onHorizontalDragCancel: _cancelDrag,
             ),
-          ),
+          },
         ),
-      ],
+      ),
     );
   }
+}
+
+class _EdgeRecognizer extends HorizontalDragGestureRecognizer {
+  bool Function()? allowed;
+
+  @override
+  bool isPointerAllowed(PointerEvent event) =>
+      (allowed?.call() ?? true) && super.isPointerAllowed(event);
 }

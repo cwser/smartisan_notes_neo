@@ -94,12 +94,14 @@ class SettingsNavRow extends StatelessWidget {
     required this.title,
     required this.onTap,
     this.status,
+    this.statusColor,
     this.showDivider = true,
   });
 
   final SmartisanPalette palette;
   final String title;
   final String? status;
+  final Color? statusColor;
   final VoidCallback onTap;
   final bool showDivider;
 
@@ -123,6 +125,9 @@ class SettingsNavRow extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: SmartisanMetrics.settingItemTextSize,
+                        letterSpacing: 0,
+                        height: 1.2,
+                        leadingDistribution: TextLeadingDistribution.even,
                         color: palette.isDark ? palette.listTitle : const Color(0xCC000000),
                       ),
                     ),
@@ -138,8 +143,12 @@ class SettingsNavRow extends StatelessWidget {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 13,
-                          color: palette.isDark ? const Color(0xFFA8A8A8) : const Color(0xFF3965CC),
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0,
+                          height: 1.2,
+                          leadingDistribution: TextLeadingDistribution.even,
+                          color: statusColor ?? palette.settingsValueColor,
                         ),
                       ),
                     ),

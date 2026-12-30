@@ -157,7 +157,7 @@ class _SmartisanToastOverlayState extends State<_SmartisanToastOverlay>
                             child: Text(
                               context.tr(widget.actionLabel!),
                               style: const TextStyle(
-                                color: Color(0xFF7CA7FF),
+                                color: Color(0xFF6B9DFF),
                                 fontSize: 13.5,
                                 fontWeight: FontWeight.w600,
                               ),
@@ -1173,24 +1173,49 @@ class _SmartisanMenuShadowButtonState extends State<_SmartisanMenuShadowButton> 
         HapticFeedback.lightImpact();
         widget.onTap();
       },
-      child: Container(
+      child: SizedBox(
         width: double.infinity,
         height: 64,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          image: DecorationImage(
-            image: ExactAssetImage('assets/ios/${widget.isDark ? "dark_" : ""}$name.png', scale: 3),
-            fit: BoxFit.fill,
-            centerSlice: widget.destructive
-                ? const Rect.fromLTRB(24, 20, 354, 46)
-                : const Rect.fromLTRB(28, 20, 324, 52),
-          ),
-        ),
-        child: Text(
-          context.tr(widget.label),
-          maxLines: 1,
-          softWrap: false,
-          style: TextStyle(color: textColor, fontSize: 17, fontWeight: FontWeight.w500),
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            // Both 3x assets have a 48 pt face at y=9…57. The regular image
+            // includes 10 more points of transparent shadow below the face.
+            Positioned(
+              left: 0,
+              right: 0,
+              top: (64 - 66) / 2,
+              height: widget.destructive ? 66 : 76,
+              child: Image(
+                image: ExactAssetImage(
+                  'assets/ios/${widget.isDark ? "dark_" : ""}$name.png',
+                  scale: 3,
+                ),
+                fit: BoxFit.fill,
+                gaplessPlayback: true,
+                excludeFromSemantics: true,
+                centerSlice: widget.destructive
+                    ? const Rect.fromLTRB(24, 20, 354, 46)
+                    : const Rect.fromLTRB(28, 20, 324, 52),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24),
+              child: Text(
+                context.tr(widget.label),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: textColor,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w500,
+                  letterSpacing: 0,
+                  height: 1.2,
+                  leadingDistribution: TextLeadingDistribution.even,
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );

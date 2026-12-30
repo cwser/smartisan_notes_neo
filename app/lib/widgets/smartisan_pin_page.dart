@@ -420,7 +420,7 @@ class _SmartisanPinPageState extends State<SmartisanPinPage> with SingleTickerPr
                                 context.tr('使用字符密码'),
                                 style: TextStyle(
                                   fontSize: 12.5,
-                                  color: isDark ? const Color(0xFF7A9EE6) : const Color(0xFF4A74D4),
+                                  color: p.actionBlue,
                                 ),
                               ),
                             ),

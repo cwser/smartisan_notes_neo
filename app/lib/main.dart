@@ -120,7 +120,7 @@ class _SmartisanNotesNeoAppState extends State<SmartisanNotesNeoApp> with Widget
               if (!ready) {
                 return Scaffold(backgroundColor: palette.windowBg, body: const SizedBox.expand());
               }
-              return _WorkspaceShell(controller: _controller);
+              return WorkspaceShell(controller: _controller);
             },
           ),
           builder: (context, navigator) => ValueListenableBuilder<bool>(
@@ -208,16 +208,16 @@ class _BootErrorView extends StatelessWidget {
   }
 }
 
-class _WorkspaceShell extends StatefulWidget {
-  const _WorkspaceShell({required this.controller});
+class WorkspaceShell extends StatefulWidget {
+  const WorkspaceShell({super.key, required this.controller});
 
   final AppController controller;
 
   @override
-  State<_WorkspaceShell> createState() => _WorkspaceShellState();
+  State<WorkspaceShell> createState() => _WorkspaceShellState();
 }
 
-class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderStateMixin {
+class _WorkspaceShellState extends State<WorkspaceShell> with TickerProviderStateMixin {
   late final AnimationController _detailTransitCtrl;
   late final AnimationController _popoverAnim;
   final NoteEditorHandle _editorHandle = NoteEditorHandle();
@@ -258,6 +258,7 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
   }
 
   void _openNoteMobile(String noteId, {bool isNewNote = false, NoteDetailModel? preloadedNote}) {
+    final switching = _detailOpen;
     FocusScope.of(context).unfocus();
     widget.controller.selectedNoteIdNotifier.value = noteId;
     _editorHandle.barState.value = const NoteEditorBarState();
@@ -274,18 +275,35 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
       _deletingDetail = false;
       _detailOpen = true;
     });
-    _detailTransitCtrl.value = 0;
+    if (!switching) _detailTransitCtrl.value = 0;
     _revealDetail();
   }
 
-  void _cancelBackGesture() {
+  bool _canDragBack() =>
+      !_closingDetail &&
+      !_creatingNote &&
+      !_deletingDetail &&
+      _detailOpen &&
+      _detailTransitCtrl.isCompleted &&
+      ModalRoute.isCurrentOf(context) == true &&
+      _editorHandle.canSwipeBack;
+
+  void _releaseBackGesture(bool commit, Duration settle) {
     if (!_draggingDetailBack) return;
     _draggingDetailBack = false;
-    _revealDetail();
+    if (commit && _editorHandle.canSwipeBack && ModalRoute.isCurrentOf(context) == true) {
+      _closeNoteMobile(settle: settle);
+    } else {
+      _revealDetail(settle: settle);
+    }
   }
 
-  void _revealDetail() {
-    _detailTransitCtrl.animateTo(1, curve: Curves.easeInOut);
+  void _revealDetail({Duration? settle}) {
+    _detailTransitCtrl.animateTo(
+      1,
+      duration: settle,
+      curve: settle == null ? Curves.easeInOut : SmartisanMotion.pageCurve,
+    );
   }
 
   void _startDelete() {
@@ -301,8 +319,13 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
     }
   }
 
-  Future<void> _closeNoteMobile({bool afterDelete = false}) async {
-    if (!_detailOpen || _closingDetail || (_deletingDetail && !afterDelete)) return;
+  Future<void> _closeNoteMobile({bool afterDelete = false, Duration? settle}) async {
+    if (!_detailOpen ||
+        _closingDetail ||
+        _draggingDetailBack ||
+        (_deletingDetail && !afterDelete)) {
+      return;
+    }
     if (afterDelete) {
       // The editor has saved and removed the note. Its paper has already
       // folded into the trash, so there is no page left to slide away.
@@ -319,12 +342,18 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
     _closingDetail = true;
     try {
       if (!await _editorHandle.prepareClose()) {
-        if (mounted) _revealDetail();
+        if (mounted) _revealDetail(settle: settle);
         return;
       }
       if (!mounted) return;
       setState(() => _detailOpen = false);
-      await _detailTransitCtrl.animateBack(0, curve: Curves.easeInOut).orCancel;
+      await _detailTransitCtrl
+          .animateBack(
+            0,
+            duration: settle,
+            curve: settle == null ? Curves.easeInOut : SmartisanMotion.pageCurve,
+          )
+          .orCancel;
       if (mounted && !_detailOpen) {
         setState(() {
           _activeDetailNoteId = null;
@@ -340,18 +369,21 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
   }
 
   Future<void> _createAndOpen({required bool isWide}) async {
-    if (_creatingNote || _closingDetail || _deletingDetail) return;
+    if (_creatingNote || _closingDetail || _deletingDetail || _draggingDetailBack) return;
     _creatingNote = true;
     try {
       if ((isWide || _detailOpen) && !await _editorHandle.prepareClose()) return;
       if (!mounted) return;
-      final created = await widget.controller.createNewNote();
+      final created = await widget.controller.createNewNote(deferEmptyDraft: !isWide);
       if (!mounted) return;
-      if (isWide) {
+      if (_previousWide == true) {
         widget.controller.selectedNoteIdNotifier.value = created.id;
+        if (!isWide) await widget.controller.refreshAll();
       } else {
         _openNoteMobile(created.id, isNewNote: true, preloadedNote: created);
       }
+    } catch (_) {
+      if (mounted) showSmartisanToast(context, '保存失败，请检查本机存储空间');
     } finally {
       _creatingNote = false;
     }
@@ -487,6 +519,10 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
   Widget build(BuildContext context) {
     final p = widget.controller.paletteFor(context);
     final isWide = MediaQuery.sizeOf(context).width >= 820;
+    if (isWide && _draggingDetailBack) {
+      _draggingDetailBack = false;
+      _detailTransitCtrl.value = 1;
+    }
     if (_previousWide == true && !isWide) {
       _activeDetailNoteId = widget.controller.selectedNoteIdNotifier.value;
       _activeDetailPrefetch = null;
@@ -563,7 +599,24 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
                               );
                         return AnimatedBuilder(
                           animation: _detailTransitCtrl,
-                          builder: (ctx, _) {
+                          child: _detailOpen
+                              ? SmartisanEdgeBack(
+                                  key: const ValueKey('mobile_edge_back_gesture'),
+                                  enabled: _canDragBack,
+                                  onStart: () {
+                                    if (!_canDragBack()) return false;
+                                    _draggingDetailBack = true;
+                                    return true;
+                                  },
+                                  onProgress: (progress) {
+                                    if (_draggingDetailBack) {
+                                      _detailTransitCtrl.value = 1 - progress;
+                                    }
+                                  },
+                                  onRelease: _releaseBackGesture,
+                                )
+                              : null,
+                          builder: (ctx, edge) {
                             final v = _detailTransitCtrl.value;
                             // SlidePushAnimation translates two full-width frames together.
                             return Stack(
@@ -589,47 +642,7 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
                                       child: RepaintBoundary(child: editor),
                                     ),
                                   ),
-                                if (_detailOpen)
-                                  Positioned(
-                                    key: const ValueKey('mobile_edge_back_gesture'),
-                                    left: 0,
-                                    top: 0,
-                                    bottom: 0,
-                                    width: 22,
-                                    child: Listener(
-                                      behavior: HitTestBehavior.translucent,
-                                      onPointerCancel: (_) => _cancelBackGesture(),
-                                      child: GestureDetector(
-                                        behavior: HitTestBehavior.translucent,
-                                        onHorizontalDragStart: (_) {
-                                          if (_closingDetail ||
-                                              _deletingDetail ||
-                                              _editorHandle.barState.value.editing) {
-                                            return;
-                                          }
-                                          _detailTransitCtrl.stop();
-                                          _draggingDetailBack = true;
-                                        },
-                                        onHorizontalDragUpdate: (details) {
-                                          if (!_draggingDetailBack || w <= 0) return;
-                                          _detailTransitCtrl.value =
-                                              (_detailTransitCtrl.value - details.delta.dx / w)
-                                                  .clamp(0.0, 1.0);
-                                        },
-                                        onHorizontalDragEnd: (details) {
-                                          if (!_draggingDetailBack) return;
-                                          final shouldClose = _detailTransitCtrl.value < 0.5;
-                                          _draggingDetailBack = false;
-                                          if (shouldClose) {
-                                            _closeNoteMobile();
-                                          } else {
-                                            _revealDetail();
-                                          }
-                                        },
-                                        onHorizontalDragCancel: _cancelBackGesture,
-                                      ),
-                                    ),
-                                  ),
+                                if (edge != null) edge,
                               ],
                             );
                           },

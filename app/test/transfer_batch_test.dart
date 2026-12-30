@@ -46,7 +46,7 @@ void main() {
     expect(plan.notes.singleWhere((n) => n.folder == '文档').content, '已有');
     expect(plan.notes.last.images.values.single, data);
   });
-  test('勾选六种格式后再导入，保留附件与属性，只生成一份便签', () async {
+  test('勾选七种格式后再导入，保留附件与属性，只生成一份便签', () async {
     final image = await File('assets/ios/bar_add_note.png').readAsBytes();
     final hash = sha256.convert(image).toString();
     final note = TransferNote(
@@ -65,12 +65,13 @@ void main() {
         'notes.json',
         'backup.zip',
         'notes.csv',
+        'notes.enex',
         'text.zip',
         'html.zip',
         'markdown.zip',
       ]),
     );
-    final output = await file('六种.zip', data);
+    final output = await file('七种.zip', data);
     final text = await file('重复.json', encodeTransferBatch([note], {TransferFormat.json}));
     final plan = await readTransferBatch([text, output], [], send);
     expect(plan.errors, isEmpty);

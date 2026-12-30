@@ -25,9 +25,9 @@ impl SyncBackend for MockWebDav {
     async fn ensure_layout(&self) -> Result<()> {
         Ok(())
     }
-    async fn test_connection(&self) -> Result<String> {
+    async fn test_connection(&self) -> Result<(String, WriteMode)> {
         ensure!(!self.reject_probe, "条件写入不可用");
-        Ok("ok".into())
+        Ok(("ok".into(), WriteMode::Conditional))
     }
     async fn head_etag(&self, rel_path: &str) -> Result<Option<String>> {
         Ok(self

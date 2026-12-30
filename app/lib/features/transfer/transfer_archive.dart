@@ -9,31 +9,21 @@ import 'package:markdown/markdown.dart' as md;
 import 'import_files.dart' show parseHtmlNotes, parseTextNotes;
 import 'transfer_data.dart';
 
+export 'transfer_data.dart' show imageMime;
+
 const _mb = 1024 * 1024;
 const _manifest = 'neo-backup.json';
 const _maxEntries = 4000;
 const _maxNotes = 2000;
 final _attachment = RegExp(r'!\[([^\]\n]*)\]\(attachment://([a-fA-F0-9]{64})\)');
-final _picture = RegExp(r'!\[([^\]\n]*)\]\(([^)\n]+)\)');
+final _picture = RegExp(
+  r'!\[([^\]\r\n]{0,1024})\]\((<[^>\r\n]+>|(?:[^()\r\n]|\([^()\r\n]*\))+)\)'
+  r'|!\[\[([^\]|\r\n]{1,1024})(?:\|([^\]\r\n]{0,1024}))?\]\]',
+);
+final _resourceId = RegExp(r'^:/([a-f0-9]{32})$', caseSensitive: false);
+final _pageId = RegExp(r' [a-f0-9]{32}$', caseSensitive: false);
+final _imageExtension = RegExp(r'\.(?:png|jpe?g|gif|webp)$', caseSensitive: false);
 final _invalidPath = RegExp(r'[\x00-\x1f\\:*?"<>|/]');
-
-String? imageMime(Uint8List bytes) {
-  bool starts(List<int> prefix, [int offset = 0]) {
-    if (bytes.length < offset + prefix.length) return false;
-    for (var i = 0; i < prefix.length; i++) {
-      if (bytes[i + offset] != prefix[i]) return false;
-    }
-    return true;
-  }
-
-  if (starts(const [137, 80, 78, 71, 13, 10, 26, 10])) return 'image/png';
-  if (starts(const [255, 216, 255])) return 'image/jpeg';
-  if (starts(const [71, 73, 70, 56, 55, 97]) || starts(const [71, 73, 70, 56, 57, 97])) {
-    return 'image/gif';
-  }
-  if (starts(const [82, 73, 70, 70]) && starts(const [87, 69, 66, 80], 8)) return 'image/webp';
-  return null;
-}
 
 // Restrict the directory before inflating anything, even symbolic links.
 // Each entry also enforces its declared size and CRC at read time.
@@ -348,7 +338,37 @@ List<TransferNote> _parse(Map<String, ArchiveFile> entries) {
     // Keep exports contain two representations of each note. Read the JSON
     // first to retain checklist state, and skip the corresponding HTML copy.
     final paired = <String>{};
-    final names = entries.keys.where((name) => !name.split('/').any((p) => p.startsWith('.')));
+    final names = entries.keys
+        .where((name) => !name.split('/').any((p) => p.startsWith('.')))
+        .toList();
+    // Obsidian allows just a unique filename. Joplin can refer to an image by
+    // its resource id instead of its path. Never guess between duplicate names.
+    final aliases = <String, String?>{};
+    void index(String key, String path) {
+      aliases[key] = aliases.containsKey(key) ? null : path;
+    }
+
+    for (final name in names.where(_imageExtension.hasMatch)) {
+      final parts = name.split('/');
+      final base = parts.last.toLowerCase();
+      index(base, name);
+      if (parts.length > 1 && const {'_resources', 'resources'}.contains(parts[parts.length - 2])) {
+        index(':/${base.substring(0, base.lastIndexOf('.'))}', name);
+      }
+    }
+    String? localImage(String from, String ref, bool wiki) {
+      if (_resourceId.hasMatch(ref)) return aliases[ref.toLowerCase()];
+      final relative = _resolveImage(from, ref);
+      if (relative == null || entries.containsKey(relative)) return relative;
+      if (!wiki) return null;
+      final root = _resolveImage('', ref);
+      if (root == null || !_imageExtension.hasMatch(root)) return null;
+      if (entries.containsKey(root)) return root;
+      if (!root.contains('/')) return aliases[root.toLowerCase()];
+      final top = from.split('/').first;
+      return entries.containsKey('$top/$root') ? '$top/$root' : null;
+    }
+
     bool jsonEntry(String name) => name.toLowerCase().endsWith('.json');
     for (final name in names.where(jsonEntry).followedBy(names.where((n) => !jsonEntry(n)))) {
       final parts = name.split('/');
@@ -388,12 +408,14 @@ List<TransferNote> _parse(Map<String, ArchiveFile> entries) {
         if (root is Map) {
           if (root.containsKey('textContent') ||
               root.containsKey('listContent') ||
+              root.containsKey('attachments') ||
               root.containsKey('isTrashed')) {
             paired.add(stem);
           }
           if (!root.keys.any(
             const {
               'textContent',
+              'attachments',
               'listContent',
               'notes',
               'active',
@@ -421,19 +443,26 @@ List<TransferNote> _parse(Map<String, ArchiveFile> entries) {
         final refs = <String, Uint8List>{};
         var budget = 2 * _mb;
         final content = note.content.replaceAllMapped(_picture, (match) {
-          final image = _resolveImage(name, match[2]!);
+          final wiki = match[3] != null;
+          final ref = (match[2] ?? match[3]!).trim();
+          if (ref.length > 1024 || (wiki && note.mode != 'markdown')) return match[0]!;
+          final image = localImage(name, ref, wiki);
           if (image == null || !entries.containsKey(image)) return match[0]!;
           final (hash, data) = loadImage(image);
           if (imageMime(data) == null) return match[0]!;
           refs[hash] = data;
-          final replacement = '![${match[1]}](attachment://$hash)';
+          final label = match[1] ?? match[4] ?? '';
+          final alt = wiki && RegExp(r'^\d+(?:x\d+)?$').hasMatch(label) ? '' : label;
+          final replacement = '![$alt](attachment://$hash)';
           if ((budget -= replacement.length) < 0) throw TransferException.tooLarge;
           return replacement;
         });
         add(
           TransferNote(
             content: content,
-            folder: note.folder ?? (parts.length > 1 ? parts[parts.length - 2] : null),
+            folder:
+                note.folder ??
+                (parts.length > 1 ? parts[parts.length - 2].replaceFirst(_pageId, '') : null),
             mode: note.mode,
             starred: note.starred,
             pinned: note.pinned,

@@ -164,13 +164,19 @@ void main() {
     await tap(tester, '文件格式');
     await tap(tester, 'Markdown');
     await tap(tester, 'CSV');
+    await tap(tester, '印象笔记 ENEX');
     await tap(tester, '完成');
-    expect(find.text('3 种格式'), findsOneWidget);
+    expect(find.text('4 种格式'), findsOneWidget);
     expect(tester.getTopLeft(find.text('导出便签')), top);
     await tap(tester, '导出便签');
     expect(files.folder, isNull);
     expect(files.notes, {'n2'});
-    expect(files.sent, {TransferFormat.backup, TransferFormat.markdown, TransferFormat.csv});
+    expect(files.sent, {
+      TransferFormat.backup,
+      TransferFormat.markdown,
+      TransferFormat.csv,
+      TransferFormat.enex,
+    });
     await tester.pump(const Duration(seconds: 3));
   });
 

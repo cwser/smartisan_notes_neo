@@ -1,7 +1,7 @@
 name: smartisan_notes_neo
 description: Local-first skeuomorphic notes app faithfully rebuilding Smartisan Notes with Rust Core, Nutstore WebDAV sync, and BYOK AI writing assist.
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.0.1+2
 
 environment:
   sdk: ^3.10.0

@@ -6,7 +6,9 @@ use reqwest::{Client, Method, StatusCode};
 use url::Url;
 use uuid::Uuid;
 
-use crate::backend::{RemoteObject, SyncBackend, WriteCondition};
+use crate::backend::{RemoteObject, SyncBackend, WriteCondition, WriteMode};
+
+const LOCK_DIR: &str = "neo-manifest-write-lock/";
 
 pub struct WebDavBackend {
     client: Client,
@@ -153,13 +155,17 @@ impl WebDavBackend {
         Ok(response.status())
     }
 
-    async fn mkcol(&self, rel_dir: &str) -> Result<()> {
+    async fn create_collection(&self, rel_dir: &str) -> Result<StatusCode> {
         let url = self.resolve(rel_dir)?;
         let mkcol = Method::from_bytes(b"MKCOL")?;
         let resp = self
             .send_with_retry(|| self.client.request(mkcol.clone(), url.clone()))
             .await?;
-        let st = resp.status();
+        Ok(resp.status())
+    }
+
+    async fn mkcol(&self, rel_dir: &str) -> Result<()> {
+        let st = self.create_collection(rel_dir).await?;
         if st.is_success() || st == StatusCode::METHOD_NOT_ALLOWED {
             Ok(())
         } else if st == StatusCode::CONFLICT {
@@ -171,7 +177,7 @@ impl WebDavBackend {
         }
     }
 
-    async fn verify_conditions(&self, path: &str) -> Result<()> {
+    async fn verify_conditions(&self, path: &str) -> Result<WriteMode> {
         let probe = self
             .get_versioned(path)
             .await?
@@ -180,11 +186,12 @@ impl WebDavBackend {
             probe.bytes == path.as_bytes(),
             "WebDAV 读写校验失败，请检查目录地址"
         );
-        let tag = probe
-            .etag
-            .as_deref()
-            .filter(|v| is_strong_tag(v))
-            .context("服务器未提供强 ETag，无法安全地进行多设备同步")?;
+        let Some(tag) = probe.etag.as_deref().filter(|v| is_strong_tag(v)) else {
+            return self
+                .verify_exclusion()
+                .await
+                .context("服务器未提供强 ETag，也未通过目录互斥校验");
+        };
         let accepted = self
             .put(
                 path,
@@ -202,12 +209,61 @@ impl WebDavBackend {
             let response = self
                 .put(path, vec![1], "application/octet-stream", condition)
                 .await?;
+            let status = response.status();
+            if status.is_success() {
+                return self
+                    .verify_exclusion()
+                    .await
+                    .context("服务器忽略条件写入，且未通过目录互斥校验");
+            }
             ensure!(
-                response.status() == StatusCode::PRECONDITION_FAILED,
-                "服务器未正确处理条件写入（HTTP {}），已停止以免覆盖其他设备的便签",
-                response.status()
+                status == StatusCode::PRECONDITION_FAILED,
+                "条件写入校验失败（HTTP {status}）"
             );
         }
+        Ok(WriteMode::Conditional)
+    }
+
+    async fn verify_exclusion(&self) -> Result<WriteMode> {
+        let probe = format!("sync-check-{}/", Uuid::new_v4());
+        let status = self.create_collection(&probe).await?;
+        ensure!(
+            status == StatusCode::CREATED,
+            "无法创建互斥测试目录（HTTP {status}）"
+        );
+        let duplicate = self.create_collection(&probe).await;
+        self.delete(&probe).await.context("无法清理互斥测试目录")?;
+        let status = duplicate?;
+        ensure!(
+            matches!(
+                status,
+                StatusCode::METHOD_NOT_ALLOWED | StatusCode::CONFLICT
+            ),
+            "服务器允许重复创建同名目录（HTTP {status}），已停止以免覆盖便签"
+        );
+        Ok(WriteMode::ExclusiveDirectory)
+    }
+
+    // Only the manifest is mutable. Stage unique note objects first and hold
+    // the lock solely for comparing and publishing this one small document.
+    async fn write_locked(&self, path: &str, previous: Option<&[u8]>, next: &[u8]) -> Result<()> {
+        let current = self.get_bytes(path).await?;
+        ensure!(
+            current.as_ref().map(|v| v.bytes.as_slice()) == previous,
+            "其他设备刚刚更新了同步目录，请重新同步"
+        );
+        self.put_bytes(
+            path,
+            next.to_vec(),
+            "application/json",
+            WriteCondition::Unconditional,
+        )
+        .await?;
+        let published = self.get_bytes(path).await?;
+        ensure!(
+            published.as_ref().map(|v| v.bytes.as_slice()) == Some(next),
+            "未能核对远端清单，已保留本地更改，请稍后重试"
+        );
         Ok(())
     }
 
@@ -257,7 +313,7 @@ impl SyncBackend for WebDavBackend {
         Ok(())
     }
 
-    async fn test_connection(&self) -> Result<String> {
+    async fn test_connection(&self) -> Result<(String, WriteMode)> {
         let mut status = self.directory_status().await?;
         let created = status == StatusCode::NOT_FOUND;
         if created {
@@ -280,13 +336,43 @@ impl SyncBackend for WebDavBackend {
         self.delete(&path)
             .await
             .context("无法删除 WebDAV 测试文件，请检查删除权限")?;
-        result?;
-        Ok(if created {
+        let mode = result?;
+        let message = if mode == WriteMode::ExclusiveDirectory {
+            "读写校验通过，已启用兼容同步"
+        } else if created {
             "已自动创建同步目录，读写校验通过"
         } else {
             "连接成功，读写校验通过"
-        }
-        .to_string())
+        };
+        Ok((message.to_string(), mode))
+    }
+
+    async fn publish_exclusive(
+        &self,
+        path: &str,
+        previous: Option<&[u8]>,
+        next: &[u8],
+    ) -> Result<()> {
+        let status = self.create_collection(LOCK_DIR).await?;
+        ensure!(
+            status == StatusCode::CREATED,
+            "同步目录正在使用，请稍后再试（HTTP {status}）"
+        );
+        let result = self.write_locked(path, previous, next).await;
+        // Never retry this DELETE. After a lost reply a new writer may own the directory.
+        let released = self
+            .client
+            .delete(self.resolve(LOCK_DIR)?)
+            .basic_auth(&self.username, Some(&self.password))
+            .send()
+            .await
+            .map_err(|_| anyhow!("无法确认同步锁已释放，请检查网络"))?;
+        ensure!(
+            matches!(released.status(), StatusCode::OK | StatusCode::NO_CONTENT),
+            "无法释放同步锁（HTTP {}），请检查目录权限",
+            released.status()
+        );
+        result
     }
 
     async fn head_etag(&self, rel_path: &str) -> Result<Option<String>> {
@@ -463,6 +549,7 @@ mod tests {
         etag: &'static str,
         stale_code: u16,
         freshly_written: bool,
+        duplicate: u16,
     ) -> Result<String> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let url = format!("http://{}/dav/SmartisanNotes", listener.local_addr()?);
@@ -484,7 +571,15 @@ mod tests {
                     ("PUT", format!("if-match: {etag}"), stale_code),
                 ]);
             }
+            if etag.starts_with("W/") || stale_code == 204 {
+                actions.extend([
+                    ("MKCOL", "".into(), 201),
+                    ("MKCOL", "".into(), duplicate),
+                    ("DELETE", "".into(), 204),
+                ]);
+            }
             actions.push(("DELETE", "".into(), 204));
+            let mut check = None;
             let mut path = String::new();
             let mut bytes = vec![];
             let mut first_read = freshly_written;
@@ -507,10 +602,13 @@ mod tests {
                         .to_string();
                     assert!(path.starts_with("sync-test-"));
                 }
-                assert_eq!(
-                    request[0],
-                    format!("{method} /dav/SmartisanNotes/{path} HTTP/1.1")
-                );
+                let target = if request[0].contains("/sync-check-") {
+                    let url = request[0].split_whitespace().nth(1).unwrap();
+                    check.get_or_insert_with(|| url.to_owned()).clone()
+                } else {
+                    format!("/dav/SmartisanNotes/{path}")
+                };
+                assert_eq!(request[0], format!("{method} {target} HTTP/1.1"));
                 assert!(
                     request
                         .iter()
@@ -542,7 +640,8 @@ mod tests {
         });
         let result = WebDavBackend::new(&url, "local", "test")?
             .test_connection()
-            .await;
+            .await
+            .map(|(message, _)| message);
         server.join().unwrap()?;
         result
     }
@@ -551,7 +650,11 @@ mod tests {
     async fn creates_directory_and_probes_conditional_writes_with_server_native_etags() -> Result<()>
     {
         for tag in ["\"version-1\"", "b281e2fea739"] {
-            assert!(probe_server(tag, 412, false).await?.contains("已自动创建"));
+            assert!(
+                probe_server(tag, 412, false, 405)
+                    .await?
+                    .contains("已自动创建")
+            );
         }
         Ok(())
     }
@@ -559,7 +662,7 @@ mod tests {
     #[tokio::test]
     async fn fresh_webdav_file_becomes_strong_after_rereading() -> Result<()> {
         assert!(
-            probe_server("\"v1\"", 412, true)
+            probe_server("\"v1\"", 412, true, 405)
                 .await?
                 .contains("校验通过")
         );
@@ -567,21 +670,96 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn ignores_stale_match_or_lacks_strong_tags_but_supports_exclusive_mkcol() -> Result<()> {
+        for tag in ["\"v1\"", "W/\"v1\""] {
+            assert!(
+                probe_server(tag, 204, false, 405)
+                    .await?
+                    .contains("兼容同步")
+            );
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn rejects_weak_or_ignored_preconditions_and_cleans_up_probe() {
         assert!(
-            probe_server("W/\"weak\"", 412, false)
+            probe_server("W/\"weak\"", 412, false, 201)
                 .await
                 .unwrap_err()
                 .to_string()
                 .contains("强 ETag")
         );
         assert!(
-            probe_server("\"v1\"", 204, false)
+            probe_server("\"v1\"", 204, false, 201)
                 .await
                 .unwrap_err()
                 .to_string()
                 .contains("条件写入")
         );
+    }
+
+    #[tokio::test]
+    async fn exclusive_publication_rechecks_manifest_checks_readback_and_releases_only_its_lock()
+    -> Result<()> {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let url = format!("http://{}/dav/", listener.local_addr()?);
+        let server = std::thread::spawn(move || -> Result<()> {
+            let lock = "neo-manifest-write-lock/";
+            let doc = "manifest.json";
+            for (method, path, status, body) in [
+                // A lock held by another writer must not be released or modified.
+                ("MKCOL", lock, 405, ""),
+                // The other writer published a new manifest before acquisition.
+                ("MKCOL", lock, 201, ""),
+                ("GET", doc, 200, "other"),
+                ("DELETE", lock, 204, ""),
+                // A backend that acknowledges but discards a PUT must not advance sync.
+                ("MKCOL", lock, 201, ""),
+                ("GET", doc, 200, "old"),
+                ("PUT", doc, 204, ""),
+                ("GET", doc, 200, "old"),
+                ("DELETE", lock, 204, ""),
+                // A fresh directory can create its first manifest.
+                ("MKCOL", lock, 201, ""),
+                ("GET", doc, 404, ""),
+                ("PUT", doc, 201, ""),
+                ("GET", doc, 200, "next"),
+                ("DELETE", lock, 204, ""),
+            ] {
+                let (mut socket, _) = listener.accept()?;
+                let mut input = BufReader::new(&socket);
+                let headers: Vec<_> = input
+                    .by_ref()
+                    .lines()
+                    .map_while(Result::ok)
+                    .take_while(|s| !s.is_empty())
+                    .collect();
+                assert_eq!(headers[0], format!("{method} /dav/{path} HTTP/1.1"));
+                if method == "PUT" {
+                    let mut buf = [0; 4];
+                    input.read_exact(&mut buf)?;
+                    assert_eq!(&buf, b"next");
+                }
+                write!(
+                    socket,
+                    "HTTP/1.1 {status} OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )?;
+            }
+            Ok(())
+        });
+        let b = WebDavBackend::new(&url, "local", "test")?;
+        for reason in ["正在使用", "其他设备", "未能核对"] {
+            let err = b
+                .publish_exclusive("manifest.json", Some(b"old"), b"next")
+                .await
+                .unwrap_err();
+            assert!(err.to_string().contains(reason), "{err}");
+        }
+        b.publish_exclusive("manifest.json", None, b"next").await?;
+        server.join().unwrap()?;
+        Ok(())
     }
 
     #[tokio::test]

@@ -496,7 +496,7 @@ class SmartisanAiFloatingBar extends StatelessWidget {
                 label: '去配置 AI 接口',
                 iconKey: 'icon_ai_subject',
                 isDark: isDark,
-                textColor: isDark ? const Color(0xFF7CA7FF) : const Color(0xFF3965CC),
+                textColor: SmartisanPalette.actionBlueFor(isDark),
                 onTap: onOpenConfig,
               ),
             ),

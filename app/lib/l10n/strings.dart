@@ -191,10 +191,13 @@ const _english = <String, String>{
   "密码": "Password",
   "应用专用密码": "App password",
   "WebDAV 密码": "WebDAV password",
+  "读写校验通过，已启用兼容同步，设置已保存": "Read and write verified. Compatibility mode enabled. Settings saved.",
+  "连接成功，读写校验通过，设置已保存": "Read and write verified. Settings saved.",
+  "已自动创建同步目录，读写校验通过，设置已保存": "Folder created. Read and write verified. Settings saved.",
   "保存并测试": "Save & test",
   "立即同步": "Sync now",
-  "测试会在指定目录创建并删除临时文件。同步包含普通便签、文件夹和图片，也会同步删除操作。私密便签只同步加密文字。":
-      "The test creates and removes a temporary file. Sync includes notes, folders, images and deletions. Private notes sync encrypted text only.",
+  "测试会创建并清理临时文件或目录。同步包含便签、文件夹、图片和删除操作。私密便签只同步加密文字。":
+      "The test creates and removes temporary files or folders. Sync includes notes, folders, images and deletions. Private notes sync encrypted text only.",
   "硅基流动": "SiliconFlow",
   "基元律动": "TokenRhythm",
   "本地 Ollama": "Local Ollama",

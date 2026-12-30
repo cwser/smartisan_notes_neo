@@ -2,16 +2,21 @@ import 'dart:convert';
 import 'dart:isolate';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:html/dom.dart';
 import 'package:html/parser.dart' as html;
+import 'package:xml/xml.dart';
 
 import '../ai_assistant/ai_files.dart';
 import 'transfer_data.dart';
+
+part 'evernote.dart';
 
 const _maxNotes = 2000;
 const _maxContent = 2 * 1024 * 1024;
 
 Future<List<TransferNote>> parseNoteFile(String name, Uint8List bytes) async {
+  if (name.toLowerCase().endsWith('.enex')) return Isolate.run(() => readEnex(bytes));
   if (bytes.length > aiFileMaxBytes) throw TransferException.tooLarge;
   if (bytes.isEmpty) throw const FormatException('文件为空');
   final ext = name.split('.').last.toLowerCase();
@@ -28,7 +33,7 @@ List<TransferNote> parseTextNotes(String name, Uint8List bytes) {
   final text = _decode(bytes);
   if (text.contains('\x00')) throw const FormatException('无效的文本文件');
   return _validate(switch (ext) {
-    'md' || 'markdown' || 'mdown' || 'mkd' => [TransferNote(content: text, mode: 'markdown')],
+    'md' || 'markdown' || 'mdown' || 'mkd' => [_markdownFile(text)],
     'txt' => [TransferNote(content: text, mode: 'plain')],
     'json' => _jsonNotes(jsonDecode(text)),
     'jsonl' => LineSplitter.split(
@@ -38,6 +43,32 @@ List<TransferNote> parseTextNotes(String name, Uint8List bytes) {
     'html' || 'htm' => parseHtmlNotes(text),
     _ => throw const FormatException('不支持此文件格式'),
   });
+}
+
+// Joplin's Markdown + Front Matter export carries its title above the body.
+// Leave general YAML (including Obsidian properties) untouched.
+TransferNote _markdownFile(String text) {
+  const ordinary = 'markdown';
+  if (text.startsWith('---\n') || text.startsWith('---\r\n')) {
+    final match = RegExp(r'\r?\n---\r?\n').firstMatch(text);
+    if (match != null && match.start < 16384) {
+      final front = text.substring(0, match.start);
+      final name = RegExp(r'^title:[ \t]*(.+)$', multiLine: true).firstMatch(front)?[1]?.trim();
+      if (name != null &&
+          name.isNotEmpty &&
+          front.contains(RegExp(r'^created: \d{4}-', multiLine: true)) &&
+          front.contains(RegExp(r'^updated: \d{4}-', multiLine: true))) {
+        final quoted =
+            name.length > 1 &&
+            ((name.startsWith("'") && name.endsWith("'")) ||
+                (name.startsWith('"') && name.endsWith('"')));
+        final title = quoted ? name.substring(1, name.length - 1).replaceAll("''", "'") : name;
+        final body = text.substring(match.end).trimLeft();
+        return _record({'title': title, 'content': body, 'mode': ordinary});
+      }
+    }
+  }
+  return TransferNote(content: text, mode: ordinary);
 }
 
 List<TransferNote> _validate(Iterable<TransferNote> notes) {
@@ -123,6 +154,26 @@ TransferNote _record(Map row) {
       title !=
           content.trimLeft().split('\n').first.replaceFirst(RegExp(r'^#{1,6}\s+'), '').trim()) {
     content = content.isEmpty ? title : '$title\n\n$content';
+  }
+  final attachments = row['attachments'];
+  if (attachments is List) {
+    final links = <String>[];
+    for (final item in attachments.whereType<Map>()) {
+      final path = _name(item['filePath']);
+      if (path == null ||
+          path.length > 1024 ||
+          path.startsWith('/') ||
+          path.contains(RegExp(r'[:\\\x00-\x1f]')) ||
+          path.split('/').contains('..')) {
+        continue;
+      }
+      final uri = Uri(path: path).toString().replaceAll('(', '%28').replaceAll(')', '%29');
+      links.add('![]($uri)');
+    }
+    if (links.isNotEmpty) {
+      content = [if (content.isNotEmpty) content, ...links].join('\n\n');
+      mode = 'markdown';
+    }
   }
   return TransferNote(
     content: content,
@@ -326,6 +377,7 @@ String _render(Node node, int depth) {
     }
   }
   return switch (tag) {
+    'div' when node.parent?.localName == 'en-note' => inner == '\n' ? inner : '$inner\n',
     'br' => '\n',
     'hr' => '\n---\n',
     'b' || 'strong' => '**$inner**',

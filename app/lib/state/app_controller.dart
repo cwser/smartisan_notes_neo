@@ -364,8 +364,11 @@ class AppController {
 
   Future<void> setShareFooter({String? text, bool? show, String? style}) async {
     final nextText = text == null ? shareFooterText : normalizeFooter(text);
-    final nextStyle = style ?? shareFooterStyle;
-    final nextShow = show ?? showShareFooter;
+    final requestedStyle = style ?? shareFooterStyle;
+    // Deleting an active signature must not silently replace it with branding.
+    final clearing = requestedStyle == 'custom' && nextText.isEmpty && shareFooterText.isNotEmpty;
+    final nextStyle = clearing ? 'smartisan' : requestedStyle;
+    final nextShow = clearing ? false : (show ?? showShareFooter);
     if (!const {'smartisan', 'some', 'custom'}.contains(nextStyle) ||
         (nextStyle == 'custom' && nextText.isEmpty) ||
         nextText.characters.length > maxShareFooterLength) {
@@ -406,7 +409,10 @@ class AppController {
     });
   }
 
-  Future<NoteDetailModel> createNewNote({String initialContent = ''}) async {
+  Future<NoteDetailModel> createNewNote({
+    String initialContent = '',
+    bool deferEmptyDraft = false,
+  }) async {
     if (searchQuery.isNotEmpty) updateSearchQuery('');
     if (scopeKind == ActiveScopeKind.locked || scopeKind == ActiveScopeKind.trash) {
       scopeKind = ActiveScopeKind.all;
@@ -424,8 +430,12 @@ class AppController {
     }
     newNoteId = note.id;
     selectedNoteIdNotifier.value = note.id;
-    await refreshAll();
-    scheduleAutoSync();
+    // On a phone, keep the outgoing list intact. The first save or empty
+    // draft discard publishes the resulting list and schedules sync.
+    if (!deferEmptyDraft || initialContent.isNotEmpty) {
+      await refreshAll();
+      scheduleAutoSync();
+    }
     return note;
   }
 

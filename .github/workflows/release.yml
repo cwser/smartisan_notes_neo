@@ -26,7 +26,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Determine release tag
+      - name: Determine release tag and verify pubspec version
         id: meta
         run: |
           if ("${{ github.event_name }}" -eq "workflow_dispatch") {
@@ -37,8 +37,20 @@ jobs:
           if (-not $tag) {
             throw "Release tag could not be determined."
           }
+          $pubspecLine = (Select-String -Path "app/pubspec.yaml" -Pattern '^version:\s*([0-9]+\.[0-9]+\.[0-9]+)\+([0-9]+)').Matches[0]
+          if (-not $pubspecLine) {
+            throw "Could not parse version: X.Y.Z+BUILD from app/pubspec.yaml"
+          }
+          $verName = $pubspecLine.Groups[1].Value
+          $buildNum = $pubspecLine.Groups[2].Value
+          $expectedTag = "v$verName"
+          if ($tag -ne $expectedTag) {
+            throw "Release tag '$tag' does not match app/pubspec.yaml version '$expectedTag' (+$buildNum)."
+          }
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          Write-Host "Release tag: $tag"
+          "version_name=$verName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "build_number=$buildNum" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Release tag: $tag (pubspec: $verName+$buildNum)"
 
       - name: Setup Rust stable (MSVC)
         uses: dtolnay/rust-toolchain@stable
@@ -74,7 +86,7 @@ jobs:
 
       - name: Build Windows x64 Release
         working-directory: app
-        run: flutter build windows --release
+        run: flutter build windows --release --build-name="${{ steps.meta.outputs.version_name }}" --build-number="${{ steps.meta.outputs.build_number }}"
 
       - name: Package Windows x64 ZIP
         id: package

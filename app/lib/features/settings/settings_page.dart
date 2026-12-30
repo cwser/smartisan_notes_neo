@@ -154,6 +154,9 @@ class _SettingsPageState extends State<SettingsPage> {
                           SettingsNavRow(
                             palette: p,
                             title: 'WebDAV 同步',
+                            statusColor: c.syncConfig.enabled
+                                ? p.activeSyncColor
+                                : p.inactiveSyncColor,
                             status: c.syncConfig.enabled
                                 ? _DavService.fromConfig(c.syncConfig).label
                                 : '仅本机',
@@ -439,7 +442,12 @@ class _FooterSettingsPageState extends State<_FooterSettingsPage> {
       backgroundColor: p.settingsCardBg,
       builder: (ctx) => _FooterEditor(initial: c.shareFooterText, palette: p),
     );
-    if (text != null && mounted) await _select(text: text, style: 'custom');
+    if (text == null || !mounted) return;
+    if (text.isEmpty) {
+      await _select(text: '', show: c.showShareFooter);
+    } else {
+      await _select(text: text, style: 'custom');
+    }
   }
 
   @override
@@ -542,7 +550,7 @@ class _FooterSettingsPageState extends State<_FooterSettingsPage> {
                                   ),
                                   IconButton(
                                     tooltip: context.tr('编辑页脚'),
-                                    icon: Icon(Icons.edit_outlined, size: 20, color: p.linkBlue),
+                                    icon: Icon(Icons.edit_outlined, size: 20, color: p.actionBlue),
                                     onPressed: _edit,
                                   ),
                                 ],
@@ -669,9 +677,11 @@ class _FooterEditorState extends State<_FooterEditor> {
     super.dispose();
   }
 
+  bool get _canSave =>
+      widget.initial.isNotEmpty || AppController.normalizeFooter(_text.text).isNotEmpty;
+
   void _submit() {
-    final value = AppController.normalizeFooter(_text.text);
-    if (value.isNotEmpty) Navigator.pop(context, value);
+    if (_canSave) Navigator.pop(context, AppController.normalizeFooter(_text.text));
   }
 
   @override
@@ -702,9 +712,9 @@ class _FooterEditorState extends State<_FooterEditor> {
                   ),
                   ValueListenableBuilder(
                     valueListenable: _text,
-                    builder: (ctx, value, _) => TextButton(
-                      onPressed: AppController.normalizeFooter(value.text).isEmpty ? null : _submit,
-                      style: TextButton.styleFrom(foregroundColor: p.linkBlue),
+                    builder: (ctx, _, _) => TextButton(
+                      onPressed: _canSave ? _submit : null,
+                      style: TextButton.styleFrom(foregroundColor: p.actionBlue),
                       child: Text(ctx.tr('保存')),
                     ),
                   ),
@@ -1488,7 +1498,9 @@ class _WebDavSyncConfigPageState extends State<_WebDavSyncConfigPage> {
                             child: Padding(
                               padding: const EdgeInsets.fromLTRB(8, 12, 8, 0),
                               child: Text(
-                                context.tr('测试会在指定目录创建并删除临时文件。同步包含普通便签、文件夹和图片，也会同步删除操作。私密便签只同步加密文字。'),
+                                context.tr(
+                                  '测试会创建并清理临时文件或目录。同步包含便签、文件夹、图片和删除操作。私密便签只同步加密文字。',
+                                ),
                                 style: hint,
                               ),
                             ),

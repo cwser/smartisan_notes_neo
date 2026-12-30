@@ -7,7 +7,6 @@ import 'package:file_selector/file_selector.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../state/app_controller.dart';
-import 'transfer_archive.dart';
 import 'transfer_batch.dart';
 import 'transfer_data.dart';
 
@@ -123,7 +122,12 @@ class TransferService {
     }
     if (rows.isEmpty) throw TransferException.empty;
     final includeImages = formats.any(
-      const {TransferFormat.backup, TransferFormat.markdown, TransferFormat.html}.contains,
+      const {
+        TransferFormat.backup,
+        TransferFormat.markdown,
+        TransferFormat.html,
+        TransferFormat.enex,
+      }.contains,
     );
     final cache = <String, Uint8List>{};
     var remaining = 64 * 1024 * 1024;
@@ -176,6 +180,7 @@ class TransferService {
     final notes = await _collect(formats, folderId, noteIds);
     final type = formats.length == 1 ? formats.single : null;
     final (extension, mime) = switch (type) {
+      TransferFormat.enex => ('enex', 'application/xml'),
       TransferFormat.csv => ('csv', 'text/csv'),
       TransferFormat.json => ('json', 'application/json'),
       _ => ('zip', 'application/zip'),

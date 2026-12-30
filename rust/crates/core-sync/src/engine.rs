@@ -7,7 +7,7 @@ use core_storage::{NoteStore, repo::sync::SyncCommit};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::backend::{SyncBackend, WriteCondition};
+use crate::backend::{SyncBackend, WriteCondition, WriteMode};
 use crate::merge::{MergeOutcome, three_way_merge};
 
 const MANIFEST_PATH: &str = "manifest.json";
@@ -84,38 +84,72 @@ impl<'a, B: SyncBackend> SyncEngine<'a, B> {
         Self { store, backend }
     }
 
-    pub async fn test_connection(&self) -> Result<String> {
-        let scope = self.backend.scope();
-        if self.store.get_sync_meta("verified_write_scope")?.as_ref() == Some(&scope) {
+    fn verified_mode(&self, scope: &str) -> Result<Option<WriteMode>> {
+        let cached = self.store.get_sync_meta("verified_write_scope")?;
+        Ok(match cached.as_deref().and_then(|s| s.split_once(':')) {
+            Some(("etag", id)) if id == scope => Some(WriteMode::Conditional),
+            Some(("dir", id)) if id == scope => Some(WriteMode::ExclusiveDirectory),
+            _ => None,
+        })
+    }
+
+    async fn verify(&self, scope: &str) -> Result<(String, WriteMode)> {
+        if self.verified_mode(scope)?.is_some() {
             self.store.set_sync_meta("verified_write_scope", "")?;
         }
-        let message = self.backend.test_connection().await?;
-        self.store.set_sync_meta("verified_write_scope", &scope)?;
-        Ok(message)
+        let (message, mode) = self.backend.test_connection().await?;
+        let key = match mode {
+            WriteMode::Conditional => "etag",
+            WriteMode::ExclusiveDirectory => "dir",
+        };
+        self.store
+            .set_sync_meta("verified_write_scope", &format!("{key}:{scope}"))?;
+        Ok((message, mode))
+    }
+
+    pub async fn test_connection(&self) -> Result<String> {
+        Ok(self.verify(&self.backend.scope()).await?.0)
     }
 
     pub async fn sync(&self) -> Result<SyncReport> {
         let scope = self.backend.scope();
-        if self.store.get_sync_meta("scope_v2")?.as_deref() == Some(&scope)
+        let verified = self.verified_mode(&scope)?;
+        let clean = self.store.get_sync_meta("scope_v2")?.as_deref() == Some(&scope)
             && self.store.list_dirty_note_ids()?.is_empty()
             && self.store.get_sync_meta("folders_hash")?
-                == Some(folder_hash(&self.store.sync_folders()?)?)
+                == Some(folder_hash(&self.store.sync_folders()?)?);
+        let unchanged = || -> Result<SyncReport> {
+            let synced_at = Utc::now();
+            self.store
+                .set_sync_meta("last_synced_at", &synced_at.to_rfc3339())?;
+            Ok(SyncReport {
+                skipped_no_change: true,
+                synced_at,
+                ..Default::default()
+            })
+        };
+        if clean
+            && verified == Some(WriteMode::Conditional)
             && let Some(tag) = self.store.get_sync_meta("last_manifest_etag")?
             && crate::webdav::is_strong_tag(&tag)
             && let Ok(Some(current)) = self.backend.head_etag(MANIFEST_PATH).await
             && tag == current
         {
-            let synced_at = Utc::now();
-            self.store
-                .set_sync_meta("last_synced_at", &synced_at.to_rfc3339())?;
-            return Ok(SyncReport {
-                skipped_no_change: true,
-                synced_at,
-                ..Default::default()
-            });
+            return unchanged();
         }
-
-        let remote = self.backend.get_versioned(MANIFEST_PATH).await?;
+        let remote = if verified == Some(WriteMode::ExclusiveDirectory) {
+            self.backend.get_bytes(MANIFEST_PATH).await?
+        } else {
+            self.backend.get_versioned(MANIFEST_PATH).await?
+        };
+        // A collection-only server can return the same ETag for different versions.
+        let mut manifest_hash = remote.as_ref().map(|o| sha256_hex(&o.bytes));
+        if clean
+            && manifest_hash.is_some()
+            && self.store.get_sync_meta("manifest_hash")? == manifest_hash
+        {
+            return unchanged();
+        }
         let mut etag = remote.as_ref().and_then(|o| o.etag.clone());
         let mut manifest = match &remote {
             None => {
@@ -260,18 +294,21 @@ impl<'a, B: SyncBackend> SyncEngine<'a, B> {
             }
         }
         if changed || !uploads.is_empty() {
-            let guard = if remote.is_none() {
-                WriteCondition::Create
-            } else {
-                let tag = etag
-                    .as_deref()
-                    .filter(|s| crate::webdav::is_strong_tag(s))
-                    .context("WebDAV 未提供强 ETag，已暂停写入以避免覆盖其他设备的便签")?;
-                WriteCondition::Match(tag)
+            let mode = match verified {
+                Some(mode) => mode,
+                None => self.verify(&scope).await?.1,
             };
-            if self.store.get_sync_meta("verified_write_scope")?.as_deref() != Some(&scope) {
-                self.test_connection().await?;
-            }
+            let condition = match (mode, &remote) {
+                (WriteMode::ExclusiveDirectory, _) => None,
+                (WriteMode::Conditional, None) => Some(WriteCondition::Create),
+                (WriteMode::Conditional, Some(_)) => {
+                    let tag = etag
+                        .as_deref()
+                        .filter(|s| crate::webdav::is_strong_tag(s))
+                        .context("WebDAV 未提供强 ETag，请重新保存并测试同步设置")?;
+                    Some(WriteCondition::Match(tag))
+                }
+            };
             for note in uploads {
                 if let Some(old) = manifest.notes.get(&note.id) {
                     obsolete.push(old.path());
@@ -286,15 +323,22 @@ impl<'a, B: SyncBackend> SyncEngine<'a, B> {
                 .values()
                 .flat_map(|e| e.attachments.iter().cloned())
                 .collect();
-            etag = self
-                .backend
-                .put_bytes(
-                    MANIFEST_PATH,
-                    serde_json::to_vec_pretty(&manifest)?,
-                    "application/json",
-                    guard,
-                )
-                .await?;
+            let json = serde_json::to_vec_pretty(&manifest)?;
+            manifest_hash = Some(sha256_hex(&json));
+            etag = if let Some(guard) = condition {
+                self.backend
+                    .put_bytes(MANIFEST_PATH, json, "application/json", guard)
+                    .await?
+            } else {
+                self.backend
+                    .publish_exclusive(
+                        MANIFEST_PATH,
+                        remote.as_ref().map(|o| o.bytes.as_slice()),
+                        &json,
+                    )
+                    .await?;
+                None
+            };
             // Object ids are unique per upload. Never remove a prior version before publication.
             for path in obsolete {
                 self.backend.delete(&path).await?;
@@ -304,6 +348,7 @@ impl<'a, B: SyncBackend> SyncEngine<'a, B> {
         report.synced_at = Utc::now();
         commit.metadata = BTreeMap::from([
             ("last_manifest_etag", etag.unwrap_or_default()),
+            ("manifest_hash", manifest_hash.unwrap_or_default()),
             ("folders_hash", folder_hash(&commit.folders)?),
             ("scope_v2", scope),
             ("last_synced_at", report.synced_at.to_rfc3339()),
