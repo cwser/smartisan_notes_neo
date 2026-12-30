@@ -1,6 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../bridge/rust_bridge.dart';
 import '../models/models.dart';
@@ -8,8 +11,32 @@ import '../theme/smartisan_theme.dart';
 
 enum ActiveScopeKind { all, starred, locked, trash, folder }
 
+enum ScreenOrientation {
+  system('跟随系统', []),
+  portrait('锁定竖屏', [DeviceOrientation.portraitUp]),
+  landscape('锁定横屏', [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
+
+  const ScreenOrientation(this.label, this.orientations);
+  final String label;
+  final List<DeviceOrientation> orientations;
+
+  static bool get available =>
+      defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.android;
+
+  Future<void> apply() => SystemChrome.setPreferredOrientations(orientations);
+}
+
 class AppController {
-  final RustCore _core = RustCore.instance;
+  AppController({RustCore? core}) : _core = core ?? RustCore.instance;
+
+  final RustCore _core;
+  RustCore get core => _core;
+  String? newNoteId;
+  int _refreshId = 0;
+  bool _disposed = false;
+  bool _syncAgain = false;
+  bool _savingSyncConfig = false;
+  DateTime? _lastSyncAttempt;
 
   final ValueNotifier<bool> readyNotifier = ValueNotifier(false);
   final ValueNotifier<int> themeRevision = ValueNotifier(0);
@@ -19,11 +46,14 @@ class AppController {
   final ValueNotifier<String?> selectedNoteIdNotifier = ValueNotifier(null);
   final ValueNotifier<bool> appLockedNotifier = ValueNotifier(false);
 
+  Locale? locale;
+  ScreenOrientation screenOrientation = ScreenOrientation.system;
   AppThemePreference themePref = AppThemePreference.light;
   PaperStyle lightPaperStyle = PaperStyle.classic;
   EditorFormatMode defaultFormatMode = EditorFormatMode.richText;
   double fontScale = 1.0;
-  String shareFooterText = '由锤子便签发送';
+  static const maxShareFooterLength = 40;
+  String shareFooterText = '';
   String shareFooterStyle = 'smartisan';
   bool showShareFooter = true;
   bool appLockEnabled = false;
@@ -31,6 +61,7 @@ class AppController {
   ActiveScopeKind scopeKind = ActiveScopeKind.all;
   String? activeFolderId;
   String sortBy = 'manual';
+  bool foldersByName = false;
 
   StatsCounts stats = const StatsCounts(all: 0, starred: 0, locked: 0, trash: 0);
   List<FolderModel> folders = const [];
@@ -40,7 +71,7 @@ class AppController {
 
   SyncConfigModel syncConfig = const SyncConfigModel(
     enabled: false,
-    serverUrl: 'https://dav.jianguoyun.com/dav/SmartisanNotes/',
+    serverUrl: SyncConfigModel.nutstoreUrl,
     username: '',
     password: '',
     autoSyncIntervalSecs: 60,
@@ -59,10 +90,7 @@ class AppController {
   Timer? _searchDebounce;
 
   String? get sessionVaultPassphrase => _sessionVaultPassphrase;
-  bool get hasAiConfigured =>
-      activeAiProfile.apiKey.trim().isNotEmpty ||
-      activeAiProfile.baseUrl.contains('127.0.0.1') ||
-      activeAiProfile.baseUrl.contains('localhost');
+  bool get hasAiConfigured => activeAiProfile.apiKey.trim().isNotEmpty || activeAiProfile.isLocal;
 
   bool isDarkForBrightness(Brightness platformBrightness) {
     switch (themePref) {
@@ -116,12 +144,26 @@ class AppController {
     await _loadPreferences();
     await refreshAll();
     readyNotifier.value = true;
-    if (syncConfig.enabled && syncConfig.username.isNotEmpty) {
-      unawaited(triggerSync(silent: true));
-    }
+    syncOnResume();
   }
 
   Future<void> _loadPreferences() async {
+    if (ScreenOrientation.available) {
+      final saved = await _core.getSetting('screen_orientation');
+      final choice = ScreenOrientation.values.where((e) => e.name == saved).firstOrNull;
+      if (choice != null && choice != ScreenOrientation.system) {
+        try {
+          await choice.apply();
+          screenOrientation = choice;
+        } on PlatformException {
+          // A rejected orientation request must not prevent opening local notes.
+        } on MissingPluginException {
+          // The current host does not implement orientation requests.
+        }
+      }
+    }
+    final language = await _core.getSetting('language');
+    if (language == 'en' || language == 'zh') locale = Locale(language!);
     final themeStr = await _core.getSetting('theme_pref');
     if (themeStr != null) themePref = AppThemePreference.fromApi(themeStr);
 
@@ -139,17 +181,9 @@ class AppController {
       fontScale = (double.tryParse(scaleStr) ?? 1.0).clamp(0.85, 1.35);
     }
 
-    final footerStr = await _core.getSetting('share_footer_text');
-    if (footerStr != null && footerStr.isNotEmpty) shareFooterText = footerStr;
+    await _loadShareFooter();
 
-    final footerStyleStr = await _core.getSetting('share_footer_style');
-    if (footerStyleStr != null && footerStyleStr.isNotEmpty) {
-      shareFooterStyle = footerStyleStr;
-    }
-
-    final footerShow = await _core.getSetting('show_share_footer');
-    if (footerShow != null) showShareFooter = footerShow != 'false';
-
+    foldersByName = await _core.getSetting('folder_sort') == 'name';
     final sortStr = await _core.getSetting('sort_by');
     if (sortStr != null) sortBy = sortStr;
 
@@ -158,20 +192,35 @@ class AppController {
     appLockEnabled = (appLockStr == 'true') && hasPass;
     appLockedNotifier.value = appLockEnabled;
 
-    syncConfig = await _core.getSyncConfig();
-    final ai = await _core.getAiProfiles();
-    aiProfiles = ai.profiles;
-    activeAiProfileId = ai.activeId;
+    try {
+      syncConfig = await _core.getSyncConfig();
+    } catch (_) {
+      syncBannerNotifier.value = '无法读取同步凭据，已暂停同步，请在设置中检查';
+    }
+    try {
+      final ai = await _core.getAiProfiles();
+      aiProfiles = ai.profiles;
+      activeAiProfileId = ai.activeId;
+    } catch (_) {
+      syncBannerNotifier.value = '无法读取 AI 凭据，请在设置中检查';
+    }
     themeRevision.value++;
   }
 
   Future<void> refreshAll() async {
+    final generation = ++_refreshId;
+    final query = searchQuery.trim();
     final results = await Future.wait([
       _core.statsCounts(),
       _core.listFolders(),
       _core.getSyncStatus(),
       _fetchFilteredNotes(),
+      if (query.isNotEmpty) _searchScope(query),
     ]);
+    if (generation != _refreshId || _disposed) return;
+    if (query.isNotEmpty && query == searchQuery.trim()) {
+      searchHits = results[4] as List<SearchHitModel>;
+    }
     stats = results[0] as StatsCounts;
     folders = results[1] as List<FolderModel>;
     syncStatus = results[2] as SyncStatusModel;
@@ -186,8 +235,14 @@ class AppController {
       await Future.wait(hashes.map(_core.getAttachmentPath));
     }
 
-    if (selectedNoteIdNotifier.value == null && notes.isNotEmpty) {
-      selectedNoteIdNotifier.value = notes.first.id;
+    if (generation != _refreshId || _disposed) return;
+    final selected = selectedNoteIdNotifier.value;
+    if (newNoteId != null && selected != newNoteId) newNoteId = null;
+    if (!notes.any((note) => note.id == selected) &&
+        !searchHits.any((hit) => hit.note.id == selected)) {
+      selectedNoteIdNotifier.value = scopeKind == ActiveScopeKind.trash
+          ? null
+          : notes.firstOrNull?.id;
     }
     listRevision.value++;
   }
@@ -205,6 +260,7 @@ class AppController {
   Future<void> selectScope(ActiveScopeKind kind, {String? folderId}) async {
     scopeKind = kind;
     activeFolderId = folderId;
+    _searchDebounce?.cancel();
     searchQuery = '';
     searchHits = const [];
     await refreshAll();
@@ -216,6 +272,12 @@ class AppController {
     await refreshAll();
   }
 
+  Future<void> toggleFolderSort() async {
+    foldersByName = !foldersByName;
+    listRevision.value++;
+    await _core.setSetting('folder_sort', foldersByName ? 'name' : 'time');
+  }
+
   Future<void> toggleSortOrder() async {
     final next = switch (sortBy) {
       'manual' => 'updated_desc',
@@ -225,6 +287,24 @@ class AppController {
       _ => 'manual',
     };
     await setSortBy(next);
+  }
+
+  Future<void> setScreenOrientation(ScreenOrientation next) async {
+    if (!ScreenOrientation.available || next == screenOrientation) return;
+    await next.apply();
+    try {
+      await _core.setSetting('screen_orientation', next.name);
+    } catch (_) {
+      await screenOrientation.apply();
+      rethrow;
+    }
+    screenOrientation = next;
+  }
+
+  Future<void> setLanguage(String code) async {
+    await _core.setSetting('language', code);
+    locale = code == 'system' ? null : Locale(code);
+    themeRevision.value++;
   }
 
   Future<void> setThemePreference(AppThemePreference pref) async {
@@ -251,21 +331,62 @@ class AppController {
     themeRevision.value++;
   }
 
-  Future<void> setShareFooter({String? text, bool? show, String? style}) async {
-    if (text != null) {
-      shareFooterText = text;
-      await _core.setSetting('share_footer_text', text);
+  static String normalizeFooter(String text) =>
+      text.replaceAll(RegExp(r'[\x00-\x1f\u2028\u2029]+'), ' ').trim();
+
+  Future<void> _loadShareFooter() async {
+    final raw = await _core.getSetting('share_footer');
+    String? text;
+    String? style;
+    bool? visible;
+    if (raw != null) {
+      try {
+        if (jsonDecode(raw) case {'text': String t, 'style': String s, 'show': bool v}) {
+          text = t;
+          style = s;
+          visible = v;
+        }
+      } on FormatException {
+        // Retain access to notes and fall back to the earlier independent settings.
+      }
     }
-    if (style != null) {
-      shareFooterStyle = style;
-      await _core.setSetting('share_footer_style', style);
-    }
-    if (show != null) {
-      showShareFooter = show;
-      await _core.setSetting('show_share_footer', show ? 'true' : 'false');
-    }
-    themeRevision.value++;
+    text ??= await _core.getSetting('share_footer_text') ?? '';
+    style ??= await _core.getSetting('share_footer_style') ?? 'smartisan';
+    visible ??= await _core.getSetting('show_share_footer') != 'false';
+    shareFooterText = normalizeFooter(text).characters.take(maxShareFooterLength).toString();
+    shareFooterStyle = switch (style) {
+      'some' => 'some',
+      'custom' when shareFooterText.isNotEmpty => 'custom',
+      _ => 'smartisan',
+    };
+    showShareFooter = visible;
   }
+
+  Future<void> setShareFooter({String? text, bool? show, String? style}) async {
+    final nextText = text == null ? shareFooterText : normalizeFooter(text);
+    final nextStyle = style ?? shareFooterStyle;
+    final nextShow = show ?? showShareFooter;
+    if (!const {'smartisan', 'some', 'custom'}.contains(nextStyle) ||
+        (nextStyle == 'custom' && nextText.isEmpty) ||
+        nextText.characters.length > maxShareFooterLength) {
+      throw const FormatException('页脚保存失败，请重试');
+    }
+    // Visibility is independent of the chosen style. Write the complete choice atomically.
+    await _core.setSetting(
+      'share_footer',
+      jsonEncode({'text': nextText, 'show': nextShow, 'style': nextStyle}),
+    );
+    shareFooterText = nextText;
+    shareFooterStyle = nextStyle;
+    showShareFooter = nextShow;
+    if (!_disposed) themeRevision.value++;
+  }
+
+  Future<List<SearchHitModel>> _searchScope(String query) => _core.searchNotes(
+    query,
+    folderId: scopeKind == ActiveScopeKind.folder ? activeFolderId : null,
+    starredOnly: scopeKind == ActiveScopeKind.starred,
+  );
 
   void updateSearchQuery(String q) {
     searchQuery = q;
@@ -276,8 +397,9 @@ class AppController {
       return;
     }
     _searchDebounce = Timer(const Duration(milliseconds: 90), () async {
-      final hits = await _core.searchNotes(q.trim());
-      if (searchQuery == q) {
+      final generation = _refreshId;
+      final hits = await _searchScope(q.trim());
+      if (!_disposed && searchQuery == q && generation == _refreshId) {
         searchHits = hits;
         listRevision.value++;
       }
@@ -285,6 +407,7 @@ class AppController {
   }
 
   Future<NoteDetailModel> createNewNote({String initialContent = ''}) async {
+    if (searchQuery.isNotEmpty) updateSearchQuery('');
     if (scopeKind == ActiveScopeKind.locked || scopeKind == ActiveScopeKind.trash) {
       scopeKind = ActiveScopeKind.all;
       activeFolderId = null;
@@ -299,6 +422,7 @@ class AppController {
         isStarred: autoStar ? true : null,
       );
     }
+    newNoteId = note.id;
     selectedNoteIdNotifier.value = note.id;
     await refreshAll();
     scheduleAutoSync();
@@ -335,6 +459,7 @@ class AppController {
   Future<void> purgeNote(String id) async {
     await _core.purgeNote(id);
     await refreshAll();
+    scheduleAutoSync();
   }
 
   Future<void> emptyTrash() async {
@@ -343,6 +468,7 @@ class AppController {
       await _core.purgeNote(n.id);
     }
     await refreshAll();
+    scheduleAutoSync();
   }
 
   Future<void> reorderNotes(int oldIndex, int newIndex) async {
@@ -399,8 +525,8 @@ class AppController {
   }
 
   Future<void> setAppLockEnabled(bool enabled) async {
-    appLockEnabled = enabled;
     await _core.setSetting('app_lock_enabled', enabled ? 'true' : 'false');
+    appLockEnabled = enabled;
     if (!enabled) {
       appLockedNotifier.value = false;
     }
@@ -409,6 +535,7 @@ class AppController {
 
   void lockAppIfEnabled() {
     if (appLockEnabled) {
+      _sessionVaultPassphrase = null;
       appLockedNotifier.value = true;
     }
   }
@@ -418,48 +545,67 @@ class AppController {
     if (valid) {
       _sessionVaultPassphrase = pin;
       appLockedNotifier.value = false;
+      syncOnResume();
       return true;
     }
     return false;
   }
 
-  void unlockAppWithBiometric() {
-    appLockedNotifier.value = false;
-  }
-
   Future<void> changeMasterPassphrase(String oldPin, String newPin) async {
-    if (oldPin == newPin) {
-      _sessionVaultPassphrase = newPin;
-      return;
-    }
-    final activeLocked = await _core.listNotes(lockedOnly: true, sortBy: 'updated_desc');
-    final trashAll = await _core.listNotes(trashOnly: true, sortBy: 'updated_desc');
-    final allLockedIds = <String>{
-      ...activeLocked.map((e) => e.id),
-      ...trashAll.where((e) => e.isLocked).map((e) => e.id),
-    };
-    for (final id in allLockedIds) {
-      await _core.unlockNotePermanently(id, oldPin);
-      await _core.lockNote(id, newPin);
-    }
-    await _core.setVaultPassphrase(newPin);
+    await _core.call('vault.change_passphrase', {'old': oldPin, 'new': newPin});
     _sessionVaultPassphrase = newPin;
     await refreshAll();
     scheduleAutoSync();
   }
 
   Future<void> saveSyncConfig(SyncConfigModel config) async {
-    syncConfig = config;
-    await _core.saveSyncConfig(config);
-    listRevision.value++;
+    if (_savingSyncConfig || syncingNotifier.value) {
+      throw StateError('正在同步或保存设置，请稍后再试');
+    }
+    _savingSyncConfig = true;
+    try {
+      await _core.saveSyncConfig(config);
+      if (_disposed) return;
+      _syncDebounce?.cancel();
+      _syncAgain = false;
+      _lastSyncAttempt = null;
+      if (syncConfig.serverUrl != config.serverUrl || syncConfig.username != config.username) {
+        syncStatus = SyncStatusModel(
+          lastSyncedAt: null,
+          pendingChanges: syncStatus.pendingChanges,
+          remoteNoteCount: 0,
+        );
+      }
+      syncConfig = config;
+      syncBannerNotifier.value = null;
+      listRevision.value++;
+    } finally {
+      _savingSyncConfig = false;
+    }
   }
 
   Future<String> testSyncConnection(SyncConfigModel config) {
     return _core.testSyncConnection(config);
   }
 
+  bool get _canAutoSync =>
+      !_disposed &&
+      syncConfig.enabled &&
+      syncConfig.automatic &&
+      syncConfig.username.isNotEmpty &&
+      !appLockedNotifier.value;
+
+  void syncOnResume() {
+    if (!readyNotifier.value || !_canAutoSync) return;
+    final last = _lastSyncAttempt;
+    if (last == null ||
+        DateTime.now().difference(last).inSeconds >= syncConfig.autoSyncIntervalSecs) {
+      unawaited(triggerSync(silent: true));
+    }
+  }
+
   void scheduleAutoSync() {
-    if (!syncConfig.enabled || syncConfig.username.isEmpty) return;
+    if (!_canAutoSync) return;
     _syncDebounce?.cancel();
     _syncDebounce = Timer(const Duration(seconds: 8), () {
       unawaited(triggerSync(silent: true));
@@ -467,38 +613,51 @@ class AppController {
   }
 
   Future<SyncReportModel?> triggerSync({bool silent = false}) async {
+    if (_savingSyncConfig || _disposed || (silent && !_canAutoSync)) return null;
     if (!syncConfig.enabled || syncConfig.username.isEmpty) {
       if (!silent) {
-        syncBannerNotifier.value = '尚未配置坚果云 WebDAV，可在设置中绑定';
+        syncBannerNotifier.value = '当前仅保存在本机，可在设置中启用 WebDAV 同步';
       }
       return null;
     }
-    if (syncingNotifier.value) return null;
+    if (syncingNotifier.value) {
+      if (silent) _syncAgain = true;
+      return null;
+    }
+    _syncDebounce?.cancel();
+    _lastSyncAttempt = DateTime.now();
     syncingNotifier.value = true;
-    if (!silent) syncBannerNotifier.value = '正在与坚果云同步…';
+    if (!silent) syncBannerNotifier.value = '正在同步…';
     try {
       final report = await _core.runSync();
-      if (report.skippedNoChange) {
-        syncBannerNotifier.value = '已是最新';
+      if (_disposed) return report;
+      if (silent && report.conflicts == 0) {
+        syncBannerNotifier.value = null;
       } else {
-        syncBannerNotifier.value =
-            '同步完成：上传 ${report.pushed} · 拉取 ${report.pulled}${report.conflicts > 0 ? ' · 冲突副本 ${report.conflicts}' : ''}';
+        syncBannerNotifier.value = report.summary;
       }
       await refreshAll();
       return report;
     } catch (e) {
-      syncBannerNotifier.value = '同步失败：$e';
+      if (_disposed) return null;
+      syncBannerNotifier.value = '同步失败：${e is StateError ? e.message : e}';
       if (!silent) rethrow;
       return null;
     } finally {
-      syncingNotifier.value = false;
+      if (!_disposed) {
+        syncingNotifier.value = false;
+        if (_syncAgain) {
+          _syncAgain = false;
+          scheduleAutoSync();
+        }
+      }
     }
   }
 
   Future<void> saveAiProfiles(List<AiProfileModel> profiles, String activeId) async {
+    await _core.saveAiProfiles(profiles, activeId);
     aiProfiles = profiles;
     activeAiProfileId = activeId;
-    await _core.saveAiProfiles(profiles, activeId);
     listRevision.value++;
   }
 
@@ -509,6 +668,7 @@ class AppController {
   }
 
   void dispose() {
+    _disposed = true;
     _syncDebounce?.cancel();
     _searchDebounce?.cancel();
     readyNotifier.dispose();

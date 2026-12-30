@@ -7,17 +7,40 @@ pub struct RemoteObject {
     pub etag: Option<String>,
 }
 
+#[derive(Clone, Copy)]
+pub enum WriteCondition<'a> {
+    Unconditional,
+    Create,
+    Match(&'a str),
+}
+
 #[async_trait]
 pub trait SyncBackend: Send + Sync {
+    fn scope(&self) -> String;
     async fn ensure_layout(&self) -> Result<()>;
     async fn test_connection(&self) -> Result<String>;
     async fn head_etag(&self, rel_path: &str) -> Result<Option<String>>;
     async fn get_bytes(&self, rel_path: &str) -> Result<Option<RemoteObject>>;
+    async fn get_versioned(&self, rel_path: &str) -> Result<Option<RemoteObject>> {
+        let object = self.get_bytes(rel_path).await?;
+        // Apache may mark freshly written files weak during the first second.
+        // Re-read the complete object so a changed version can never guard stale bytes.
+        if object
+            .as_ref()
+            .and_then(|o| o.etag.as_deref())
+            .is_some_and(|tag| tag.starts_with("W/"))
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+            return self.get_bytes(rel_path).await;
+        }
+        Ok(object)
+    }
     async fn put_bytes(
         &self,
         rel_path: &str,
         bytes: Vec<u8>,
         content_type: &str,
+        condition: WriteCondition<'_>,
     ) -> Result<Option<String>>;
     async fn delete(&self, rel_path: &str) -> Result<()>;
 }

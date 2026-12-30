@@ -1,4 +1,8 @@
+import '../../widgets/smartisan_resize.dart';
+import '../../l10n/strings.dart';
 import 'dart:io';
+import 'dart:typed_data';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -14,6 +18,7 @@ import '../../theme/smartisan_assets.dart';
 import '../../theme/smartisan_theme.dart';
 import '../../widgets/smartisan_app_bar.dart';
 import '../../widgets/smartisan_dialogs.dart';
+import 'share_sender.dart';
 
 enum _ShareMenuAction {
   shareLongImage,
@@ -25,11 +30,7 @@ enum _ShareMenuAction {
 }
 
 class ShareStudioPage extends StatefulWidget {
-  const ShareStudioPage({
-    super.key,
-    required this.controller,
-    required this.note,
-  });
+  const ShareStudioPage({super.key, required this.controller, required this.note});
 
   final AppController controller;
   final NoteDetailModel note;
@@ -41,21 +42,44 @@ class ShareStudioPage extends StatefulWidget {
 class _ShareStudioPageState extends State<ShareStudioPage> {
   final GlobalKey _captureKey = GlobalKey();
   late bool _cardDark;
-  late bool _showFooter;
-  late String _footerStyle;
+  bool get _showFooter => widget.controller.showShareFooter;
+  String get _footerStyle => widget.controller.shareFooterStyle;
   bool _exporting = false;
 
   @override
   void initState() {
     super.initState();
     _cardDark = false;
-    _showFooter = widget.controller.showShareFooter;
-    _footerStyle = widget.controller.shareFooterStyle;
   }
 
   Future<ui.Image> _captureCardImage({double pixelRatio = 3.0}) async {
     final boundary = _captureKey.currentContext!.findRenderObject() as RenderRepaintBoundary;
-    return boundary.toImage(pixelRatio: pixelRatio);
+    final size = boundary.size;
+    // Bound the capture surface for long notes on memory constrained devices.
+    final limit = math.min(16384 / size.height, math.sqrt(16000000 / (size.width * size.height)));
+    return boundary.toImage(pixelRatio: math.min(pixelRatio, limit));
+  }
+
+  Future<void> _shareFiles(List<XFile> files) async {
+    if (!mounted) return;
+    final box = context.findRenderObject()! as RenderBox;
+    await SharePlus.instance.share(
+      ShareParams(
+        files: files,
+        subject: widget.note.title,
+        sharePositionOrigin: box.localToGlobal(Offset.zero) & box.size,
+      ),
+    );
+  }
+
+  Future<Uint8List> _encodePng(ui.Image image) async {
+    try {
+      final data = await image.toByteData(format: ui.ImageByteFormat.png);
+      if (data == null) throw StateError('Image encoding failed');
+      return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+    } finally {
+      image.dispose();
+    }
   }
 
   Future<void> _exportLongImage() async {
@@ -63,12 +87,11 @@ class _ShareStudioPageState extends State<ShareStudioPage> {
     setState(() => _exporting = true);
     try {
       final image = await _captureCardImage(pixelRatio: 3.0);
-      final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
-      if (byteData == null) return;
+      final bytes = await _encodePng(image);
       final dir = await getTemporaryDirectory();
       final file = File('${dir.path}/smartisan_${DateTime.now().millisecondsSinceEpoch}.png');
-      await file.writeAsBytes(byteData.buffer.asUint8List());
-      await Share.shareXFiles([XFile(file.path)], text: widget.note.title);
+      await file.writeAsBytes(bytes);
+      await _shareFiles([XFile(file.path)]);
     } catch (_) {
       if (mounted) showSmartisanToast(context, '生成长图失败');
     } finally {
@@ -79,8 +102,9 @@ class _ShareStudioPageState extends State<ShareStudioPage> {
   Future<void> _exportNineGrid() async {
     if (_exporting) return;
     setState(() => _exporting = true);
+    ui.Image? fullImage;
     try {
-      final fullImage = await _captureCardImage(pixelRatio: 2.5);
+      fullImage = await _captureCardImage(pixelRatio: 2.5);
       final w = fullImage.width;
       final h = fullImage.height;
       final sliceCount = (h / (w * 1.15)).ceil().clamp(1, 9);
@@ -99,18 +123,21 @@ class _ShareStudioPageState extends State<ShareStudioPage> {
           Rect.fromLTWH(0, 0, w.toDouble(), actualH.toDouble()),
           Paint(),
         );
-        final sliceImg = await recorder.endRecording().toImage(w, actualH);
-        final bytes = await sliceImg.toByteData(format: ui.ImageByteFormat.png);
-        if (bytes != null) {
+        final picture = recorder.endRecording();
+        try {
+          final bytes = await _encodePng(await picture.toImage(w, actualH));
           final f = File('${dir.path}/smartisan_part_${i + 1}.png');
-          await f.writeAsBytes(bytes.buffer.asUint8List());
+          await f.writeAsBytes(bytes);
           files.add(XFile(f.path));
+        } finally {
+          picture.dispose();
         }
       }
-      if (files.isNotEmpty) {
-        await Share.shareXFiles(files, text: widget.note.title);
-      }
+      if (files.isNotEmpty) await _shareFiles(files);
+    } catch (_) {
+      if (mounted) showSmartisanToast(context, '分享失败');
     } finally {
+      fullImage?.dispose();
       if (mounted) setState(() => _exporting = false);
     }
   }
@@ -120,10 +147,9 @@ class _ShareStudioPageState extends State<ShareStudioPage> {
     setState(() => _exporting = true);
     try {
       final image = await _captureCardImage(pixelRatio: 2.5);
-      final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
-      if (byteData == null) return;
+      final bytes = await _encodePng(image);
       final doc = pw.Document();
-      final memImage = pw.MemoryImage(byteData.buffer.asUint8List());
+      final memImage = pw.MemoryImage(bytes);
       doc.addPage(
         pw.Page(
           margin: const pw.EdgeInsets.all(18),
@@ -133,18 +159,28 @@ class _ShareStudioPageState extends State<ShareStudioPage> {
       final dir = await getTemporaryDirectory();
       final file = File('${dir.path}/smartisan_${DateTime.now().millisecondsSinceEpoch}.pdf');
       await file.writeAsBytes(await doc.save());
-      await Share.shareXFiles([XFile(file.path)], text: widget.note.title);
+      await _shareFiles([XFile(file.path)]);
+    } catch (_) {
+      if (mounted) showSmartisanToast(context, '分享失败');
     } finally {
       if (mounted) setState(() => _exporting = false);
     }
   }
 
   Future<void> _exportMarkdown() async {
-    final dir = await getTemporaryDirectory();
-    final safe = widget.note.title.replaceAll(RegExp(r'[/\\:*?"<>|]'), '_');
-    final file = File('${dir.path}/$safe.md');
-    await file.writeAsString(widget.note.content);
-    await Share.shareXFiles([XFile(file.path)], text: widget.note.title);
+    if (_exporting) return;
+    setState(() => _exporting = true);
+    try {
+      final dir = await getTemporaryDirectory();
+      final safe = widget.note.title.replaceAll(RegExp(r'[/\:*?"<>|]'), '_');
+      final file = File('${dir.path}/${safe.isEmpty ? 'Notes' : safe}.md');
+      await file.writeAsString(widget.note.content);
+      await _shareFiles([XFile(file.path)]);
+    } catch (_) {
+      if (mounted) showSmartisanToast(context, '分享失败');
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
   }
 
   Future<void> _openShareActionSheet(bool isDark) async {
@@ -153,22 +189,10 @@ class _ShareStudioPageState extends State<ShareStudioPage> {
       isDark: isDark,
       title: '以图片形式分享',
       actions: [
-        const SmartisanSheetAction(
-          label: '分享长图',
-          value: _ShareMenuAction.shareLongImage,
-        ),
-        const SmartisanSheetAction(
-          label: '切分九宫格分享',
-          value: _ShareMenuAction.shareNineGrid,
-        ),
-        const SmartisanSheetAction(
-          label: '导出 PDF 文档',
-          value: _ShareMenuAction.exportPdf,
-        ),
-        const SmartisanSheetAction(
-          label: '导出 Markdown 文件',
-          value: _ShareMenuAction.exportMarkdown,
-        ),
+        const SmartisanSheetAction(label: '分享长图', value: _ShareMenuAction.shareLongImage),
+        const SmartisanSheetAction(label: '切分九宫格分享', value: _ShareMenuAction.shareNineGrid),
+        const SmartisanSheetAction(label: '导出 PDF 文档', value: _ShareMenuAction.exportPdf),
+        const SmartisanSheetAction(label: '导出 Markdown 文件', value: _ShareMenuAction.exportMarkdown),
         SmartisanSheetAction(
           label: _cardDark ? '切换为浅色信纸' : '切换为深色信纸',
           value: _ShareMenuAction.toggleCardTheme,
@@ -197,9 +221,12 @@ class _ShareStudioPageState extends State<ShareStudioPage> {
         setState(() => _cardDark = !_cardDark);
         break;
       case _ShareMenuAction.toggleFooter:
-        final next = !_showFooter;
-        setState(() => _showFooter = next);
-        await widget.controller.setShareFooter(show: next);
+        try {
+          await widget.controller.setShareFooter(show: !_showFooter);
+          if (mounted) setState(() {});
+        } catch (_) {
+          if (mounted) showSmartisanToast(context, '页脚保存失败，请重试');
+        }
         break;
     }
   }
@@ -219,11 +246,11 @@ class _ShareStudioPageState extends State<ShareStudioPage> {
           children: [
             SmartisanTitleBar(
               palette: p,
-              title: '以图片形式分享',
+              title: context.tr('以图片形式分享'),
               leading: SmartisanTitleBarIconButton(
                 isDark: isDark,
                 assetKey: 'btn_back',
-                tooltip: '返回',
+                tooltip: context.tr('返回'),
                 onTap: () => Navigator.pop(context),
               ),
               trailing: Row(
@@ -232,14 +259,14 @@ class _ShareStudioPageState extends State<ShareStudioPage> {
                   SmartisanTitleBarIconButton(
                     isDark: isDark,
                     assetKey: 'btn_save_pic',
-                    tooltip: '保存长图',
+                    tooltip: context.tr('保存长图'),
                     onTap: _exporting ? () {} : _exportLongImage,
                   ),
                   const SizedBox(width: 4),
                   SmartisanTitleBarIconButton(
                     isDark: isDark,
-                    assetKey: 'btn_share',
-                    tooltip: '分享与导出',
+                    assetKey: 'bar_share',
+                    tooltip: context.tr('分享与导出'),
                     onTap: _exporting ? () {} : () => _openShareActionSheet(isDark),
                   ),
                 ],
@@ -255,9 +282,27 @@ class _ShareStudioPageState extends State<ShareStudioPage> {
                     child: Center(
                       child: SizedBox(
                         width: cardWidth,
-                        child: RepaintBoundary(
-                          key: _captureKey,
-                          child: _buildAuthenticStationeryCard(cardPalette, isDark),
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: isDark ? 0.45 : 0.20),
+                                blurRadius: 2,
+                                offset: const Offset(0, 1),
+                              ),
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: isDark ? 0.42 : 0.17),
+                                blurRadius: 12,
+                                offset: const Offset(0, 5),
+                              ),
+                            ],
+                          ),
+                          child: SmartisanResize(
+                            child: RepaintBoundary(
+                              key: _captureKey,
+                              child: _buildAuthenticStationeryCard(cardPalette, cardWidth / 495),
+                            ),
+                          ),
                         ),
                       ),
                     ),
@@ -271,88 +316,56 @@ class _ShareStudioPageState extends State<ShareStudioPage> {
     );
   }
 
-  Widget _buildAuthenticStationeryCard(SmartisanPalette cardPalette, bool hostDark) {
-    final cardPaperColor = _cardDark ? const Color(0xFF1F1E20) : const Color(0xFFFDFBF5);
-    final frameLineColor = _cardDark ? const Color(0xFF3E3B3E) : const Color(0xFFDAD1C2);
-
-    return Container(
-      decoration: BoxDecoration(
-        color: cardPaperColor,
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: hostDark ? 0.36 : 0.14),
-            blurRadius: 12,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      padding: EdgeInsets.fromLTRB(14, 22, 14, _showFooter ? 28 : 22),
+  Widget _buildAuthenticStationeryCard(SmartisanPalette palette, double scale) {
+    // iOS uses a 495 pt stationery template. Stretch only the straight edges.
+    return ColoredBox(
+      color: _cardDark ? const Color(0xFF1F1E20) : const Color(0xFFFFFCF6),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          CustomPaint(
-            painter: _NotchedCalligraphyFramePainter(lineColor: frameLineColor),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              image: DecorationImage(
+                image: ExactAssetImage('assets/ios/share_frame.png', scale: 3 / scale),
+                fit: BoxFit.fill,
+                centerSlice: Rect.fromLTRB(24 * scale, 34 * scale, 471 * scale, 108 * scale),
+                colorFilter: _cardDark
+                    ? const ColorFilter.mode(Color(0xFF45403D), BlendMode.srcIn)
+                    : null,
+              ),
+            ),
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(22, 24, 22, 28),
+              padding: EdgeInsets.fromLTRB(54.5 * scale, 47 * scale, 54.5 * scale, 32 * scale),
               child: _LongImageContent(
                 content: widget.note.content,
-                palette: cardPalette,
+                palette: palette,
+                core: widget.controller.core,
               ),
             ),
           ),
-          if (_showFooter) ...[
-            const SizedBox(height: 18),
+          if (_showFooter)
             Padding(
-              padding: const EdgeInsets.only(left: 10),
-              child: (_footerStyle == 'smartisan' || _footerStyle == 'some')
-                  ? Align(
-                      alignment: Alignment.centerLeft,
-                      child: Image(
-                        image: SmartisanAssets.imageProvider(
-                          _footerStyle == 'some'
-                              ? 'footer_sender_some'
-                              : 'footer_sender_smartisan',
-                          isDark: false,
-                          scale: 3.0,
-                        ),
-                        height: 18,
-                        fit: BoxFit.contain,
-                        color: _cardDark ? const Color(0xFF8C8680) : null,
+              padding: EdgeInsets.fromLTRB(24 * scale, 4.33 * scale, 24 * scale, 22 * scale),
+              child: _footerStyle == 'custom'
+                  ? Text(
+                      widget.controller.shareFooterText,
+                      style: TextStyle(
+                        color: _cardDark ? const Color(0xFFACA5A0) : const Color(0xFFAA9E91),
+                        fontSize: 14 * scale,
+                        height: 1.35,
                       ),
                     )
-                  : Row(
-                      children: [
-                        Container(
-                          width: 18,
-                          height: 18,
-                          decoration: BoxDecoration(
-                            color: frameLineColor,
-                            shape: BoxShape.circle,
-                          ),
-                          alignment: Alignment.center,
-                          child: Text(
-                            'T',
-                            style: TextStyle(
-                              color: cardPaperColor,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              height: 1.0,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          widget.controller.shareFooterText,
-                          style: TextStyle(
-                            color: cardPalette.timeText,
-                            fontSize: 12.5,
-                            letterSpacing: 0.6,
-                          ),
-                        ),
-                      ],
+                  : Align(
+                      alignment: Alignment.centerLeft,
+                      child: ShareSender(
+                        some: _footerStyle == 'some',
+                        isDark: _cardDark,
+                        height: 16 * scale,
+                      ),
                     ),
-            ),
-          ],
+            )
+          else
+            SizedBox(height: 18 * scale),
         ],
       ),
     );
@@ -360,12 +373,11 @@ class _ShareStudioPageState extends State<ShareStudioPage> {
 }
 
 class _LongImageContent extends StatelessWidget {
-  const _LongImageContent({
-    required this.content,
-    required this.palette,
-  });
+  const _LongImageContent({required this.content, required this.palette, required this.core});
 
+  final RustCore core;
   final String content;
+  Color get _ink => palette.isDark ? palette.bodyText : const Color(0xFF65523E);
   final SmartisanPalette palette;
 
   static final RegExp _imgRe = RegExp(r'^!\[([^\]]*)\]\(attachment://([a-fA-F0-9]{64})\)$');
@@ -380,7 +392,7 @@ class _LongImageContent extends StatelessWidget {
       final m = _imgRe.firstMatch(line.trim());
       if (m != null) {
         final cap = (m.group(1) ?? '').trim();
-        final path = RustCore.instance.cachedAttachmentPath(m.group(2)!);
+        final path = core.cachedAttachmentPath(m.group(2)!);
         if (path != null) {
           children.add(
             Padding(
@@ -511,7 +523,7 @@ class _LongImageContent extends StatelessWidget {
                 Expanded(
                   child: _styledText(
                     line.substring(6),
-                    TextStyle(color: palette.bodyText, fontSize: 15, height: 1.65),
+                    TextStyle(color: _ink, fontSize: 15, height: 1.65),
                   ),
                 ),
               ],
@@ -539,7 +551,7 @@ class _LongImageContent extends StatelessWidget {
                 Expanded(
                   child: _styledText(
                     line.substring(2),
-                    TextStyle(color: palette.bodyText, fontSize: 15.5, height: 1.75),
+                    TextStyle(color: _ink, fontSize: 15.5, height: 1.75),
                   ),
                 ),
               ],
@@ -552,7 +564,7 @@ class _LongImageContent extends StatelessWidget {
             padding: const EdgeInsets.symmetric(vertical: 3),
             child: _styledText(
               line.substring(5),
-              TextStyle(color: palette.bodyText, fontSize: 15.5, height: 1.75),
+              TextStyle(color: _ink, fontSize: 15.5, height: 1.75),
               align: TextAlign.center,
             ),
           ),
@@ -570,10 +582,7 @@ class _LongImageContent extends StatelessWidget {
         children.add(
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 2),
-            child: _styledText(
-              line,
-              TextStyle(color: palette.bodyText, fontSize: 15.5, height: 1.72),
-            ),
+            child: _styledText(line, TextStyle(color: _ink, fontSize: 15.5, height: 1.72)),
           ),
         );
       }
@@ -600,41 +609,5 @@ class _LongImageContent extends StatelessWidget {
       spans.add(TextSpan(text: raw.substring(cursor), style: base));
     }
     return Text.rich(TextSpan(children: spans), textAlign: align);
-  }
-}
-
-class _NotchedCalligraphyFramePainter extends CustomPainter {
-  const _NotchedCalligraphyFramePainter({required this.lineColor});
-
-  final Color lineColor;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = lineColor
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.9;
-
-    const notch = 4.5;
-    const gap = 3.0;
-
-    final outer = Rect.fromLTWH(notch, notch, size.width - notch * 2, size.height - notch * 2);
-    final inner = outer.deflate(gap);
-
-    canvas.drawRect(outer, paint);
-    canvas.drawRect(inner, paint);
-
-    canvas.drawRect(const Rect.fromLTWH(0, 0, notch, notch), paint);
-    canvas.drawRect(Rect.fromLTWH(size.width - notch, 0, notch, notch), paint);
-    canvas.drawRect(Rect.fromLTWH(0, size.height - notch, notch, notch), paint);
-    canvas.drawRect(
-      Rect.fromLTWH(size.width - notch, size.height - notch, notch, notch),
-      paint,
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant _NotchedCalligraphyFramePainter oldDelegate) {
-    return oldDelegate.lineColor != lineColor;
   }
 }

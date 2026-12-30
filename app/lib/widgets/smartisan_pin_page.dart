@@ -1,3 +1,4 @@
+import '../l10n/strings.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -38,8 +39,7 @@ class SmartisanPinPage extends StatefulWidget {
   State<SmartisanPinPage> createState() => _SmartisanPinPageState();
 }
 
-class _SmartisanPinPageState extends State<SmartisanPinPage>
-    with SingleTickerProviderStateMixin {
+class _SmartisanPinPageState extends State<SmartisanPinPage> with SingleTickerProviderStateMixin {
   late final AnimationController _shakeCtrl;
 
   String _input = '';
@@ -81,10 +81,7 @@ class _SmartisanPinPageState extends State<SmartisanPinPage>
   @override
   void initState() {
     super.initState();
-    _shakeCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 360),
-    );
+    _shakeCtrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 360));
   }
 
   @override
@@ -254,7 +251,18 @@ class _SmartisanPinPageState extends State<SmartisanPinPage>
           } else {
             if (pin == _firstNewPin) {
               if (widget.onChangeComplete != null && _verifiedOldPin != null) {
-                await widget.onChangeComplete!(_verifiedOldPin!, pin);
+                try {
+                  await widget.onChangeComplete!(_verifiedOldPin!, pin);
+                } catch (_) {
+                  if (!mounted) return;
+                  setState(() {
+                    _step = 0;
+                    _firstNewPin = null;
+                    _verifiedOldPin = null;
+                  });
+                  await _triggerError('修改失败，已保留原密码和便签');
+                  return;
+                }
               }
               if (mounted) Navigator.of(context).pop(pin);
             } else {
@@ -279,7 +287,7 @@ class _SmartisanPinPageState extends State<SmartisanPinPage>
       context: context,
       isDark: isDark,
       title: '输入旧版字符密码',
-      hintText: '输入原密码',
+      hintText: context.tr('输入原密码'),
       obscureText: true,
     );
     if (pass == null || pass.isEmpty || !mounted) return;
@@ -341,7 +349,7 @@ class _SmartisanPinPageState extends State<SmartisanPinPage>
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         Text(
-                          _promptText,
+                          context.tr(_promptText),
                           style: TextStyle(
                             fontSize: 15.5,
                             fontWeight: FontWeight.w500,
@@ -354,7 +362,8 @@ class _SmartisanPinPageState extends State<SmartisanPinPage>
                         AnimatedBuilder(
                           animation: _shakeCtrl,
                           builder: (ctx, child) {
-                            final dx = math.sin(_shakeCtrl.value * math.pi * 6) *
+                            final dx =
+                                math.sin(_shakeCtrl.value * math.pi * 6) *
                                 (1.0 - _shakeCtrl.value) *
                                 12.0;
                             return Transform.translate(offset: Offset(dx, 0), child: child);
@@ -368,9 +377,7 @@ class _SmartisanPinPageState extends State<SmartisanPinPage>
                                     color: const Color(0xFF1F1D1F),
                                     borderRadius: BorderRadius.circular(10),
                                     border: Border.all(
-                                      color: _errorState
-                                          ? p.warningRed
-                                          : const Color(0xFF363436),
+                                      color: _errorState ? p.warningRed : const Color(0xFF363436),
                                       width: 0.9,
                                     ),
                                   )
@@ -410,7 +417,7 @@ class _SmartisanPinPageState extends State<SmartisanPinPage>
                             child: Padding(
                               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
                               child: Text(
-                                '使用字符密码',
+                                context.tr('使用字符密码'),
                                 style: TextStyle(
                                   fontSize: 12.5,
                                   color: isDark ? const Color(0xFF7A9EE6) : const Color(0xFF4A74D4),
@@ -447,9 +454,7 @@ class _SmartisanPinPageState extends State<SmartisanPinPage>
                             height: keyRowH,
                             child: Row(
                               children: [
-                                Expanded(
-                                  child: _buildBottomLeftKey(ctx),
-                                ),
+                                Expanded(child: _buildBottomLeftKey(ctx)),
                                 Expanded(
                                   child: _SmartisanBitmapPinKey(
                                     key: const ValueKey('pin_key_0'),
@@ -464,7 +469,7 @@ class _SmartisanPinPageState extends State<SmartisanPinPage>
                                     key: const ValueKey('pin_key_del'),
                                     normalKey: 'pin_key_del',
                                     pressKey: 'pin_key_del_press',
-                                    semanticLabel: '删除',
+                                    semanticLabel: context.tr('删除'),
                                     onTap: _onBackspace,
                                     onLongPress: _onClear,
                                   ),
@@ -486,42 +491,33 @@ class _SmartisanPinPageState extends State<SmartisanPinPage>
   }
 
   Widget _buildBottomLeftKey(BuildContext ctx) {
-    final canBiometric =
-        widget.showBiometricKey && widget.onBiometricTap != null && _input.isEmpty;
+    final canBiometric = widget.showBiometricKey && widget.onBiometricTap != null && _input.isEmpty;
     if (canBiometric) {
       return _SmartisanBitmapPinKey(
         key: const ValueKey('pin_key_biometric'),
         normalKey: 'pin_key_blank',
         pressKey: 'pin_key_blank_press',
-        semanticLabel: '生物识别解锁',
+        semanticLabel: context.tr('生物识别解锁'),
         onTap: () async {
           final ok = await widget.onBiometricTap!();
           if (ok && ctx.mounted) {
             _finishVerify('__biometric__');
           }
         },
-        overlay: const Icon(
-          Icons.fingerprint_rounded,
-          size: 28,
-          color: Color(0xFFDCDCDC),
-        ),
+        overlay: const Icon(Icons.fingerprint_rounded, size: 28, color: Color(0xFFDCDCDC)),
       );
     }
     return _SmartisanBitmapPinKey(
       key: const ValueKey('pin_key_blank'),
       normalKey: 'pin_key_blank',
       pressKey: 'pin_key_blank_press',
-      semanticLabel: '清空',
+      semanticLabel: context.tr('清空'),
       enabled: _input.isNotEmpty,
       onTap: _onClear,
       overlay: _input.isNotEmpty
-          ? const Text(
-              '清空',
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w500,
-                color: Color(0xFFD2D2D2),
-              ),
+          ? Text(
+              context.tr('清空'),
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w500, color: Color(0xFFD2D2D2)),
             )
           : null,
     );

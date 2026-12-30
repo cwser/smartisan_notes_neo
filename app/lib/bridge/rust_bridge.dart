@@ -9,6 +9,8 @@ import 'package:path_provider/path_provider.dart';
 
 import '../models/models.dart';
 import '../theme/smartisan_theme.dart';
+import 'private_settings.dart';
+import 'chat_storage.dart';
 
 typedef _InitNative = Pointer<Utf8> Function(Pointer<Utf8>);
 typedef _InitDart = Pointer<Utf8> Function(Pointer<Utf8>);
@@ -17,16 +19,10 @@ typedef _CallNative = Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>);
 typedef _CallDart = Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>);
 
 typedef _StreamCbNative = Void Function(Pointer<Utf8>);
-typedef _StreamStartNative = Uint64 Function(
-  Pointer<Utf8>,
-  Pointer<Utf8>,
-  Pointer<NativeFunction<_StreamCbNative>>,
-);
-typedef _StreamStartDart = int Function(
-  Pointer<Utf8>,
-  Pointer<Utf8>,
-  Pointer<NativeFunction<_StreamCbNative>>,
-);
+typedef _StreamStartNative =
+    Uint64 Function(Pointer<Utf8>, Pointer<Utf8>, Pointer<NativeFunction<_StreamCbNative>>);
+typedef _StreamStartDart =
+    int Function(Pointer<Utf8>, Pointer<Utf8>, Pointer<NativeFunction<_StreamCbNative>>);
 
 typedef _StreamCancelNative = Void Function(Uint64);
 typedef _StreamCancelDart = void Function(int);
@@ -46,6 +42,32 @@ DynamicLibrary _openRustLib() {
   }
   throw UnsupportedError('Unsupported platform: ${Platform.operatingSystem}');
 }
+
+String _nativeCall(_CallDart call, _FreeDart free, String method, String payload) {
+  final m = method.toNativeUtf8();
+  final p = payload.toNativeUtf8();
+  try {
+    final result = call(m, p);
+    try {
+      return result.toDartString();
+    } finally {
+      free(result);
+    }
+  } finally {
+    calloc.free(m);
+    calloc.free(p);
+  }
+}
+
+Future<String> _networkCall(String method, String payload) => Isolate.run(() {
+  final lib = _openRustLib();
+  return _nativeCall(
+    lib.lookupFunction<_CallNative, _CallDart>('sn_call'),
+    lib.lookupFunction<_FreeNative, _FreeDart>('sn_free_string'),
+    method,
+    payload,
+  );
+});
 
 void _rustWorkerEntry(SendPort mainPort) {
   final lib = _openRustLib();
@@ -72,38 +94,29 @@ void _rustWorkerEntry(SendPort mainPort) {
           freeFn(resPtr);
         }
       } catch (e) {
-        mainPort.send([id, jsonEncode({'ok': false, 'error': e.toString()})]);
+        mainPort.send([
+          id,
+          jsonEncode({'ok': false, 'error': e.toString()}),
+        ]);
       } finally {
         calloc.free(dirPtr);
       }
       return;
     }
 
-    final method = message[2] as String;
-    final payloadJson = message[3] as String;
-    final mPtr = method.toNativeUtf8();
-    final pPtr = payloadJson.toNativeUtf8();
     try {
-      final resPtr = callFn(mPtr, pPtr);
-      try {
-        mainPort.send([id, resPtr.toDartString()]);
-      } finally {
-        freeFn(resPtr);
-      }
+      mainPort.send([id, _nativeCall(callFn, freeFn, message[2] as String, message[3] as String)]);
     } catch (e) {
-      mainPort.send([id, jsonEncode({'ok': false, 'error': e.toString()})]);
-    } finally {
-      calloc.free(mPtr);
-      calloc.free(pPtr);
+      mainPort.send([
+        id,
+        jsonEncode({'ok': false, 'error': e.toString()}),
+      ]);
     }
   });
 }
 
 class RustStreamHandle {
-  RustStreamHandle({
-    required this.stream,
-    required this.cancel,
-  });
+  RustStreamHandle({required this.stream, required this.cancel});
 
   final Stream<Map<String, dynamic>> stream;
   final void Function() cancel;
@@ -115,10 +128,20 @@ class RustCore {
   static final RustCore instance = RustCore._();
 
   bool _initialized = false;
-  late final DynamicLibrary _mainLib;
-  late final _StreamStartDart _streamStartFn;
-  late final _StreamCancelDart _streamCancelFn;
-  late final _FreeDart _freeFn;
+  late final PrivateSettings _private = PrivateSettings(getSetting, setSetting);
+  SyncConfigModel? _syncConfig;
+  AiProfileModel? _activeProfile;
+  late final _chats = ChatStorage(_private);
+  Future<String?> readChatArchive(String id) => _chats.read(id);
+  Future<void> writeChatArchive(String id, String data) => _chats.write(id, data);
+  late final DynamicLibrary _mainLib = _openRustLib();
+  late final _streamStartFn = _mainLib.lookupFunction<_StreamStartNative, _StreamStartDart>(
+    'sn_stream_start',
+  );
+  late final _streamCancelFn = _mainLib.lookupFunction<_StreamCancelNative, _StreamCancelDart>(
+    'sn_stream_cancel',
+  );
+  late final _freeFn = _mainLib.lookupFunction<_FreeNative, _FreeDart>('sn_free_string');
 
   SendPort? _workerPort;
   ReceivePort? _mainReceive;
@@ -129,12 +152,18 @@ class RustCore {
   Future<void> init({String? overrideDataDir}) async {
     if (_initialized) return;
 
-    _mainLib = _openRustLib();
-    _streamStartFn = _mainLib.lookupFunction<_StreamStartNative, _StreamStartDart>('sn_stream_start');
-    _streamCancelFn =
-        _mainLib.lookupFunction<_StreamCancelNative, _StreamCancelDart>('sn_stream_cancel');
-    _freeFn = _mainLib.lookupFunction<_FreeNative, _FreeDart>('sn_free_string');
+    if (_workerPort == null) await _startWorker();
+    final dataDir =
+        overrideDataDir ?? '${(await getApplicationDocumentsDirectory()).path}/smartisan_notes_neo';
+    final raw = await _sendToWorker('init', dataDir, '');
+    final decoded = jsonDecode(raw) as Map<String, dynamic>;
+    if (decoded['ok'] != true) {
+      throw StateError(decoded['error']?.toString() ?? 'Rust core init failed');
+    }
+    _initialized = true;
+  }
 
+  Future<void> _startWorker() async {
     final readyCompleter = Completer<SendPort>();
     _mainReceive = ReceivePort();
     _mainReceive!.listen((dynamic message) {
@@ -150,17 +179,26 @@ class RustCore {
       }
     });
 
-    await Isolate.spawn(_rustWorkerEntry, _mainReceive!.sendPort, debugName: 'SmartisanRustWorker');
+    final errors = ReceivePort();
+    errors.listen((details) {
+      final error = StateError('本地引擎异常：$details');
+      if (!readyCompleter.isCompleted) readyCompleter.completeError(error);
+      for (final pending in _pending.values) {
+        pending.completeError(error);
+      }
+      _pending.clear();
+      _workerPort = null;
+      _initialized = false;
+      _mainReceive?.close();
+      errors.close();
+    });
+    await Isolate.spawn(
+      _rustWorkerEntry,
+      _mainReceive!.sendPort,
+      onError: errors.sendPort,
+      debugName: 'SmartisanRustWorker',
+    );
     _workerPort = await readyCompleter.future;
-
-    final dataDir = overrideDataDir ??
-        '${(await getApplicationDocumentsDirectory()).path}/smartisan_notes_neo';
-    final raw = await _sendToWorker('init', dataDir, '');
-    final decoded = jsonDecode(raw) as Map<String, dynamic>;
-    if (decoded['ok'] != true) {
-      throw StateError(decoded['error']?.toString() ?? 'Rust core init failed');
-    }
-    _initialized = true;
   }
 
   Future<String> _sendToWorker(String kind, String arg1, String arg2) {
@@ -180,9 +218,19 @@ class RustCore {
   }
 
   Future<dynamic> call(String method, [Map<String, dynamic>? payload]) async {
-    final encoded = payload == null ? '{}' : jsonEncode(payload);
-    final raw = await _sendToWorker('call', method, encoded);
-    final decoded = jsonDecode(raw) as Map<String, dynamic>;
+    final bulk = method == 'notes.import' || method == 'attachments.save_base64';
+    final encoded = payload == null
+        ? '{}'
+        : bulk
+        ? await Isolate.run(() => jsonEncode(payload))
+        : jsonEncode(payload);
+    final raw =
+        method == 'sync.run' || method == 'sync.test_connection' || method == 'ai.model_catalog'
+        ? await _networkCall(method, encoded)
+        : await _sendToWorker('call', method, encoded);
+    final decoded =
+        (raw.length > 128 * 1024 ? await Isolate.run(() => jsonDecode(raw)) : jsonDecode(raw))
+            as Map<String, dynamic>;
     if (decoded['ok'] != true) {
       throw StateError(decoded['error']?.toString() ?? 'Unknown core error');
     }
@@ -194,6 +242,7 @@ class RustCore {
     late final NativeCallable<_StreamCbNative> callable;
     var streamId = 0;
     var closed = false;
+    var cancelled = false;
 
     void closeResources() {
       if (closed) return;
@@ -208,11 +257,11 @@ class RustCore {
       try {
         final raw = ptr.toDartString();
         final event = jsonDecode(raw) as Map<String, dynamic>;
-        if (!controller.isClosed) {
+        if (!cancelled && !controller.isClosed) {
           controller.add(event);
         }
         final type = event['type'] as String?;
-        if (type == 'done' || type == 'error') {
+        if (type == 'done' || type == 'error' || type == 'cancelled') {
           closeResources();
         }
       } catch (e) {
@@ -226,7 +275,7 @@ class RustCore {
     });
 
     final mPtr = method.toNativeUtf8();
-    final pPtr = jsonEncode(payload).toNativeUtf8();
+    final pPtr = jsonEncode({...payload, 'profile': _activeProfile?.toJson()}).toNativeUtf8();
     try {
       streamId = _streamStartFn(mPtr, pPtr, callable.nativeFunction);
     } finally {
@@ -237,10 +286,10 @@ class RustCore {
     return RustStreamHandle(
       stream: controller.stream,
       cancel: () {
-        if (streamId > 0) {
-          _streamCancelFn(streamId);
-        }
-        closeResources();
+        if (closed || cancelled) return;
+        cancelled = true;
+        // Rust acknowledges cancellation after the last possible callback.
+        if (streamId > 0) _streamCancelFn(streamId);
       },
     );
   }
@@ -290,14 +339,16 @@ class RustCore {
     String? tag,
     String sortBy = 'manual',
   }) async {
-    final data = await call('notes.list', {
-      'folder_id': folderId,
-      'starred_only': starredOnly,
-      'locked_only': lockedOnly,
-      'trash_only': trashOnly,
-      'tag': tag,
-      'sort_by': sortBy,
-    }) as List<dynamic>;
+    final data =
+        await call('notes.list', {
+              'folder_id': folderId,
+              'starred_only': starredOnly,
+              'locked_only': lockedOnly,
+              'trash_only': trashOnly,
+              'tag': tag,
+              'sort_by': sortBy,
+            })
+            as List<dynamic>;
     return data.map((e) => NoteSummaryModel.fromJson(e as Map<String, dynamic>)).toList();
   }
 
@@ -308,10 +359,9 @@ class RustCore {
   }
 
   Future<NoteDetailModel> createNote({String? folderId, String content = ''}) async {
-    final data = await call('notes.create', {
-      'folder_id': folderId,
-      'content': content,
-    }) as Map<String, dynamic>;
+    final data =
+        await call('notes.create', {'folder_id': folderId, 'content': content})
+            as Map<String, dynamic>;
     return NoteDetailModel.fromJson(data);
   }
 
@@ -350,8 +400,19 @@ class RustCore {
     await call('notes.purge', {'id': id});
   }
 
-  Future<List<SearchHitModel>> searchNotes(String query) async {
-    final data = await call('notes.search', {'query': query, 'limit': 50}) as List<dynamic>;
+  Future<List<SearchHitModel>> searchNotes(
+    String query, {
+    String? folderId,
+    bool starredOnly = false,
+  }) async {
+    final data =
+        await call('notes.search', {
+              'query': query,
+              'limit': 200,
+              'folder_id': folderId,
+              'starred_only': starredOnly,
+            })
+            as List<dynamic>;
     return data.map((e) => SearchHitModel.fromJson(e as Map<String, dynamic>)).toList();
   }
 
@@ -361,18 +422,16 @@ class RustCore {
   }
 
   Future<NoteDetailModel> restoreVersion(String noteId, String versionId) async {
-    final data = await call('notes.restore_version', {
-      'note_id': noteId,
-      'version_id': versionId,
-    }) as Map<String, dynamic>;
+    final data =
+        await call('notes.restore_version', {'note_id': noteId, 'version_id': versionId})
+            as Map<String, dynamic>;
     return NoteDetailModel.fromJson(data);
   }
 
   Future<DiffHunkModel> computeDiff(String oldText, String newText) async {
-    final data = await call('notes.diff', {
-      'old_text': oldText,
-      'new_text': newText,
-    }) as Map<String, dynamic>;
+    final data =
+        await call('notes.diff', {'old_text': oldText, 'new_text': newText})
+            as Map<String, dynamic>;
     return DiffHunkModel.fromJson(data);
   }
 
@@ -386,35 +445,34 @@ class RustCore {
   }
 
   Future<bool> verifyVaultPassphrase(String passphrase) async {
-    final data = await call('vault.verify_passphrase', {'passphrase': passphrase})
-        as Map<String, dynamic>;
+    final data =
+        await call('vault.verify_passphrase', {'passphrase': passphrase}) as Map<String, dynamic>;
     return (data['valid'] as bool?) ?? false;
   }
 
   Future<NoteDetailModel> lockNote(String id, String passphrase) async {
-    final data = await call('notes.lock', {'id': id, 'passphrase': passphrase})
-        as Map<String, dynamic>;
+    final data =
+        await call('notes.lock', {'id': id, 'passphrase': passphrase}) as Map<String, dynamic>;
     return NoteDetailModel.fromJson(data);
   }
 
   Future<String> decryptLockedNote(String id, String passphrase) async {
-    final data = await call('notes.decrypt', {'id': id, 'passphrase': passphrase})
-        as Map<String, dynamic>;
+    final data =
+        await call('notes.decrypt', {'id': id, 'passphrase': passphrase}) as Map<String, dynamic>;
     return data['content'] as String;
   }
 
   Future<NoteDetailModel> unlockNotePermanently(String id, String passphrase) async {
-    final data = await call('notes.unlock_permanently', {'id': id, 'passphrase': passphrase})
-        as Map<String, dynamic>;
+    final data =
+        await call('notes.unlock_permanently', {'id': id, 'passphrase': passphrase})
+            as Map<String, dynamic>;
     return NoteDetailModel.fromJson(data);
   }
 
   Future<NoteDetailModel> updateLockedNote(String id, String passphrase, String content) async {
-    final data = await call('notes.update_locked', {
-      'id': id,
-      'passphrase': passphrase,
-      'content': content,
-    }) as Map<String, dynamic>;
+    final data =
+        await call('notes.update_locked', {'id': id, 'passphrase': passphrase, 'content': content})
+            as Map<String, dynamic>;
     return NoteDetailModel.fromJson(data);
   }
 
@@ -422,10 +480,14 @@ class RustCore {
     List<int> bytes, {
     String mimeType = 'image/jpeg',
   }) async {
-    final data = await call('attachments.save_base64', {
-      'base64': base64Encode(bytes),
-      'mime_type': mimeType,
-    }) as Map<String, dynamic>;
+    final data =
+        await call('attachments.save_base64', {
+              'base64': bytes.length > 128 * 1024
+                  ? await Isolate.run(() => base64Encode(bytes))
+                  : base64Encode(bytes),
+              'mime_type': mimeType,
+            })
+            as Map<String, dynamic>;
     final meta = data['meta'] as Map<String, dynamic>?;
     final path = data['path'] as String?;
     if (meta != null && path != null) {
@@ -445,12 +507,13 @@ class RustCore {
   }
 
   Future<SyncConfigModel> getSyncConfig() async {
-    final data = await call('sync.get_config') as Map<String, dynamic>;
-    return SyncConfigModel.fromJson(data);
+    final data = await _private.read('sync_config') as Map<String, dynamic>?;
+    return _syncConfig = SyncConfigModel.fromJson(data ?? const {});
   }
 
   Future<void> saveSyncConfig(SyncConfigModel config) async {
-    await call('sync.save_config', config.toJson());
+    await _private.write('sync_config', config.toJson());
+    _syncConfig = config;
   }
 
   Future<String> testSyncConnection(SyncConfigModel config) async {
@@ -459,27 +522,46 @@ class RustCore {
   }
 
   Future<SyncReportModel> runSync() async {
-    final data = await call('sync.run') as Map<String, dynamic>;
+    final config = _syncConfig;
+    if (config == null || !config.enabled) throw StateError('尚未启用同步');
+    final data = await call('sync.run', config.toJson()) as Map<String, dynamic>;
     return SyncReportModel.fromJson(data);
   }
 
   Future<SyncStatusModel> getSyncStatus() async {
-    final data = await call('sync.status') as Map<String, dynamic>;
+    final config = _syncConfig;
+    final data =
+        await call('sync.status', {
+              if (config != null) ...{'server_url': config.serverUrl, 'username': config.username},
+            })
+            as Map<String, dynamic>;
     return SyncStatusModel.fromJson(data);
   }
 
   Future<({List<AiProfileModel> profiles, String activeId})> getAiProfiles() async {
-    final data = await call('ai.get_profiles') as Map<String, dynamic>;
-    final profiles = ((data['profiles'] as List?) ?? const [])
-        .map((e) => AiProfileModel.fromJson(e as Map<String, dynamic>))
-        .toList();
-    return (profiles: profiles, activeId: (data['active_id'] as String?) ?? '');
+    final data = await _private.read('ai_profiles');
+    final List<dynamic> list = data is List
+        ? data
+        : (data?['profiles'] as List? ?? const [<String, dynamic>{}]);
+    final profiles = list.map((e) => AiProfileModel.fromJson(e as Map<String, dynamic>)).toList();
+    final activeId = data is List
+        ? await getSetting('ai_active_profile_id')
+        : data?['active_id'] as String?;
+    _activeProfile = profiles.where((p) => p.id == activeId).firstOrNull ?? profiles.firstOrNull;
+    return (profiles: profiles, activeId: _activeProfile?.id ?? 'default');
+  }
+
+  Future<Map<String, int?>> listAiModels(AiProfileModel profile) async {
+    final data = await call('ai.model_catalog', profile.toJson()) as Map<String, dynamic>;
+    return data.cast<String, int?>();
   }
 
   Future<void> saveAiProfiles(List<AiProfileModel> profiles, String activeId) async {
-    await call('ai.save_profiles', {
+    final active = profiles.firstWhere((p) => p.id == activeId);
+    await _private.write('ai_profiles', {
       'profiles': profiles.map((p) => p.toJson()).toList(),
       'active_id': activeId,
     });
+    _activeProfile = active;
   }
 }

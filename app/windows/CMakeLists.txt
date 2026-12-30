@@ -52,6 +52,17 @@ add_subdirectory(${FLUTTER_MANAGED_DIR})
 # Application build; see runner/CMakeLists.txt.
 add_subdirectory("runner")
 
+find_program(CARGO_BIN cargo REQUIRED)
+set(RUST_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../rust")
+set(RUST_TARGET_DIR "${CMAKE_BINARY_DIR}/rust")
+add_custom_target(notes_core
+  COMMAND "${CARGO_BIN}" build --locked --release -p smartisan-ffi
+          --target-dir "${RUST_TARGET_DIR}"
+  WORKING_DIRECTORY "${RUST_DIR}"
+  BYPRODUCTS "${RUST_TARGET_DIR}/release/smartisan_ffi.dll"
+  VERBATIM)
+add_dependencies(${BINARY_NAME} notes_core)
+
 
 # Generated plugin build rules, which manage building the plugins and adding
 # them to the application.
@@ -77,6 +88,9 @@ install(TARGETS ${BINARY_NAME} RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}"
 
 install(FILES "${FLUTTER_ICU_DATA_FILE}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
   COMPONENT Runtime)
+
+install(FILES "${RUST_TARGET_DIR}/release/smartisan_ffi.dll"
+  DESTINATION "${INSTALL_BUNDLE_LIB_DIR}" COMPONENT Runtime)
 
 install(FILES "${FLUTTER_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
   COMPONENT Runtime)

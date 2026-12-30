@@ -1,3 +1,4 @@
+import '../../l10n/strings.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -105,7 +106,7 @@ class _VersionHistorySheetState extends State<VersionHistorySheet> {
                         child: Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                           child: Text(
-                            '恢复此版本',
+                            context.tr('恢复此版本'),
                             style: TextStyle(
                               color: isDark ? const Color(0xFF7CA7FF) : const Color(0xFF3965CC),
                               fontSize: 13.5,
@@ -116,7 +117,9 @@ class _VersionHistorySheetState extends State<VersionHistorySheet> {
                       ),
                     ),
                   Text(
-                    '时光机历史版本（${_versions.length}）',
+                    context.english
+                        ? 'Version history (${_versions.length})'
+                        : '时光机历史版本（${_versions.length}）',
                     style: TextStyle(
                       color: titleColor,
                       fontSize: 13.5,
@@ -152,124 +155,117 @@ class _VersionHistorySheetState extends State<VersionHistorySheet> {
                       child: SizedBox(
                         width: 22,
                         height: 22,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2.0,
-                          color: p.cursorColor,
-                        ),
+                        child: CircularProgressIndicator(strokeWidth: 2.0, color: p.cursorColor),
                       ),
                     )
                   : _versions.isEmpty
-                      ? Center(
-                          child: Text(
-                            '暂无历史快照',
-                            style: TextStyle(color: p.timeText, fontSize: 14),
-                          ),
-                        )
-                      : Row(
-                          children: [
-                            Container(
-                              width: 136,
-                              color: isDark ? const Color(0xFF211F21) : const Color(0xFFF3F3F3),
-                              child: ListView.builder(
-                                itemCount: _versions.length,
-                                itemBuilder: (ctx, idx) {
-                                  final v = _versions[idx];
-                                  final active = _selected?.id == v.id;
-                                  return GestureDetector(
-                                    behavior: HitTestBehavior.opaque,
-                                    onTap: () {
-                                      HapticFeedback.selectionClick();
-                                      _selectVersion(v);
-                                    },
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 12,
-                                        vertical: 11,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: active
-                                            ? (isDark ? const Color(0xFF2E2C2E) : Colors.white)
-                                            : Colors.transparent,
-                                        border: Border(
-                                          bottom: BorderSide(color: divider, width: 0.6),
+                  ? Center(
+                      child: Text(
+                        context.tr('暂无历史快照'),
+                        style: TextStyle(color: p.timeText, fontSize: 14),
+                      ),
+                    )
+                  : Row(
+                      children: [
+                        Container(
+                          width: 136,
+                          color: isDark ? const Color(0xFF211F21) : const Color(0xFFF3F3F3),
+                          child: ListView.builder(
+                            itemCount: _versions.length,
+                            itemBuilder: (ctx, idx) {
+                              final v = _versions[idx];
+                              final active = _selected?.id == v.id;
+                              return GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: () {
+                                  HapticFeedback.selectionClick();
+                                  _selectVersion(v);
+                                },
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+                                  decoration: BoxDecoration(
+                                    color: active
+                                        ? (isDark ? const Color(0xFF2E2C2E) : Colors.white)
+                                        : Colors.transparent,
+                                    border: Border(bottom: BorderSide(color: divider, width: 0.6)),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        DateFormat('MM-dd HH:mm').format(v.createdAt.toLocal()),
+                                        style: TextStyle(
+                                          color: active ? p.listTitle : p.bodyText,
+                                          fontSize: 12.5,
+                                          fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                                          fontFeatures: const [FontFeature.tabularFigures()],
                                         ),
                                       ),
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            DateFormat('MM-dd HH:mm').format(v.createdAt.toLocal()),
-                                            style: TextStyle(
-                                              color: active ? p.listTitle : p.bodyText,
-                                              fontSize: 12.5,
-                                              fontWeight:
-                                                  active ? FontWeight.w600 : FontWeight.w400,
-                                              fontFeatures: const [FontFeature.tabularFigures()],
-                                            ),
-                                          ),
-                                          const SizedBox(height: 2),
-                                          Text(
-                                            '${v.wordCount} 字',
-                                            style: TextStyle(color: p.timeText, fontSize: 11),
-                                          ),
-                                        ],
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        context.english
+                                            ? '${v.wordCount} words'
+                                            : '${v.wordCount} 字',
+                                        style: TextStyle(color: p.timeText, fontSize: 11),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                        Container(width: 0.7, color: divider),
+                        Expanded(
+                          child: Container(
+                            color: p.paperBg,
+                            child: _diff == null
+                                ? Center(
+                                    child: SizedBox(
+                                      width: 20,
+                                      height: 20,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2.0,
+                                        color: p.cursorColor,
                                       ),
                                     ),
-                                  );
-                                },
-                              ),
-                            ),
-                            Container(width: 0.7, color: divider),
-                            Expanded(
-                              child: Container(
-                                color: p.paperBg,
-                                child: _diff == null
-                                    ? Center(
-                                        child: SizedBox(
-                                          width: 20,
-                                          height: 20,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2.0,
-                                            color: p.cursorColor,
+                                  )
+                                : ListView.builder(
+                                    padding: const EdgeInsets.all(14),
+                                    itemCount: _diff!.lines.length,
+                                    itemBuilder: (ctx, idx) {
+                                      final line = _diff!.lines[idx];
+                                      final Color bg = switch (line.tag) {
+                                        'insert' => p.successGreen.withValues(alpha: 0.16),
+                                        'delete' => p.warningRed.withValues(alpha: 0.16),
+                                        _ => Colors.transparent,
+                                      };
+                                      final String prefix = switch (line.tag) {
+                                        'insert' => '+ ',
+                                        'delete' => '- ',
+                                        _ => '  ',
+                                      };
+                                      return Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 2,
+                                        ),
+                                        color: bg,
+                                        child: Text(
+                                          '$prefix${line.content}',
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            color: p.bodyText,
+                                            height: 1.55,
                                           ),
                                         ),
-                                      )
-                                    : ListView.builder(
-                                        padding: const EdgeInsets.all(14),
-                                        itemCount: _diff!.lines.length,
-                                        itemBuilder: (ctx, idx) {
-                                          final line = _diff!.lines[idx];
-                                          final Color bg = switch (line.tag) {
-                                            'insert' => p.successGreen.withValues(alpha: 0.16),
-                                            'delete' => p.warningRed.withValues(alpha: 0.16),
-                                            _ => Colors.transparent,
-                                          };
-                                          final String prefix = switch (line.tag) {
-                                            'insert' => '+ ',
-                                            'delete' => '- ',
-                                            _ => '  ',
-                                          };
-                                          return Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 6,
-                                              vertical: 2,
-                                            ),
-                                            color: bg,
-                                            child: Text(
-                                              '$prefix${line.content}',
-                                              style: TextStyle(
-                                                fontSize: 13,
-                                                color: p.bodyText,
-                                                height: 1.55,
-                                              ),
-                                            ),
-                                          );
-                                        },
-                                      ),
-                              ),
-                            ),
-                          ],
+                                      );
+                                    },
+                                  ),
+                          ),
                         ),
+                      ],
+                    ),
             ),
           ],
         ),

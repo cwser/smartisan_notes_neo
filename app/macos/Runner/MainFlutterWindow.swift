@@ -7,6 +7,8 @@ class MainFlutterWindow: NSWindow {
     let windowFrame = self.frame
     self.contentViewController = flutterViewController
     self.setFrame(windowFrame, display: true)
+    self.contentMinSize = NSSize(width: 340, height: 500)
+    self.title = "锤子便签"
 
     RegisterGeneratedPlugins(registry: flutterViewController)
 

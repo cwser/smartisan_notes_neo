@@ -1,44 +1,80 @@
+import '../../widgets/smartisan_resize.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../animations/smartisan_transitions.dart';
 import '../../bridge/rust_bridge.dart';
 import '../../models/models.dart';
+import '../../l10n/strings.dart';
 import '../../state/app_controller.dart';
 import '../../theme/smartisan_assets.dart';
 import '../../theme/smartisan_theme.dart';
 import '../../widgets/smartisan_app_bar.dart';
 import '../../widgets/smartisan_dialogs.dart';
 import '../../widgets/smartisan_pin_page.dart';
+import '../ai_assistant/model_picker.dart';
+import '../ai_assistant/context_settings.dart';
+import '../../widgets/settings_controls.dart';
+import '../share_studio/share_sender.dart';
+import '../transfer/transfer_page.dart';
 
 class SettingsPage extends StatefulWidget {
-  const SettingsPage({
-    super.key,
-    required this.controller,
-    this.openAiConfigDirectly = false,
-  });
+  const SettingsPage({super.key, required this.controller});
 
   final AppController controller;
-  final bool openAiConfigDirectly;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
 }
 
 class _SettingsPageState extends State<SettingsPage> {
-  @override
-  void initState() {
-    super.initState();
-    if (widget.openAiConfigDirectly) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _push(_AiConfigPage(controller: widget.controller));
-      });
-    }
-  }
-
   Future<void> _push(Widget page) async {
     await Navigator.of(context).push(SmartisanPaperRoute<void>(builder: (_) => page));
     if (mounted) setState(() {});
+  }
+
+  static const _languages = {'system': '跟随系统', 'zh': '简体中文', 'en': 'English'};
+
+  Future<void> _chooseOrientation(bool dark) async {
+    final c = widget.controller;
+    final choice = await showSmartisanActionSheet<ScreenOrientation>(
+      context: context,
+      isDark: dark,
+      title: '屏幕方向',
+      actions: [
+        for (final mode in ScreenOrientation.values)
+          SmartisanSheetAction(
+            label: mode.label,
+            value: mode,
+            checked: mode == c.screenOrientation,
+          ),
+      ],
+    );
+    if (!mounted || choice == null || choice == c.screenOrientation) return;
+    try {
+      await c.setScreenOrientation(choice);
+      if (mounted) setState(() {});
+    } catch (_) {
+      if (mounted) showSmartisanToast(context, '无法更改屏幕方向，请重试');
+    }
+  }
+
+  Future<void> _chooseLanguage(bool dark) async {
+    final c = widget.controller;
+    final code = await showSmartisanActionSheet<String>(
+      context: context,
+      isDark: dark,
+      title: '语言',
+      actions: [
+        for (final entry in _languages.entries)
+          SmartisanSheetAction(
+            label: entry.value,
+            value: entry.key,
+            checked: (c.locale?.languageCode ?? 'system') == entry.key,
+          ),
+      ],
+    );
+    if (code != null && mounted) await c.setLanguage(code);
   }
 
   @override
@@ -66,35 +102,44 @@ class _SettingsPageState extends State<SettingsPage> {
                   child: ListView(
                     padding: const EdgeInsets.fromLTRB(12, 16, 12, 36),
                     children: [
-                      _SmartisanSettingsGroup(
+                      SmartisanSettingsGroup(
                         isDark: isDark,
                         children: [
-                          _SettingsNavRow(
+                          SettingsNavRow(
                             palette: p,
                             title: '默认排版模式',
+                            status: c.defaultFormatMode.displayName,
                             onTap: () => _push(_FormatModeSettingsPage(controller: c)),
                           ),
-                          _SettingsNavRow(
+                          SettingsNavRow(
                             palette: p,
                             title: '文字大小',
+                            status: '${(c.fontScale * 100).round()}%',
                             onTap: () => _push(_FontSizeSettingsPage(controller: c)),
                           ),
-                          _SettingsNavRow(
+                          SettingsNavRow(
                             palette: p,
                             title: '外观与背景',
+                            status: c.themePref.displayName,
                             onTap: () => _push(_AppearanceSettingsPage(controller: c)),
                           ),
-                          _SettingsNavRow(
+                          SettingsNavRow(
+                            palette: p,
+                            title: '语言',
+                            status: _languages[c.locale?.languageCode ?? 'system'],
+                            onTap: () => _chooseLanguage(isDark),
+                          ),
+                          SettingsNavRow(
                             palette: p,
                             title: '便签列表排序方式',
                             onTap: () => _push(_SortOrderSettingsPage(controller: c)),
                           ),
-                          _SettingsNavRow(
+                          SettingsNavRow(
                             palette: p,
                             title: '便签分享时的页脚显示',
                             onTap: () => _push(_FooterSettingsPage(controller: c)),
                           ),
-                          _SettingsNavRow(
+                          SettingsNavRow(
                             palette: p,
                             title: '应用加密',
                             showDivider: false,
@@ -103,20 +148,39 @@ class _SettingsPageState extends State<SettingsPage> {
                         ],
                       ),
                       const SizedBox(height: 16),
-                      _SmartisanSettingsGroup(
+                      SmartisanSettingsGroup(
                         isDark: isDark,
                         children: [
-                          _SettingsNavRow(
+                          SettingsNavRow(
                             palette: p,
-                            title: '坚果云 WebDAV 同步',
+                            title: 'WebDAV 同步',
+                            status: c.syncConfig.enabled
+                                ? _DavService.fromConfig(c.syncConfig).label
+                                : '仅本机',
                             onTap: () => _push(_WebDavSyncConfigPage(controller: c)),
                           ),
-                          _SettingsNavRow(
+                          SettingsNavRow(
+                            palette: p,
+                            title: ctx.english ? 'Import & export' : '导入与导出',
+                            onTap: () => _push(TransferPage(controller: c)),
+                          ),
+                          SettingsNavRow(
                             palette: p,
                             title: 'AI 写作接口配置',
-                            showDivider: false,
-                            onTap: () => _push(_AiConfigPage(controller: c)),
+                            status: c.hasAiConfigured ? '已配置' : '未配置',
+                            showDivider: ScreenOrientation.available,
+                            onTap: () => _push(AiConfigPage(controller: c)),
                           ),
+                          if (ScreenOrientation.available)
+                            SettingsNavRow(
+                              palette: p,
+                              title: '屏幕方向',
+                              status: c.screenOrientation == ScreenOrientation.system
+                                  ? '自动'
+                                  : c.screenOrientation.label,
+                              showDivider: false,
+                              onTap: () => _chooseOrientation(isDark),
+                            ),
                         ],
                       ),
                     ],
@@ -166,7 +230,7 @@ class _FormatModeSettingsPageState extends State<_FormatModeSettingsPage> {
                   child: ListView(
                     padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
                     children: [
-                      _SmartisanSettingsGroup(
+                      SmartisanSettingsGroup(
                         isDark: isDark,
                         children: [
                           for (var i = 0; i < EditorFormatMode.values.length; i++)
@@ -204,10 +268,7 @@ class _FontSizeSettingsPage extends StatefulWidget {
 }
 
 class _FontSizeSettingsPageState extends State<_FontSizeSettingsPage> {
-  static const _options = [
-    ('默认', 1.00),
-    ('大', 1.18),
-  ];
+  static const _options = [('默认', 1.00), ('大', 1.18)];
 
   @override
   Widget build(BuildContext context) {
@@ -235,7 +296,7 @@ class _FontSizeSettingsPageState extends State<_FontSizeSettingsPage> {
                   child: ListView(
                     padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
                     children: [
-                      _SmartisanSettingsGroup(
+                      SmartisanSettingsGroup(
                         isDark: isDark,
                         children: [
                           _SettingsCheckRow(
@@ -315,7 +376,7 @@ class _SortOrderSettingsPageState extends State<_SortOrderSettingsPage> {
                   child: ListView(
                     padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
                     children: [
-                      _SmartisanSettingsGroup(
+                      SmartisanSettingsGroup(
                         isDark: isDark,
                         children: [
                           for (var i = 0; i < _options.length; i++)
@@ -353,6 +414,34 @@ class _FooterSettingsPage extends StatefulWidget {
 }
 
 class _FooterSettingsPageState extends State<_FooterSettingsPage> {
+  bool _saving = false;
+
+  Future<void> _select({String? style, bool show = true, String? text}) async {
+    if (_saving) return;
+    _saving = true;
+    try {
+      await widget.controller.setShareFooter(text: text, show: show, style: style);
+    } catch (_) {
+      if (mounted) showSmartisanToast(context, '页脚保存失败，请重试');
+    } finally {
+      _saving = false;
+    }
+  }
+
+  Future<void> _edit() async {
+    final c = widget.controller;
+    final p = c.paletteFor(context);
+    final text = await showModalBottomSheet<String>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      constraints: const BoxConstraints(maxWidth: 620),
+      backgroundColor: p.settingsCardBg,
+      builder: (ctx) => _FooterEditor(initial: c.shareFooterText, palette: p),
+    );
+    if (text != null && mounted) await _select(text: text, style: 'custom');
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = widget.controller;
@@ -385,29 +474,88 @@ class _FooterSettingsPageState extends State<_FooterSettingsPage> {
                           _FooterPreviewCard(
                             isDark: isDark,
                             isTop: true,
-                            senderAssetKey: 'footer_sender_smartisan',
+                            some: false,
                             selected: activeStyle == 'smartisan',
-                            onTap: () => c.setShareFooter(show: true, style: 'smartisan'),
+                            onTap: () => _select(style: 'smartisan'),
                           ),
                           _FooterPreviewCard(
                             isDark: isDark,
                             isTop: false,
-                            senderAssetKey: 'footer_sender_some',
+                            some: true,
                             selected: activeStyle == 'some',
-                            onTap: () => c.setShareFooter(show: true, style: 'some'),
+                            onTap: () => _select(style: 'some'),
                           ),
                         ],
                       ),
                       const SizedBox(height: 16),
-                      _SmartisanSettingsGroup(
+                      SmartisanSettingsGroup(
                         isDark: isDark,
                         children: [
+                          InkWell(
+                            onTap: c.shareFooterText.isEmpty || activeStyle == 'custom'
+                                ? _edit
+                                : () => _select(style: 'custom'),
+                            child: Padding(
+                              padding: const EdgeInsets.fromLTRB(18, 10, 8, 10),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: SmartisanResize(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            context.tr('自定义页脚'),
+                                            style: TextStyle(
+                                              fontSize: SmartisanMetrics.settingItemTextSize,
+                                              color: isDark ? p.listTitle : const Color(0xCC000000),
+                                            ),
+                                          ),
+                                          if (c.shareFooterText.isNotEmpty) ...[
+                                            const SizedBox(height: 4),
+                                            Text(
+                                              c.shareFooterText,
+                                              style: TextStyle(
+                                                fontSize: 13,
+                                                color: isDark
+                                                    ? const Color(0xFFAAABA9)
+                                                    : const Color(0xFF766859),
+                                              ),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                  AnimatedOpacity(
+                                    opacity: activeStyle == 'custom' ? 1 : 0,
+                                    duration: const Duration(milliseconds: 150),
+                                    child: Image(
+                                      image: SmartisanAssets.imageProvider(
+                                        'folder_selected',
+                                        isDark: false,
+                                        scale: 3,
+                                      ),
+                                      width: 26,
+                                      height: 26,
+                                    ),
+                                  ),
+                                  IconButton(
+                                    tooltip: context.tr('编辑页脚'),
+                                    icon: Icon(Icons.edit_outlined, size: 20, color: p.linkBlue),
+                                    onPressed: _edit,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          Divider(height: 1, indent: 16, color: p.dividerDark),
                           _SettingsCheckRow(
                             palette: p,
                             title: '不显示页脚',
                             checked: activeStyle == 'none',
                             showDivider: false,
-                            onTap: () => c.setShareFooter(show: false, style: 'none'),
+                            onTap: () => _select(show: false),
                           ),
                         ],
                       ),
@@ -427,14 +575,14 @@ class _FooterPreviewCard extends StatelessWidget {
   const _FooterPreviewCard({
     required this.isDark,
     required this.isTop,
-    required this.senderAssetKey,
+    required this.some,
     required this.selected,
     required this.onTap,
   });
 
   final bool isDark;
   final bool isTop;
-  final String senderAssetKey;
+  final bool some;
   final bool selected;
   final VoidCallback onTap;
 
@@ -461,11 +609,7 @@ class _FooterPreviewCard extends StatelessWidget {
                 border: Border.all(color: const Color(0xFF302E30), width: 0.7),
               )
             : BoxDecoration(
-                image: SmartisanAssets.ninePatchDecoration(
-                  outerKey,
-                  isDark: false,
-                  scale: 3.0,
-                ),
+                image: SmartisanAssets.ninePatchDecoration(outerKey, isDark: false, scale: 3.0),
               ),
         padding: EdgeInsets.fromLTRB(14, isTop ? 16 : 12, 14, 12),
         child: Stack(
@@ -488,12 +632,7 @@ class _FooterPreviewCard extends StatelessWidget {
                       ),
                 alignment: Alignment.bottomLeft,
                 padding: const EdgeInsets.fromLTRB(26, 0, 26, 17),
-                child: Image(
-                  image: SmartisanAssets.imageProvider(senderAssetKey, isDark: false, scale: 3.0),
-                  height: 12,
-                  fit: BoxFit.contain,
-                  color: isDark ? const Color(0xFFA09A92) : null,
-                ),
+                child: ShareSender(some: some, isDark: isDark),
               ),
             ),
             if (selected)
@@ -507,6 +646,88 @@ class _FooterPreviewCard extends StatelessWidget {
                 ),
               ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _FooterEditor extends StatefulWidget {
+  const _FooterEditor({required this.initial, required this.palette});
+  final String initial;
+  final SmartisanPalette palette;
+  @override
+  State<_FooterEditor> createState() => _FooterEditorState();
+}
+
+class _FooterEditorState extends State<_FooterEditor> {
+  late final _text = TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final value = AppController.normalizeFooter(_text.text);
+    if (value.isNotEmpty) Navigator.pop(context, value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final ink = p.isDark ? p.listTitle : const Color(0xCC000000);
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: Text(context.tr('取消'), style: TextStyle(color: ink)),
+                  ),
+                  Expanded(
+                    child: Text(
+                      context.tr('自定义页脚'),
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: ink, fontWeight: FontWeight.w600, fontSize: 16),
+                    ),
+                  ),
+                  ValueListenableBuilder(
+                    valueListenable: _text,
+                    builder: (ctx, value, _) => TextButton(
+                      onPressed: AppController.normalizeFooter(value.text).isEmpty ? null : _submit,
+                      style: TextButton.styleFrom(foregroundColor: p.linkBlue),
+                      child: Text(ctx.tr('保存')),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              TextField(
+                controller: _text,
+                autofocus: true,
+                maxLength: AppController.maxShareFooterLength,
+                maxLengthEnforcement: MaxLengthEnforcement.enforced,
+                inputFormatters: [FilteringTextInputFormatter.singleLineFormatter],
+                onSubmitted: (_) => _submit(),
+                style: TextStyle(color: ink, fontSize: 16),
+                textInputAction: TextInputAction.done,
+                decoration: InputDecoration(
+                  isDense: true,
+                  hintText: context.tr('输入页脚文字'),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -547,11 +768,8 @@ class _AppEncryptionSettingsPageState extends State<_AppEncryptionSettingsPage> 
       if (!_hasPassword) {
         final pin = await Navigator.of(context).push<String>(
           SmartisanPaperRoute<String>(
-            builder: (_) => SmartisanPinPage(
-              controller: c,
-              mode: SmartisanPinMode.setup,
-              title: '设置密码',
-            ),
+            builder: (_) =>
+                SmartisanPinPage(controller: c, mode: SmartisanPinMode.setup, title: '设置密码'),
           ),
         );
         if (pin == null || pin.isEmpty || !mounted) return;
@@ -592,11 +810,7 @@ class _AppEncryptionSettingsPageState extends State<_AppEncryptionSettingsPage> 
     final c = widget.controller;
     final pin = await Navigator.of(context).push<String>(
       SmartisanPaperRoute<String>(
-        builder: (_) => SmartisanPinPage(
-          controller: c,
-          mode: SmartisanPinMode.setup,
-          title: '设置密码',
-        ),
+        builder: (_) => SmartisanPinPage(controller: c, mode: SmartisanPinMode.setup, title: '设置密码'),
       ),
     );
     if (pin == null || pin.isEmpty || !mounted) return;
@@ -621,7 +835,7 @@ class _AppEncryptionSettingsPageState extends State<_AppEncryptionSettingsPage> 
       ),
     );
     if (pin == null || pin.isEmpty || !mounted) return;
-    showSmartisanToast(context, '密码已更改并同步重新加密私密便签');
+    showSmartisanToast(context, '密码已更改，私密便签已重新加密');
   }
 
   @override
@@ -651,21 +865,21 @@ class _AppEncryptionSettingsPageState extends State<_AppEncryptionSettingsPage> 
                       : ListView(
                           padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
                           children: [
-                            _SmartisanSettingsGroup(
+                            SmartisanSettingsGroup(
                               isDark: isDark,
                               children: [
                                 Column(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     SizedBox(
-                                      height: 54,
+                                      height: 60,
                                       child: Padding(
                                         padding: const EdgeInsets.fromLTRB(18, 0, 14, 0),
                                         child: Row(
                                           children: [
                                             Expanded(
                                               child: Text(
-                                                '启用密码',
+                                                context.tr('启用密码'),
                                                 style: TextStyle(
                                                   fontSize: SmartisanMetrics.settingItemTextSize,
                                                   color: isDark
@@ -687,21 +901,19 @@ class _AppEncryptionSettingsPageState extends State<_AppEncryptionSettingsPage> 
                                     Container(
                                       height: 0.6,
                                       margin: const EdgeInsets.only(left: 18),
-                                      color: isDark
-                                          ? const Color(0xFF2D2B2D)
-                                          : const Color(0xFFEAEAEA),
+                                      color: isDark ? const Color(0xFF2D2B2D) : const Color(0xFFEAEAEA),
                                     ),
                                   ],
                                 ),
                                 if (_hasPassword)
-                                  _SettingsNavRow(
+                                  SettingsNavRow(
                                     palette: p,
                                     title: '更改密码',
                                     showDivider: false,
                                     onTap: _changePassword,
                                   )
                                 else
-                                  _SettingsNavRow(
+                                  SettingsNavRow(
                                     palette: p,
                                     title: '仅设置单篇私密密码',
                                     showDivider: false,
@@ -712,7 +924,9 @@ class _AppEncryptionSettingsPageState extends State<_AppEncryptionSettingsPage> 
                             Padding(
                               padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
                               child: Text(
-                                '开启「启用密码」后，每次启动或返回锤子便签时均需验证密码。\n无论是否开启应用锁，您都可以点击任意便签顶部时间栏对单篇便签进行端到端私密加密。',
+                                context.english
+                                    ? 'When enabled, a passcode is required at launch and on return. You can also encrypt individual notes through the More menu.'
+                                    : '开启「启用密码」后，每次启动或返回锤子便签时均需验证密码。\n无论是否开启应用锁，您都可以通过编辑页的更多操作加密单篇便签。',
                                 style: TextStyle(
                                   fontSize: 12.5,
                                   height: 1.55,
@@ -777,7 +991,7 @@ class _AppearanceSettingsPageState extends State<_AppearanceSettingsPage> {
                       Padding(
                         padding: const EdgeInsets.only(left: 6, bottom: 10),
                         child: Text(
-                          '外观',
+                          context.tr('外观'),
                           style: TextStyle(
                             fontSize: 14,
                             fontWeight: FontWeight.w600,
@@ -785,7 +999,7 @@ class _AppearanceSettingsPageState extends State<_AppearanceSettingsPage> {
                           ),
                         ),
                       ),
-                      _SmartisanSettingsGroup(
+                      SmartisanSettingsGroup(
                         isDark: isDark,
                         children: [
                           for (var i = 0; i < AppThemePreference.values.length; i++)
@@ -804,7 +1018,7 @@ class _AppearanceSettingsPageState extends State<_AppearanceSettingsPage> {
                       Padding(
                         padding: const EdgeInsets.only(left: 6, bottom: 10),
                         child: Text(
-                          '写作背景色（不同背景色设置仅在浅色外观生效）',
+                          context.tr('写作背景色（不同背景色设置仅在浅色外观生效）'),
                           style: TextStyle(
                             fontSize: 14,
                             fontWeight: FontWeight.w600,
@@ -812,7 +1026,7 @@ class _AppearanceSettingsPageState extends State<_AppearanceSettingsPage> {
                           ),
                         ),
                       ),
-                      _SmartisanSettingsGroup(
+                      SmartisanSettingsGroup(
                         isDark: isDark,
                         children: [
                           for (var i = 0; i < _lightPapers.length; i++)
@@ -843,6 +1057,27 @@ class _AppearanceSettingsPageState extends State<_AppearanceSettingsPage> {
   }
 }
 
+enum _DavService {
+  nutstore('坚果云', '在坚果云网页的「账户信息 → 安全选项 → 第三方应用管理」生成应用密码，用户名填注册邮箱。'),
+  nas(
+    'NAS',
+    '在 NAS 开启 WebDAV 和 HTTPS，并授权读写共享文件夹。群晖示例 https://nas.example.com:5006/共享文件夹/SmartisanNotes/',
+  ),
+  custom(
+    '其他 WebDAV',
+    '请填写有读写权限的专用 HTTPS 目录。Nextcloud 示例 https://域名/remote.php/dav/files/用户名/SmartisanNotes/',
+  );
+
+  const _DavService(this.label, this.help);
+  final String label;
+  final String help;
+
+  static _DavService fromConfig(SyncConfigModel config) {
+    if (Uri.tryParse(config.serverUrl)?.host == 'dav.jianguoyun.com') return nutstore;
+    return config.nas ? nas : custom;
+  }
+}
+
 class _WebDavSyncConfigPage extends StatefulWidget {
   const _WebDavSyncConfigPage({required this.controller});
 
@@ -854,20 +1089,109 @@ class _WebDavSyncConfigPage extends StatefulWidget {
 
 class _WebDavSyncConfigPageState extends State<_WebDavSyncConfigPage> {
   late bool _enabled;
+  late bool _automatic;
+  late _DavService _service;
   late TextEditingController _urlCtrl;
   late TextEditingController _userCtrl;
   late TextEditingController _passCtrl;
   bool _busy = false;
   String? _statusMsg;
+  late (String, String) _identity;
 
   @override
   void initState() {
     super.initState();
     final cfg = widget.controller.syncConfig;
     _enabled = cfg.enabled;
+    _automatic = cfg.automatic;
+    _service = _DavService.fromConfig(cfg);
     _urlCtrl = TextEditingController(text: cfg.serverUrl);
     _userCtrl = TextEditingController(text: cfg.username);
     _passCtrl = TextEditingController(text: cfg.password);
+    _identity = (cfg.serverUrl.trim(), cfg.username.trim());
+    _urlCtrl.addListener(_identityChanged);
+    _userCtrl.addListener(_identityChanged);
+  }
+
+  void _identityChanged() {
+    final identity = (_urlCtrl.text.trim(), _userCtrl.text.trim());
+    if (identity == _identity) return;
+    _identity = identity;
+    if (Uri.tryParse(identity.$1)?.host == 'dav.jianguoyun.com') {
+      _service = _DavService.nutstore;
+    } else if (_service == _DavService.nutstore) {
+      _service = _DavService.custom;
+    }
+    _passCtrl.clear();
+    setState(() => _statusMsg = '服务器或用户名已更改，请重新输入应用专用密码。');
+  }
+
+  Future<void> _pickService(bool isDark) async {
+    FocusScope.of(context).unfocus();
+    final service = await showSmartisanActionSheet<_DavService>(
+      context: context,
+      isDark: isDark,
+      title: '选择同步服务',
+      actions: [
+        for (final item in _DavService.values)
+          SmartisanSheetAction(label: item.label, value: item, checked: item == _service),
+      ],
+    );
+    if (!mounted || service == null || service == _service) return;
+    _urlCtrl.text = service == _DavService.nutstore ? SyncConfigModel.nutstoreUrl : '';
+    _userCtrl.clear();
+    _passCtrl.clear();
+    setState(() {
+      _service = service;
+      _statusMsg = null;
+    });
+  }
+
+  Future<void> _pickMode(bool isDark) async {
+    FocusScope.of(context).unfocus();
+    final automatic = await showSmartisanActionSheet<bool>(
+      context: context,
+      isDark: isDark,
+      title: '同步方式',
+      actions: [
+        SmartisanSheetAction(
+          label: '自动同步',
+          subtitle: '启动、回到前台或修改便签后同步',
+          value: true,
+          checked: _automatic,
+        ),
+        SmartisanSheetAction(
+          label: '仅手动同步',
+          subtitle: '下拉便签列表或点「立即同步」',
+          value: false,
+          checked: !_automatic,
+        ),
+      ],
+    );
+    if (!mounted || automatic == null || automatic == _automatic) return;
+    setState(() {
+      _automatic = automatic;
+      _statusMsg = '同步方式将在保存后生效。';
+    });
+  }
+
+  String _status(AppController c) {
+    if (c.syncingNotifier.value) return '正在同步便签…';
+    final status = c.syncStatus;
+    final last = status.lastSyncedAt?.toLocal();
+    if (context.english) {
+      return [
+        if (last == null) 'Never synced' else 'Last sync ${last.toString().substring(0, 16)}',
+        if (last != null) '${status.remoteNoteCount} remote',
+        if (status.pendingChanges > 0) '${status.pendingChanges} pending',
+      ].join(' · ');
+    }
+    final time = last == null ? '尚未同步' : '上次同步：${last.toString().substring(0, 16)}';
+    return [
+      time,
+      if (last != null) '云端 ${status.remoteNoteCount} 条',
+      if (status.pendingChanges > 0) '本机待同步 ${status.pendingChanges} 条',
+    ].join(' · ');
   }
 
   @override
@@ -879,22 +1203,121 @@ class _WebDavSyncConfigPageState extends State<_WebDavSyncConfigPage> {
   }
 
   SyncConfigModel _current() => SyncConfigModel(
-        enabled: _enabled,
-        serverUrl: _urlCtrl.text.trim(),
-        username: _userCtrl.text.trim(),
-        password: _passCtrl.text.trim(),
-        autoSyncIntervalSecs: 60,
+    enabled: _enabled,
+    serverUrl: _urlCtrl.text.trim(),
+    username: _userCtrl.text.trim(),
+    password: _passCtrl.text,
+    autoSyncIntervalSecs: widget.controller.syncConfig.autoSyncIntervalSecs,
+    automatic: _automatic,
+    nas: _service == _DavService.nas,
+  );
+
+  bool _sameAccount(SyncConfigModel a, SyncConfigModel b) =>
+      a.serverUrl == b.serverUrl && a.username == b.username && a.password == b.password;
+
+  Future<void> _toggle(bool enabled) async {
+    if (_busy) return;
+    final c = widget.controller;
+    if (c.syncingNotifier.value) {
+      setState(() => _statusMsg = '同步结束后可以更改设置。');
+      return;
+    }
+    if (!enabled) FocusScope.of(context).unfocus();
+    final saved = c.syncConfig;
+    if (!enabled && !saved.enabled) {
+      setState(() {
+        _enabled = false;
+        _statusMsg = null;
+      });
+      return;
+    }
+    if (enabled &&
+        (!_sameAccount(_current(), saved) || saved.password.isEmpty || saved.username.isEmpty)) {
+      setState(() {
+        _enabled = true;
+        _statusMsg = '填写 WebDAV 用户名和应用专用密码后，点“保存并测试”启用同步。';
+      });
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      await c.saveSyncConfig(
+        SyncConfigModel(
+          enabled: enabled,
+          serverUrl: saved.serverUrl,
+          username: saved.username,
+          password: saved.password,
+          autoSyncIntervalSecs: saved.autoSyncIntervalSecs,
+          automatic: saved.automatic,
+          nas: saved.nas,
+        ),
       );
+      if (mounted) {
+        setState(() {
+          _enabled = enabled;
+          _automatic = saved.automatic;
+          _statusMsg = enabled ? '已启用同步' : '同步已关闭';
+        });
+      }
+    } catch (error) {
+      if (mounted) setState(() => _statusMsg = '保存失败：$error');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _run({required bool sync}) async {
+    final c = widget.controller;
+    final cfg = _current();
+    if (_busy || c.syncingNotifier.value || !cfg.enabled) return;
+    if (cfg.serverUrl.isEmpty || cfg.username.isEmpty || cfg.password.trim().isEmpty) {
+      setState(() => _statusMsg = '请填写服务器、WebDAV 用户名和应用专用密码。');
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _busy = true;
+      _statusMsg = sync ? '正在同步…' : '正在测试连接…';
+    });
+    try {
+      if (!sync || !_sameAccount(cfg, c.syncConfig) || !c.syncConfig.enabled) {
+        final message = await c.testSyncConnection(cfg);
+        if (!mounted || !_sameAccount(cfg, _current())) return;
+        await c.saveSyncConfig(cfg);
+        if (!mounted) return;
+        if (!sync) {
+          setState(() => _statusMsg = '$message，设置已保存');
+          return;
+        }
+      } else if (cfg.automatic != c.syncConfig.automatic) {
+        await c.saveSyncConfig(cfg);
+        if (!mounted) return;
+      }
+      final report = await c.triggerSync();
+      if (!mounted) return;
+      setState(() => _statusMsg = report?.summary);
+    } catch (error) {
+      final message = error is StateError ? error.message : error.toString();
+      if (mounted) setState(() => _statusMsg = sync ? '同步失败：$message' : '连接或保存失败：$message');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final c = widget.controller;
-    return ValueListenableBuilder<int>(
-      valueListenable: c.themeRevision,
-      builder: (ctx, _, __) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([c.themeRevision, c.syncingNotifier, c.listRevision]),
+      builder: (ctx, _) {
         final p = c.paletteFor(ctx);
         final isDark = p.isDark;
-
+        final busy = _busy || c.syncingNotifier.value;
+        final hint = TextStyle(
+          fontSize: 13,
+          height: 1.5,
+          color: isDark ? const Color(0xFFA8A8A8) : const Color(0xFF666666),
+        );
         return Scaffold(
           backgroundColor: p.settingsBg,
           body: _SmartisanSettingsBackdrop(
@@ -904,25 +1327,25 @@ class _WebDavSyncConfigPageState extends State<_WebDavSyncConfigPage> {
               children: [
                 SmartisanSettingsTitleBar(
                   palette: p,
-                  title: '坚果云 WebDAV 同步',
+                  title: 'WebDAV 同步',
                   onBack: () => Navigator.of(ctx).maybePop(),
                 ),
                 Expanded(
                   child: ListView(
                     padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
                     children: [
-                      _SmartisanSettingsGroup(
+                      SmartisanSettingsGroup(
                         isDark: isDark,
                         children: [
                           SizedBox(
-                            height: 54,
+                            height: 60,
                             child: Padding(
                               padding: const EdgeInsets.symmetric(horizontal: 16),
                               child: Row(
                                 children: [
                                   Expanded(
                                     child: Text(
-                                      '启用坚果云 WebDAV 同步',
+                                      context.tr('启用 WebDAV 同步'),
                                       style: TextStyle(
                                         fontSize: 15.5,
                                         color: isDark
@@ -931,113 +1354,143 @@ class _WebDavSyncConfigPageState extends State<_WebDavSyncConfigPage> {
                                       ),
                                     ),
                                   ),
-                                  SmartisanSwitch(
-                                    value: _enabled,
-                                    isDark: isDark,
-                                    onChanged: (v) async {
-                                      setState(() => _enabled = v);
-                                      await c.saveSyncConfig(_current());
-                                    },
-                                  ),
+                                  SmartisanSwitch(value: _enabled, isDark: isDark, onChanged: _toggle),
                                 ],
                               ),
                             ),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 16),
-                      _SmartisanSettingsGroup(
-                        isDark: isDark,
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          _SettingsInputRow(
-                            palette: p,
-                            label: '服务器',
-                            controller: _urlCtrl,
-                            hintText: 'https://dav.jianguoyun.com/dav/SmartisanNotes/',
-                          ),
-                          _SettingsInputRow(
-                            palette: p,
-                            label: '账号',
-                            controller: _userCtrl,
-                            hintText: '输入坚果云注册邮箱',
-                          ),
-                          _SettingsInputRow(
-                            palette: p,
-                            label: '密码',
-                            controller: _passCtrl,
-                            obscureText: true,
-                            hintText: '输入坚果云应用专用密码',
-                            showDivider: false,
-                          ),
-                        ],
-                      ),
-                      if (_statusMsg != null)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(8, 12, 8, 0),
-                          child: Text(
-                            _statusMsg!,
-                            style: TextStyle(
-                              fontSize: 13,
-                              color: isDark ? const Color(0xFFA8A8A8) : const Color(0xFF666666),
+                          SmartisanResize(
+                            child: Padding(
+                              padding: const EdgeInsets.fromLTRB(8, 10, 8, 14),
+                              child: Text(
+                                context.tr(
+                                  !_enabled
+                                      ? '便签仅保存在本机。启用后可在坚果云、NAS 或其他 WebDAV 服务器上同步。'
+                                      : c.syncConfig.enabled && _sameAccount(_current(), c.syncConfig)
+                                      ? _status(c)
+                                      : '保存后启用同步。首次同步前，请先备份并升级所有设备。',
+                                ),
+                                style: hint,
+                              ),
                             ),
                           ),
-                        ),
-                      const SizedBox(height: 18),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: SmartisanLongButton(
-                              label: '保存并测试',
-                              isDark: isDark,
-                              primary: false,
-                              enabled: !_busy,
-                              onTap: () async {
-                                setState(() {
-                                  _busy = true;
-                                  _statusMsg = '正在测试 WebDAV 连接…';
-                                });
-                                final cfg = _current();
-                                await c.saveSyncConfig(cfg);
-                                try {
-                                  final msg = await c.testSyncConnection(cfg);
-                                  if (mounted) setState(() => _statusMsg = msg);
-                                  if (ctx.mounted) showSmartisanToast(ctx, '连接成功');
-                                } catch (e) {
-                                  if (mounted) setState(() => _statusMsg = '连接失败：$e');
-                                } finally {
-                                  if (mounted) setState(() => _busy = false);
-                                }
-                              },
+                          SmartisanReveal(
+                            key: const ValueKey('webdav_form'),
+                            visible: _enabled,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                AbsorbPointer(
+                                  absorbing: busy,
+                                  child: SmartisanSettingsGroup(
+                                    isDark: isDark,
+                                    children: [
+                                      SettingsNavRow(
+                                        palette: p,
+                                        title: '同步服务',
+                                        status: _service.label,
+                                        onTap: () => _pickService(isDark),
+                                      ),
+                                      SettingsNavRow(
+                                        palette: p,
+                                        title: '同步方式',
+                                        status: _automatic ? '自动同步' : '仅手动同步',
+                                        onTap: () => _pickMode(isDark),
+                                      ),
+                                      _SettingsInputRow(
+                                        palette: p,
+                                        label: '服务器',
+                                        controller: _urlCtrl,
+                                        hintText: _service == _DavService.nas
+                                            ? 'https://域名:5006/共享文件夹/便签/'
+                                            : 'HTTPS 目录地址',
+                                      ),
+                                      _SettingsInputRow(
+                                        palette: p,
+                                        label: '用户名',
+                                        controller: _userCtrl,
+                                        hintText: _service == _DavService.nutstore
+                                            ? '坚果云注册邮箱'
+                                            : 'WebDAV 用户名',
+                                      ),
+                                      _SettingsInputRow(
+                                        palette: p,
+                                        label: '密码',
+                                        controller: _passCtrl,
+                                        obscureText: true,
+                                        showDivider: false,
+                                        hintText: _service == _DavService.nutstore
+                                            ? '应用专用密码'
+                                            : 'WebDAV 密码',
+                                      ),
+                                    ],
+                                  ),
+                                ),
+
+                                SmartisanResize(
+                                  child: Padding(
+                                    padding: const EdgeInsets.fromLTRB(8, 10, 8, 0),
+                                    child: Text(context.tr(_service.help), style: hint),
+                                  ),
+                                ),
+                                const SizedBox(height: 18),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: SmartisanLongButton(
+                                        label: '保存并测试',
+                                        isDark: isDark,
+                                        primary: false,
+                                        enabled: !busy,
+                                        onTap: () => _run(sync: false),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: SmartisanLongButton(
+                                        label: '立即同步',
+                                        isDark: isDark,
+                                        primary: true,
+                                        enabled: !busy,
+                                        onTap: () => _run(sync: true),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
                             ),
                           ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: SmartisanLongButton(
-                              label: '立即同步',
-                              isDark: isDark,
-                              primary: true,
-                              enabled: !_busy,
-                              onTap: () async {
-                                setState(() {
-                                  _busy = true;
-                                  _statusMsg = '正在与坚果云同步…';
-                                });
-                                await c.saveSyncConfig(_current());
-                                try {
-                                  final r = await c.triggerSync(silent: false);
-                                  if (mounted && r != null) {
-                                    final msg = r.skippedNoChange
-                                        ? '已是最新'
-                                        : '同步完成：上传 ${r.pushed} · 拉取 ${r.pulled}';
-                                    setState(() => _statusMsg = msg);
-                                    if (ctx.mounted) showSmartisanToast(ctx, msg);
-                                  }
-                                } catch (e) {
-                                  if (mounted) setState(() => _statusMsg = '同步失败：$e');
-                                } finally {
-                                  if (mounted) setState(() => _busy = false);
-                                }
-                              },
+                          SmartisanResize(
+                            child: _statusMsg == null
+                                ? const SizedBox.shrink()
+                                : Padding(
+                                    padding: const EdgeInsets.fromLTRB(8, 10, 8, 0),
+                                    child: Semantics(
+                                      liveRegion: true,
+                                      child: Text(
+                                        context.tr(_statusMsg!),
+                                        style: hint.copyWith(
+                                          color: isDark
+                                              ? const Color(0xFFE3D1AF)
+                                              : const Color(0xFF755538),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                          ),
+                          SmartisanReveal(
+                            visible: _enabled,
+                            child: Padding(
+                              padding: const EdgeInsets.fromLTRB(8, 12, 8, 0),
+                              child: Text(
+                                context.tr('测试会在指定目录创建并删除临时文件。同步包含普通便签、文件夹和图片，也会同步删除操作。私密便签只同步加密文字。'),
+                                style: hint,
+                              ),
                             ),
                           ),
                         ],
@@ -1054,98 +1507,170 @@ class _WebDavSyncConfigPageState extends State<_WebDavSyncConfigPage> {
   }
 }
 
-class _AiConfigPage extends StatefulWidget {
-  const _AiConfigPage({required this.controller});
+class AiConfigPage extends StatefulWidget {
+  const AiConfigPage({super.key, required this.controller});
 
   final AppController controller;
 
   @override
-  State<_AiConfigPage> createState() => _AiConfigPageState();
+  State<AiConfigPage> createState() => _AiConfigPageState();
 }
 
-class _AiConfigPageState extends State<_AiConfigPage> {
+class _AiConfigPageState extends State<AiConfigPage> {
   static const _presets = [
-    ('deepseek', 'DeepSeek'),
-    ('openai', 'OpenAI'),
-    ('claude', 'Claude'),
-    ('gemini', 'Gemini'),
-    ('ollama', '本地 Ollama'),
+    ('硅基流动', 'https://api.siliconflow.cn/v1', 'deepseek-ai/DeepSeek-V4-Flash', 'open_ai_compatible'),
+    ('基元律动', 'https://tokenrhythm.studio/v1', 'deepseek-v4-flash', 'open_ai_compatible'),
+    ('DeepSeek', 'https://api.deepseek.com/v1', 'deepseek-v4-flash', 'open_ai_compatible'),
+    ('OpenAI', 'https://api.openai.com/v1', 'gpt-4o-mini', 'open_ai_compatible'),
+    ('Claude', 'https://api.anthropic.com', 'claude-sonnet-4-6', 'anthropic'),
+    ('Gemini', 'https://generativelanguage.googleapis.com', 'gemini-2.5-flash', 'gemini'),
+    ('本地 Ollama', 'http://127.0.0.1:11434/v1', 'qwen2.5:7b', 'open_ai_compatible'),
+    ('自定义兼容接口', '', '', 'open_ai_compatible'),
   ];
 
   late String _kind;
-  late String _selectedPreset;
-  late TextEditingController _nameCtrl;
-  late TextEditingController _baseCtrl;
-  late TextEditingController _keyCtrl;
-  late TextEditingController _modelCtrl;
+  late String _address;
+  late AiReasoning _reasoning;
+  late ContextChoice _context;
+  late final TextEditingController _baseCtrl, _keyCtrl, _modelCtrl;
+  bool _saving = false;
+  bool _fetching = false;
+  bool get _busy => _saving || _fetching;
+  String get _name =>
+      _presets.where((p) => p.$2 == _address && p.$4 == _kind).firstOrNull?.$1 ??
+      switch (_kind) {
+        'anthropic' => 'Claude',
+        'gemini' => 'Gemini',
+        _ => '自定义兼容接口',
+      };
+
+  List<AiReasoning> get _efforts => availableReasoning(_address, _kind, _modelCtrl.text);
 
   @override
   void initState() {
     super.initState();
     final ai = widget.controller.activeAiProfile;
     _kind = ai.kind;
-    _selectedPreset = _detectPreset(ai.baseUrl, ai.kind);
-    _nameCtrl = TextEditingController(text: ai.name);
+    _address = ai.baseUrl;
+    _reasoning = ai.reasoning;
+    _context = ContextChoice.fromProfile(ai);
     _baseCtrl = TextEditingController(text: ai.baseUrl);
     _keyCtrl = TextEditingController(text: ai.apiKey);
     _modelCtrl = TextEditingController(text: ai.chatModel);
-  }
-
-  String _detectPreset(String url, String kind) {
-    if (url.contains('deepseek')) return 'deepseek';
-    if (url.contains('openai')) return 'openai';
-    if (kind == 'anthropic' || url.contains('anthropic')) return 'claude';
-    if (kind == 'gemini' || url.contains('googleapis')) return 'gemini';
-    if (url.contains('127.0.0.1') || url.contains('localhost')) return 'ollama';
-    return 'deepseek';
+    if (!_efforts.contains(_reasoning)) _reasoning = AiReasoning.auto;
+    _baseCtrl.addListener(() {
+      final next = _baseCtrl.text.trim();
+      if (_address == next) return;
+      _address = next;
+      _context = _context.withModel(0);
+      _keyCtrl.clear();
+      setState(() => _reasoning = AiReasoning.auto);
+    });
+    var previousModel = ai.chatModel;
+    _modelCtrl.addListener(
+      () => setState(() {
+        if (previousModel != _modelCtrl.text.trim()) {
+          previousModel = _modelCtrl.text.trim();
+          _context = _context.withModel(0);
+        }
+        if (!_efforts.contains(_reasoning)) _reasoning = AiReasoning.auto;
+      }),
+    );
   }
 
   @override
   void dispose() {
-    _nameCtrl.dispose();
     _baseCtrl.dispose();
     _keyCtrl.dispose();
     _modelCtrl.dispose();
     super.dispose();
   }
 
-  void _applyPreset(String id) {
-    HapticFeedback.selectionClick();
-    setState(() {
-      _selectedPreset = id;
-      switch (id) {
-        case 'deepseek':
-          _kind = 'open_ai_compatible';
-          _nameCtrl.text = 'DeepSeek';
-          _baseCtrl.text = 'https://api.deepseek.com/v1';
-          _modelCtrl.text = 'deepseek-chat';
-          break;
-        case 'openai':
-          _kind = 'open_ai_compatible';
-          _nameCtrl.text = 'OpenAI';
-          _baseCtrl.text = 'https://api.openai.com/v1';
-          _modelCtrl.text = 'gpt-4o-mini';
-          break;
-        case 'claude':
-          _kind = 'anthropic';
-          _nameCtrl.text = 'Claude';
-          _baseCtrl.text = 'https://api.anthropic.com';
-          _modelCtrl.text = 'claude-3-5-sonnet-latest';
-          break;
-        case 'gemini':
-          _kind = 'gemini';
-          _nameCtrl.text = 'Gemini';
-          _baseCtrl.text = 'https://generativelanguage.googleapis.com';
-          _modelCtrl.text = 'gemini-2.5-flash';
-          break;
-        case 'ollama':
-          _kind = 'open_ai_compatible';
-          _nameCtrl.text = '本地 Ollama';
-          _baseCtrl.text = 'http://127.0.0.1:11434/v1';
-          _modelCtrl.text = 'qwen2.5:7b';
-          break;
+  AiProfileModel? _profile({bool fetching = false}) {
+    final url = Uri.tryParse(_address);
+    final local = const {'localhost', '127.0.0.1', '::1'}.contains(url?.host);
+    if (url == null ||
+        url.host.isEmpty ||
+        url.userInfo.isNotEmpty ||
+        url.hasQuery ||
+        url.hasFragment ||
+        (url.scheme != 'https' && !(url.scheme == 'http' && local))) {
+      showSmartisanToast(context, '请使用 HTTPS 地址或本机服务地址');
+      return null;
+    }
+    if (fetching && !local && _keyCtrl.text.trim().isEmpty) {
+      showSmartisanToast(context, '请先填写 API Key');
+      return null;
+    }
+    if (!fetching && _modelCtrl.text.trim().isEmpty) {
+      showSmartisanToast(context, '请填写模型名称或拉取模型');
+      return null;
+    }
+    final current = widget.controller.activeAiProfile;
+    return AiProfileModel(
+      id: current.id,
+      name: _name,
+      kind: _kind,
+      baseUrl: url.toString(),
+      apiKey: _keyCtrl.text.trim(),
+      chatModel: _modelCtrl.text.trim(),
+      embeddingModel: current.embeddingModel,
+      temperature: current.temperature,
+      maxTokens: current.maxTokens,
+      reasoning: _reasoning,
+      contextRounds: _context.rounds,
+      contextTokens: _context.tokens,
+      modelWindow: _context.limit,
+      autoCompress: _context.compress,
+    );
+  }
+
+  Future<void> _save() async {
+    final prof = _profile();
+    if (prof == null || _busy) return;
+    FocusScope.of(context).unfocus();
+    final c = widget.controller;
+    setState(() => _saving = true);
+    try {
+      await c.saveAiProfiles([prof, ...c.aiProfiles.where((p) => p.id != prof.id)], prof.id);
+      if (mounted) showSmartisanToast(context, c.hasAiConfigured ? '配置已保存' : '密钥已清空，AI 已停用');
+    } catch (_) {
+      if (mounted) showSmartisanToast(context, '保存失败，请检查系统凭据存储权限');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _fetch() async {
+    final prof = _profile(fetching: true);
+    if (prof == null || _busy) return;
+    FocusScope.of(context).unfocus();
+    setState(() => _fetching = true);
+    try {
+      final models = await widget.controller.core.listAiModels(prof);
+      if (!mounted) return;
+      if (models.isEmpty) {
+        showSmartisanToast(context, '没有模型可选，请手动填写');
+        return;
       }
-    });
+      final isDark = widget.controller.paletteFor(context).isDark;
+      final model = await showAiModelPicker(
+        context,
+        isDark: isDark,
+        models: models.keys.toList(),
+        currentModel: prof.chatModel,
+      );
+      if (mounted && model != null) {
+        _modelCtrl.text = model;
+        setState(() => _context = _context.withModel(models[model] ?? 0, reset: false));
+      }
+    } on StateError catch (e) {
+      if (mounted) showSmartisanToast(context, e.message);
+    } catch (_) {
+      if (mounted) showSmartisanToast(context, '模型列表读取失败，请检查接口或手动填写');
+    } finally {
+      if (mounted) setState(() => _fetching = false);
+    }
   }
 
   @override
@@ -1155,12 +1680,22 @@ class _AiConfigPageState extends State<_AiConfigPage> {
       valueListenable: c.themeRevision,
       builder: (ctx, _, __) {
         final p = c.paletteFor(ctx);
-        final isDark = p.isDark;
-
+        final dark = p.isDark;
+        Widget caption(String label) => Padding(
+          padding: const EdgeInsets.fromLTRB(6, 12, 6, 10),
+          child: Text(
+            context.tr(label),
+            style: TextStyle(
+              fontSize: 13,
+              height: 1.45,
+              color: dark ? const Color(0xFFAAAAAA) : const Color(0xFF666666),
+            ),
+          ),
+        );
         return Scaffold(
           backgroundColor: p.settingsBg,
           body: _SmartisanSettingsBackdrop(
-            isDark: isDark,
+            isDark: dark,
             fallbackColor: p.settingsBg,
             child: Column(
               children: [
@@ -1170,80 +1705,95 @@ class _AiConfigPageState extends State<_AiConfigPage> {
                   onBack: () => Navigator.of(ctx).maybePop(),
                 ),
                 Expanded(
-                  child: ListView(
-                    padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.only(left: 6, bottom: 10),
-                        child: Text(
-                          '服务商预设',
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w600,
-                            color: isDark ? p.timeText : const Color(0xFF767A82),
-                          ),
+                  child: AbsorbPointer(
+                    absorbing: _busy,
+                    child: ListView(
+                      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                      padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
+                      children: [
+                        caption('服务商预设'),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final item in _presets)
+                              SmartisanOptionPill(
+                                label: item.$1,
+                                selected: _name == item.$1,
+                                isDark: dark,
+                                onTap: () {
+                                  HapticFeedback.selectionClick();
+                                  setState(() {
+                                    _kind = item.$4;
+                                    _baseCtrl.text = item.$2;
+                                    _modelCtrl.text = item.$3;
+                                  });
+                                },
+                              ),
+                          ],
                         ),
-                      ),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          for (final item in _presets)
-                            _SmartisanOptionPill(
-                              label: item.$2,
-                              selected: _selectedPreset == item.$1,
-                              isDark: isDark,
-                              onTap: () => _applyPreset(item.$1),
+                        const SizedBox(height: 16),
+                        SmartisanSettingsGroup(
+                          isDark: dark,
+                          children: [
+                            _SettingsInputRow(
+                              palette: p,
+                              label: 'Base URL',
+                              controller: _baseCtrl,
+                              hintText: 'https://…/v1',
                             ),
-                        ],
-                      ),
-                      const SizedBox(height: 16),
-                      _SmartisanSettingsGroup(
-                        isDark: isDark,
-                        children: [
-                          _SettingsInputRow(
-                            palette: p,
-                            label: 'Base URL',
-                            controller: _baseCtrl,
-                            hintText: 'https://api.deepseek.com/v1',
-                          ),
-                          _SettingsInputRow(
-                            palette: p,
-                            label: 'API Key',
-                            controller: _keyCtrl,
-                            obscureText: true,
-                            hintText: '填入您的专属 API Key',
-                          ),
-                          _SettingsInputRow(
-                            palette: p,
-                            label: '模型',
-                            controller: _modelCtrl,
-                            hintText: 'deepseek-chat',
-                            showDivider: false,
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 18),
-                      SmartisanLongButton(
-                        label: '保存配置',
-                        isDark: isDark,
-                        onTap: () async {
-                          final prof = AiProfileModel(
-                            id: 'default',
-                            name: _nameCtrl.text.trim().isEmpty ? '自定义' : _nameCtrl.text.trim(),
-                            kind: _kind,
-                            baseUrl: _baseCtrl.text.trim(),
-                            apiKey: _keyCtrl.text.trim(),
-                            chatModel: _modelCtrl.text.trim(),
-                            embeddingModel: '',
-                            temperature: 0.7,
-                            maxTokens: 2048,
-                          );
-                          await c.saveAiProfiles([prof], prof.id);
-                          if (ctx.mounted) showSmartisanToast(ctx, '已保存 AI 接口配置');
-                        },
-                      ),
-                    ],
+                            _SettingsInputRow(
+                              palette: p,
+                              label: 'API Key',
+                              controller: _keyCtrl,
+                              obscureText: true,
+                              hintText: context.tr('填写自己的密钥'),
+                            ),
+                            _SettingsInputRow(
+                              palette: p,
+                              label: '模型',
+                              controller: _modelCtrl,
+                              hintText: context.tr('输入模型 ID 或下方选择'),
+                            ),
+                            SettingsNavRow(
+                              palette: p,
+                              title: _fetching ? '正在拉取模型…' : '拉取模型',
+                              onTap: _fetch,
+                              showDivider: false,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 14),
+                        ReasoningOptions(
+                          palette: p,
+                          efforts: _efforts,
+                          selected: _reasoning,
+                          onChanged: (e) => setState(() => _reasoning = e),
+                        ),
+                        caption('自动使用模型默认值。其他档位仅适用于支持推理的模型，可能增加等待时间和费用。'),
+                        ContextSettings(
+                          palette: p,
+                          value: _context,
+                          onChanged: (choice) => setState(() => _context = choice),
+                        ),
+                        caption('自动压缩会额外调用模型总结早期对话，可能产生费用。'),
+                        caption(
+                          '列表对话仅引用你勾选的便签。编辑器优先使用选中文字，未选中时使用当前正文。私密便签不参与，拉取模型不会发送正文。更改地址会清空密钥，本机服务可留空。',
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+                    child: SmartisanLongButton(
+                      label: _saving ? '正在保存…' : '保存配置',
+                      isDark: dark,
+                      enabled: !_busy,
+                      onTap: _save,
+                    ),
                   ),
                 ),
               ],
@@ -1251,52 +1801,6 @@ class _AiConfigPageState extends State<_AiConfigPage> {
           ),
         );
       },
-    );
-  }
-}
-
-class _SmartisanOptionPill extends StatelessWidget {
-  const _SmartisanOptionPill({
-    required this.label,
-    required this.selected,
-    required this.isDark,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final bool isDark;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final bg = selected
-        ? const Color(0xFF4E7FE8)
-        : (isDark ? const Color(0xFF222022) : Colors.white);
-    final fg = selected
-        ? Colors.white
-        : (isDark ? const Color(0xFFCFCFCF) : const Color(0xFF454A5C));
-    final border = selected
-        ? const Color(0xFF3E6ED2)
-        : (isDark ? const Color(0xFF343234) : const Color(0xFFDADADA));
-
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: Container(
-        height: 34,
-        padding: const EdgeInsets.symmetric(horizontal: 13),
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: BorderRadius.circular(7),
-          border: Border.all(color: border, width: 0.7),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(fontSize: 13, color: fg, fontWeight: FontWeight.w500),
-        ),
-      ),
     );
   }
 }
@@ -1333,7 +1837,7 @@ class _SettingsInputRow extends StatelessWidget {
                 SizedBox(
                   width: 78,
                   child: Text(
-                    label,
+                    context.tr(label),
                     style: TextStyle(
                       fontSize: 15,
                       color: isDark ? const Color(0xFFDCDCDC) : const Color(0xFF333333),
@@ -1344,6 +1848,8 @@ class _SettingsInputRow extends StatelessWidget {
                   child: TextField(
                     controller: controller,
                     obscureText: obscureText,
+                    autocorrect: false,
+                    enableSuggestions: !obscureText,
                     style: TextStyle(
                       fontSize: 14.5,
                       color: isDark ? const Color(0xFFE0E0E0) : const Color(0xFF333333),
@@ -1352,7 +1858,7 @@ class _SettingsInputRow extends StatelessWidget {
                       border: InputBorder.none,
                       isDense: true,
                       contentPadding: EdgeInsets.zero,
-                      hintText: hintText,
+                      hintText: context.tr(hintText),
                       hintStyle: TextStyle(
                         fontSize: 14,
                         color: isDark ? const Color(0xFF646464) : const Color(0xFFB4B4B4),
@@ -1388,120 +1894,7 @@ class _SmartisanSettingsBackdrop extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (isDark) {
-      return ColoredBox(color: fallbackColor, child: child);
-    }
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: fallbackColor,
-        image: DecorationImage(
-          image: AssetImage(SmartisanAssets.path('settings_bg', isDark: false)),
-          repeat: ImageRepeat.repeat,
-          filterQuality: FilterQuality.low,
-        ),
-      ),
-      child: child,
-    );
-  }
-}
-
-class _SmartisanSettingsGroup extends StatelessWidget {
-  const _SmartisanSettingsGroup({
-    required this.isDark,
-    required this.children,
-  });
-
-  final bool isDark;
-  final List<Widget> children;
-
-  @override
-  Widget build(BuildContext context) {
-    final count = children.length;
-    if (count == 0) return const SizedBox.shrink();
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (var i = 0; i < count; i++)
-          Container(
-            width: double.infinity,
-            decoration: BoxDecoration(
-              image: SmartisanAssets.ninePatchDecoration(
-                count == 1
-                    ? 'group_single'
-                    : (i == 0
-                        ? 'group_top'
-                        : (i == count - 1 ? 'group_bottom' : 'group_mid')),
-                isDark: isDark,
-                scale: 3.0,
-              ),
-            ),
-            child: children[i],
-          ),
-      ],
-    );
-  }
-}
-
-class _SettingsNavRow extends StatelessWidget {
-  const _SettingsNavRow({
-    required this.palette,
-    required this.title,
-    required this.onTap,
-    this.showDivider = true,
-  });
-
-  final SmartisanPalette palette;
-  final String title;
-  final VoidCallback onTap;
-  final bool showDivider;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        InkWell(
-          onTap: onTap,
-          child: SizedBox(
-            height: 54,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(18, 0, 12, 0),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: SmartisanMetrics.settingItemTextSize,
-                        color: palette.isDark ? const Color(0xFFDCDCDC) : const Color(0xFF333333),
-                      ),
-                    ),
-                  ),
-                  Image(
-                    image: SmartisanAssets.imageProvider(
-                      'setting_item_arrow',
-                      isDark: false,
-                      scale: 3.0,
-                    ),
-                    width: 28,
-                    height: 36,
-                    color: palette.isDark ? const Color(0xFF7A7A7A) : null,
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-        if (showDivider)
-          Container(
-            height: 0.6,
-            margin: const EdgeInsets.only(left: 16),
-            color: palette.isDark ? const Color(0xFF2D2B2D) : const Color(0xFFEAEAEA),
-          ),
-      ],
-    );
+    return ColoredBox(color: fallbackColor, child: child);
   }
 }
 
@@ -1530,7 +1923,7 @@ class _SettingsCheckRow extends StatelessWidget {
         InkWell(
           onTap: onTap,
           child: SizedBox(
-            height: 54,
+            height: 60,
             child: Padding(
               padding: const EdgeInsets.fromLTRB(18, 0, 16, 0),
               child: Row(
@@ -1549,12 +1942,12 @@ class _SettingsCheckRow extends StatelessWidget {
                   ],
                   Expanded(
                     child: Text(
-                      title,
+                      context.tr(title),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: SmartisanMetrics.settingItemTextSize,
-                        color: palette.isDark ? const Color(0xFFDCDCDC) : const Color(0xFF333333),
+                        color: palette.isDark ? palette.listTitle : const Color(0xCC000000),
                       ),
                     ),
                   ),

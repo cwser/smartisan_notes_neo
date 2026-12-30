@@ -1,15 +1,20 @@
+import '../l10n/strings.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../theme/smartisan_assets.dart';
 import '../theme/smartisan_theme.dart';
+import 'smartisan_dialogs.dart';
 
 class SmartisanWoodBackground extends StatelessWidget {
   const SmartisanWoodBackground({
     super.key,
     required this.isDark,
     required this.child,
+    this.showBarShadow = true,
   });
+
+  final bool showBarShadow;
 
   final bool isDark;
   final Widget child;
@@ -19,20 +24,43 @@ class SmartisanWoodBackground extends StatelessWidget {
     return Stack(
       fit: StackFit.expand,
       children: [
-        RepaintBoundary(
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: isDark ? const Color(0xFF121112) : const Color(0xFFF3E2C1),
-              image: DecorationImage(
-                image: AssetImage(SmartisanAssets.path('note_bg', isDark: isDark)),
-                fit: BoxFit.cover,
-                repeat: ImageRepeat.repeatY,
-                filterQuality: FilterQuality.low,
+        // The keyboard resizes the viewport, not the wood grain underneath it.
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          height: MediaQuery.sizeOf(context).height,
+          child: RepaintBoundary(
+            child: DecoratedBox(
+              key: const ValueKey('wood_grain'),
+              decoration: BoxDecoration(
+                color: isDark ? const Color(0xFF121112) : const Color(0xFFF3E2C1),
+                image: DecorationImage(
+                  image: AssetImage(SmartisanAssets.path('note_bg', isDark: isDark)),
+                  fit: BoxFit.cover,
+                  filterQuality: FilterQuality.low,
+                ),
               ),
             ),
           ),
         ),
         child,
+        Positioned(
+          top: MediaQuery.paddingOf(context).top + SmartisanMetrics.titleBarHeight,
+          left: 0,
+          right: 0,
+          height: 62,
+          child: IgnorePointer(
+            child: AnimatedOpacity(
+              opacity: showBarShadow ? 1 : 0,
+              duration: const Duration(milliseconds: 100),
+              child: Image(
+                image: SmartisanAssets.imageProvider('pd_titlebar_shadow', isDark: isDark),
+                fit: BoxFit.fill,
+              ),
+            ),
+          ),
+        ),
       ],
     );
   }
@@ -48,6 +76,9 @@ class SmartisanTitleBar extends StatelessWidget {
     this.onTitleTap,
     this.showDropdownArrow = false,
     this.dropdownExpanded = false,
+    this.detailProgress,
+    this.detailLeading,
+    this.detailTrailing,
   });
 
   final SmartisanPalette palette;
@@ -57,6 +88,9 @@ class SmartisanTitleBar extends StatelessWidget {
   final VoidCallback? onTitleTap;
   final bool showDropdownArrow;
   final bool dropdownExpanded;
+  final Animation<double>? detailProgress;
+  final Widget? detailLeading;
+  final Widget? detailTrailing;
 
   @override
   Widget build(BuildContext context) {
@@ -78,107 +112,84 @@ class SmartisanTitleBar extends StatelessWidget {
               decoration: BoxDecoration(
                 color: palette.titleBarColor,
                 image: DecorationImage(
-                  image: AssetImage(SmartisanAssets.path('status_bar_bg', isDark: isDark)),
-                  fit: BoxFit.cover,
-                  repeat: ImageRepeat.repeatX,
+                  image: SmartisanAssets.imageProvider('status_bar_bg', isDark: isDark),
+                  fit: BoxFit.fill,
+                  // With no status bar, leave one stretchable point above the 43pt toolbar.
+                  centerSlice: topInset <= 1
+                      ? const Rect.fromLTRB(1, 0, 374, 45)
+                      : const Rect.fromLTRB(1, 1, 374, 44),
                   filterQuality: FilterQuality.low,
-                ),
-                border: Border(
-                  bottom: BorderSide(
-                    color: isDark ? const Color(0xFF0E0D0E) : const Color(0xFF4F3E33),
-                    width: 0.9,
-                  ),
                 ),
               ),
               child: SizedBox(
                 height: SmartisanMetrics.titleBarHeight,
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                  child: Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      if (leading != null)
-                        Align(alignment: Alignment.centerLeft, child: leading!),
-                      if (trailing != null)
-                        Align(alignment: Alignment.centerRight, child: trailing!),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 92),
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: onTitleTap == null
-                              ? null
-                              : () {
-                                  HapticFeedback.selectionClick();
-                                  onTitleTap!();
-                                },
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Flexible(
-                                child: Text(
-                                  title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: palette.titleBarText,
-                                    fontSize: 19.5,
-                                    fontWeight: FontWeight.w600,
-                                    letterSpacing: 0.3,
-                                    shadows: [
-                                      Shadow(
-                                        color: palette.titleBarShadow.withValues(alpha: 0.72),
-                                        offset: const Offset(0, -0.8),
-                                        blurRadius: 0.6,
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: _barContents(
+                    Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        if (leading != null)
+                          Align(alignment: Alignment.centerLeft, child: leading!),
+                        if (trailing != null)
+                          Align(alignment: Alignment.centerRight, child: trailing!),
+                        if (title.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 100),
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: onTitleTap == null
+                                  ? null
+                                  : () {
+                                      HapticFeedback.selectionClick();
+                                      onTitleTap!();
+                                    },
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: palette.titleBarText,
+                                        fontSize: 19,
+                                        fontWeight: FontWeight.w600,
+                                        shadows: [
+                                          Shadow(
+                                            color: palette.titleBarShadow.withValues(alpha: 0.85),
+                                            offset: const Offset(0, -0.6),
+                                            blurRadius: 0.6,
+                                          ),
+                                        ],
                                       ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                              if (showDropdownArrow) ...[
-                                const SizedBox(width: 2),
-                                AnimatedRotation(
-                                  turns: dropdownExpanded ? 0.5 : 0.0,
-                                  duration: SmartisanMotion.navTransit,
-                                  curve: SmartisanMotion.decelerateExpo,
-                                  child: Image(
-                                    image: SmartisanAssets.imageProvider(
-                                      'folder_arrow',
-                                      isDark: isDark,
-                                      scale: 3.0,
                                     ),
-                                    width: 22,
-                                    height: 22,
-                                    color: isDark
-                                        ? const Color(0xFF9C9C9C)
-                                        : const Color(0xFF3E2D22),
                                   ),
-                                ),
-                              ],
-                            ],
+                                  if (showDropdownArrow) ...[
+                                    const SizedBox(width: 7),
+                                    AnimatedRotation(
+                                      turns: dropdownExpanded ? 0.5 : 0.0,
+                                      duration: SmartisanMotion.navTransit,
+                                      curve: SmartisanMotion.decelerateExpo,
+                                      child: Image(
+                                        image: SmartisanAssets.imageProvider(
+                                          dropdownExpanded
+                                              ? 'folder_title_arrow_press'
+                                              : 'folder_arrow',
+                                          isDark: isDark,
+                                          scale: 3.0,
+                                        ),
+                                        width: 8,
+                                        height: 6,
+                                        gaplessPlayback: true,
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
                           ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: -10,
-              height: 10,
-              child: IgnorePointer(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      stops: const [0.0, 0.45, 1.0],
-                      colors: [
-                        Colors.black.withValues(alpha: isDark ? 0.46 : 0.24),
-                        Colors.black.withValues(alpha: isDark ? 0.16 : 0.08),
-                        Colors.transparent,
                       ],
                     ),
                   ),
@@ -190,21 +201,61 @@ class SmartisanTitleBar extends StatelessWidget {
       ),
     );
   }
+
+  Widget _barContents(Widget listControls) {
+    final animation = detailProgress;
+    if (animation == null) return listControls;
+    final listLayer = RepaintBoundary(child: listControls);
+    final detailControls = Stack(
+      children: [
+        if (detailLeading != null) Align(alignment: Alignment.centerLeft, child: detailLeading),
+        if (detailTrailing != null) Align(alignment: Alignment.centerRight, child: detailTrailing),
+      ],
+    );
+    final detailLayer = RepaintBoundary(child: detailControls);
+    return AnimatedBuilder(
+      animation: animation,
+      builder: (_, _) {
+        final t = animation.value;
+        // Keep the textured bar fixed. The old and new controls follow the
+        // same interactive transition as the pages, including a cancelled pop.
+        Widget controls(Widget child, double opacity, double dx) => Offstage(
+          offstage: opacity <= 0,
+          child: IgnorePointer(
+            ignoring: opacity < 1,
+            child: Opacity(
+              opacity: opacity.clamp(0, 1),
+              child: Transform.translate(offset: Offset(dx, 0), child: child),
+            ),
+          ),
+        );
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            controls(listLayer, 1 - 1.5 * t, -60 * t),
+            controls(detailLayer, 1 - 1.5 * (1 - t), 60 * (1 - t)),
+          ],
+        );
+      },
+    );
+  }
 }
 
 class SmartisanTitleBarIconButton extends StatefulWidget {
   const SmartisanTitleBarIconButton({
     super.key,
     required this.isDark,
-    required this.assetKey,
+    this.assetKey,
+    this.icon,
     required this.onTap,
     this.tooltip,
     this.enabled = true,
     this.iconSize = 36,
-  });
+  }) : assert((assetKey == null) != (icon == null));
 
   final bool isDark;
-  final String assetKey;
+  final Widget? icon;
+  final String? assetKey;
   final VoidCallback onTap;
   final String? tooltip;
   final bool enabled;
@@ -232,21 +283,28 @@ class _SmartisanTitleBarIconButtonState extends State<SmartisanTitleBarIconButto
           : null,
       child: SizedBox(
         width: 44,
-        height: 48,
+        height: 44,
         child: Center(
-          child: Opacity(
-            opacity: !widget.enabled ? 0.35 : (_pressed ? 0.58 : 1.0),
-            child: Image(
-              image: SmartisanAssets.imageProvider(widget.assetKey, isDark: widget.isDark, scale: 3.0),
-              width: widget.iconSize,
-              height: widget.iconSize,
-              fit: BoxFit.contain,
-            ),
+          child: AnimatedOpacity(
+            duration: Duration(milliseconds: _pressed ? 0 : 130),
+            opacity: !widget.enabled ? 0.35 : (_pressed ? 0.48 : 1.0),
+            child:
+                widget.icon ??
+                Image(
+                  image: SmartisanAssets.imageProvider(
+                    widget.assetKey!,
+                    isDark: widget.isDark,
+                    scale: 3.0,
+                  ),
+                  width: widget.iconSize,
+                  height: widget.iconSize,
+                  fit: BoxFit.contain,
+                ),
           ),
         ),
       ),
     );
-    return widget.tooltip != null ? Tooltip(message: widget.tooltip!, child: btn) : btn;
+    return widget.tooltip != null ? Tooltip(message: context.tr(widget.tooltip!), child: btn) : btn;
   }
 }
 
@@ -275,8 +333,8 @@ class _SmartisanUndoRedoButtonState extends State<SmartisanUndoRedoButton> {
 
   @override
   Widget build(BuildContext context) {
-    final color = (widget.isDark ? const Color(0xFFCFCFCF) : Colors.white)
-        .withValues(alpha: widget.enabled ? 0.96 : 0.34);
+    final key =
+        'edit_navigation_bar_${widget.isRedo ? "redo" : "undo"}${widget.enabled ? "" : "_disable"}';
     final btn = GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTapDown: widget.enabled ? (_) => setState(() => _pressed = true) : null,
@@ -290,70 +348,21 @@ class _SmartisanUndoRedoButtonState extends State<SmartisanUndoRedoButton> {
           : null,
       child: SizedBox(
         width: 44,
-        height: 48,
+        height: 44,
         child: Center(
           child: Opacity(
             opacity: _pressed ? 0.58 : 1.0,
-            child: CustomPaint(
-              size: const Size(36, 36),
-              painter: _SmartisanUndoRedoPainter(color: color, isRedo: widget.isRedo),
+            child: Image(
+              image: SmartisanAssets.imageProvider(key, isDark: widget.isDark),
+              width: 36,
+              height: 36,
+              gaplessPlayback: true,
             ),
           ),
         ),
       ),
     );
-    return widget.tooltip != null ? Tooltip(message: widget.tooltip!, child: btn) : btn;
-  }
-}
-
-class _SmartisanUndoRedoPainter extends CustomPainter {
-  const _SmartisanUndoRedoPainter({required this.color, required this.isRedo});
-
-  final Color color;
-  final bool isRedo;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = color
-      ..style = PaintingStyle.fill
-      ..isAntiAlias = true;
-
-    canvas.save();
-    canvas.scale(size.width / 36.0, size.height / 36.0);
-    if (isRedo) {
-      canvas.translate(36.0, 0);
-      canvas.scale(-1.0, 1.0);
-    }
-
-    final path = Path()
-      ..moveTo(15.572, 11.233)
-      ..cubicTo(15.572, 10.849, 15.132, 10.633, 14.828, 10.867)
-      ..lineTo(10.798, 13.967)
-      ..cubicTo(10.558, 14.152, 10.558, 14.514, 10.798, 14.699)
-      ..lineTo(14.828, 17.799)
-      ..cubicTo(15.132, 18.033, 15.572, 17.817, 15.572, 17.433)
-      ..lineTo(15.572, 15.226)
-      ..lineTo(19.5, 15.226)
-      ..cubicTo(21.712, 15.226, 23.505, 17.019, 23.505, 19.231)
-      ..cubicTo(23.505, 21.443, 21.712, 23.236, 19.5, 23.236)
-      ..lineTo(14.498, 23.236)
-      ..cubicTo(14.361, 23.236, 14.25, 23.347, 14.25, 23.483)
-      ..lineTo(14.25, 24.983)
-      ..cubicTo(14.25, 25.12, 14.361, 25.231, 14.498, 25.231)
-      ..lineTo(19.5, 25.231)
-      ..cubicTo(22.814, 25.231, 25.5, 22.545, 25.5, 19.231)
-      ..cubicTo(25.5, 15.917, 22.814, 13.231, 19.5, 13.231)
-      ..lineTo(15.572, 13.231)
-      ..close();
-
-    canvas.drawPath(path, paint);
-    canvas.restore();
-  }
-
-  @override
-  bool shouldRepaint(covariant _SmartisanUndoRedoPainter oldDelegate) {
-    return oldDelegate.color != color || oldDelegate.isRedo != isRedo;
+    return widget.tooltip != null ? Tooltip(message: context.tr(widget.tooltip!), child: btn) : btn;
   }
 }
 
@@ -377,14 +386,12 @@ class _SmartisanTrashAnimButtonState extends State<SmartisanTrashAnimButton>
     with SingleTickerProviderStateMixin {
   late final AnimationController _ctrl;
   bool _playing = false;
+  bool _confirming = false;
 
   @override
   void initState() {
     super.initState();
-    _ctrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 360),
-    );
+    _ctrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 660));
   }
 
   @override
@@ -394,15 +401,25 @@ class _SmartisanTrashAnimButtonState extends State<SmartisanTrashAnimButton>
   }
 
   Future<void> _trigger() async {
-    if (_playing) return;
+    if (_playing || _confirming) return;
+    _confirming = true;
+    try {
+      final confirmed = await confirmNoteDeletion(context, isDark: widget.isDark);
+      if (!mounted || !confirmed) return;
+    } finally {
+      _confirming = false;
+    }
     HapticFeedback.mediumImpact();
     setState(() => _playing = true);
     widget.onDeleteStart?.call();
-    await _ctrl.forward(from: 0);
-    await widget.onDeleteConfirmed();
-    if (mounted) {
-      _ctrl.reset();
-      setState(() => _playing = false);
+    try {
+      await _ctrl.forward(from: 0);
+      if (mounted) await widget.onDeleteConfirmed();
+    } finally {
+      if (mounted) {
+        _ctrl.reset();
+        setState(() => _playing = false);
+      }
     }
   }
 
@@ -410,27 +427,32 @@ class _SmartisanTrashAnimButtonState extends State<SmartisanTrashAnimButton>
   Widget build(BuildContext context) {
     final frames = SmartisanAssets.trashAnimFrames;
     return Tooltip(
-      message: '删除便签',
+      message: context.tr('删除便签'),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: _trigger,
         child: SizedBox(
           width: 44,
-          height: 48,
+          height: 44,
           child: Center(
             child: _playing && frames.isNotEmpty
                 ? AnimatedBuilder(
                     animation: _ctrl,
                     builder: (ctx, _) {
-                      final idx = (_ctrl.value * (frames.length - 1))
-                          .round()
-                          .clamp(0, frames.length - 1);
-                      return Image.asset(
-                        frames[idx],
-                        width: 36,
-                        height: 36,
-                        gaplessPlayback: true,
-                        fit: BoxFit.contain,
+                      final frameTime = 1 + Curves.easeInOut.transform(_ctrl.value) * 30;
+                      final idx = SmartisanAssets.trashFrameNumbers.lastIndexWhere(
+                        (number) => number <= frameTime,
+                      );
+                      return OverflowBox(
+                        minWidth: 48,
+                        maxWidth: 48,
+                        minHeight: 110 / 3,
+                        maxHeight: 110 / 3,
+                        child: Image(
+                          image: frames[idx],
+                          gaplessPlayback: true,
+                          fit: BoxFit.contain,
+                        ),
                       );
                     },
                   )
@@ -486,9 +508,14 @@ class _SmartisanSettingsTitleBarState extends State<SmartisanSettingsTitleBar> {
         children: [
           Container(
             padding: EdgeInsets.only(top: topInset),
-            color: isDark ? const Color(0xFF1C1A1C) : Colors.white,
+            decoration: BoxDecoration(
+              image: DecorationImage(
+                image: SmartisanAssets.imageProvider('title_bar', isDark: isDark),
+                fit: BoxFit.fill,
+              ),
+            ),
             child: SizedBox(
-              height: 51,
+              height: 44,
               child: Stack(
                 alignment: Alignment.center,
                 children: [
@@ -498,14 +525,16 @@ class _SmartisanSettingsTitleBarState extends State<SmartisanSettingsTitleBar> {
                       child: Padding(
                         padding: const EdgeInsets.only(left: 6),
                         child: Tooltip(
-                          message: '返回',
+                          message: context.tr('返回'),
                           child: GestureDetector(
                             behavior: HitTestBehavior.opaque,
                             onTapDown: (_) => setState(() => _backPressed = true),
                             onTapCancel: () => setState(() => _backPressed = false),
                             onTapUp: (_) {
                               setState(() => _backPressed = false);
-                              if (ModalRoute.of(context)?.isCurrent != true) return;
+                              if (ModalRoute.of(context)?.isCurrent != true) {
+                                return;
+                              }
                               HapticFeedback.lightImpact();
                               widget.onBack!();
                             },
@@ -513,7 +542,7 @@ class _SmartisanSettingsTitleBarState extends State<SmartisanSettingsTitleBar> {
                               opacity: _backPressed ? 0.55 : 1.0,
                               child: SizedBox(
                                 width: 44,
-                                height: 48,
+                                height: 44,
                                 child: Center(
                                   child: Image(
                                     image: SmartisanAssets.imageProvider(
@@ -534,7 +563,7 @@ class _SmartisanSettingsTitleBarState extends State<SmartisanSettingsTitleBar> {
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 64),
                     child: Text(
-                      widget.title,
+                      context.tr(widget.title),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -555,7 +584,7 @@ class _SmartisanSettingsTitleBarState extends State<SmartisanSettingsTitleBar> {
           else
             SizedBox(
               width: double.infinity,
-              height: 4,
+              height: 8,
               child: Image(
                 image: AssetImage(SmartisanAssets.path('setting_titlebar_shadow', isDark: false)),
                 fit: BoxFit.fill,

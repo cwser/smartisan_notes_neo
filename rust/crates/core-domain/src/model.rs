@@ -144,8 +144,20 @@ impl Note {
     }
 
     pub fn refresh_derived_fields(&mut self) {
-        if self.is_locked && self.encrypted_payload.is_some() && self.content.is_empty() {
-            // Keep locked placeholder metadata intact
+        if self.is_locked {
+            self.title = "私密便签".into();
+            self.excerpt = "正文已加密".into();
+            self.tags.clear();
+            self.wiki_links.clear();
+            self.attachment_hashes.clear();
+            self.has_images = false;
+            self.word_count = 0;
+            self.char_count = 0;
+            self.checklist_done = 0;
+            self.checklist_total = 0;
+            if let Some(payload) = &self.encrypted_payload {
+                self.content_hash = sha256_hex(payload.as_bytes());
+            }
             return;
         }
         let meta = crate::markdown::extract_markdown_meta(&self.content);

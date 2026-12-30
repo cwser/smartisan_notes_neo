@@ -9,6 +9,7 @@ pub fn run_migrations(conn: &Connection) -> Result<()> {
         PRAGMA journal_mode = WAL;
         PRAGMA synchronous = NORMAL;
         PRAGMA foreign_keys = ON;
+        PRAGMA secure_delete = ON;
         PRAGMA temp_store = MEMORY;
         PRAGMA cache_size = -16000;
 
@@ -100,6 +101,11 @@ pub fn run_migrations(conn: &Connection) -> Result<()> {
             height INTEGER,
             size_bytes INTEGER NOT NULL,
             created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS locked_history (
+            note_id TEXT PRIMARY KEY REFERENCES notes(id) ON DELETE CASCADE,
+            payload TEXT NOT NULL
         );
 
         CREATE TABLE IF NOT EXISTS embeddings (

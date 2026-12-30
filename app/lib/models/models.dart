@@ -22,15 +22,15 @@ class FolderModel {
   final DateTime updatedAt;
 
   factory FolderModel.fromJson(Map<String, dynamic> j) => FolderModel(
-        id: j['id'] as String,
-        name: j['name'] as String,
-        icon: (j['icon'] as String?) ?? 'folder',
-        kind: (j['kind'] as String?) ?? 'user',
-        sortOrder: (j['sort_order'] as num?)?.toInt() ?? 0,
-        noteCount: (j['note_count'] as num?)?.toInt() ?? 0,
-        createdAt: DateTime.tryParse(j['created_at'] as String? ?? '') ?? DateTime.now(),
-        updatedAt: DateTime.tryParse(j['updated_at'] as String? ?? '') ?? DateTime.now(),
-      );
+    id: j['id'] as String,
+    name: j['name'] as String,
+    icon: (j['icon'] as String?) ?? 'folder',
+    kind: (j['kind'] as String?) ?? 'user',
+    sortOrder: (j['sort_order'] as num?)?.toInt() ?? 0,
+    noteCount: (j['note_count'] as num?)?.toInt() ?? 0,
+    createdAt: DateTime.tryParse(j['created_at'] as String? ?? '') ?? DateTime.now(),
+    updatedAt: DateTime.tryParse(j['updated_at'] as String? ?? '') ?? DateTime.now(),
+  );
 }
 
 class NoteSummaryModel {
@@ -75,25 +75,25 @@ class NoteSummaryModel {
   final DateTime? deletedAt;
 
   factory NoteSummaryModel.fromJson(Map<String, dynamic> j) => NoteSummaryModel(
-        id: j['id'] as String,
-        folderId: j['folder_id'] as String?,
-        title: (j['title'] as String?) ?? '无标题便签',
-        excerpt: (j['excerpt'] as String?) ?? '',
-        paperStyle: PaperStyle.fromApi(j['paper_style'] as String?),
-        isPinned: (j['is_pinned'] as bool?) ?? false,
-        isStarred: (j['is_starred'] as bool?) ?? false,
-        isLocked: (j['is_locked'] as bool?) ?? false,
-        sortOrder: (j['sort_order'] as num?)?.toDouble() ?? 0,
-        wordCount: (j['word_count'] as num?)?.toInt() ?? 0,
-        hasImages: (j['has_images'] as bool?) ?? false,
-        firstImageHash: j['first_image_hash'] as String?,
-        checklistDone: (j['checklist_done'] as num?)?.toInt() ?? 0,
-        checklistTotal: (j['checklist_total'] as num?)?.toInt() ?? 0,
-        tags: ((j['tags'] as List?) ?? const []).cast<String>(),
-        createdAt: DateTime.tryParse(j['created_at'] as String? ?? '') ?? DateTime.now(),
-        updatedAt: DateTime.tryParse(j['updated_at'] as String? ?? '') ?? DateTime.now(),
-        deletedAt: j['deleted_at'] != null ? DateTime.tryParse(j['deleted_at'] as String) : null,
-      );
+    id: j['id'] as String,
+    folderId: j['folder_id'] as String?,
+    title: (j['title'] as String?) ?? '无标题便签',
+    excerpt: (j['excerpt'] as String?) ?? '',
+    paperStyle: PaperStyle.fromApi(j['paper_style'] as String?),
+    isPinned: (j['is_pinned'] as bool?) ?? false,
+    isStarred: (j['is_starred'] as bool?) ?? false,
+    isLocked: (j['is_locked'] as bool?) ?? false,
+    sortOrder: (j['sort_order'] as num?)?.toDouble() ?? 0,
+    wordCount: (j['word_count'] as num?)?.toInt() ?? 0,
+    hasImages: (j['has_images'] as bool?) ?? false,
+    firstImageHash: j['first_image_hash'] as String?,
+    checklistDone: (j['checklist_done'] as num?)?.toInt() ?? 0,
+    checklistTotal: (j['checklist_total'] as num?)?.toInt() ?? 0,
+    tags: ((j['tags'] as List?) ?? const []).cast<String>(),
+    createdAt: DateTime.tryParse(j['created_at'] as String? ?? '') ?? DateTime.now(),
+    updatedAt: DateTime.tryParse(j['updated_at'] as String? ?? '') ?? DateTime.now(),
+    deletedAt: j['deleted_at'] != null ? DateTime.tryParse(j['deleted_at'] as String) : null,
+  );
 }
 
 class NoteDetailModel {
@@ -181,29 +181,29 @@ class NoteDetailModel {
   }
 
   factory NoteDetailModel.fromJson(Map<String, dynamic> j) => NoteDetailModel(
-        id: j['id'] as String,
-        folderId: j['folder_id'] as String?,
-        title: (j['title'] as String?) ?? '无标题便签',
-        content: (j['content'] as String?) ?? '',
-        excerpt: (j['excerpt'] as String?) ?? '',
-        paperStyle: PaperStyle.fromApi(j['paper_style'] as String?),
-        isPinned: (j['is_pinned'] as bool?) ?? false,
-        isStarred: (j['is_starred'] as bool?) ?? false,
-        isLocked: (j['is_locked'] as bool?) ?? false,
-        sortOrder: (j['sort_order'] as num?)?.toDouble() ?? 0,
-        wordCount: (j['word_count'] as num?)?.toInt() ?? 0,
-        charCount: (j['char_count'] as num?)?.toInt() ?? 0,
-        hasImages: (j['has_images'] as bool?) ?? false,
-        checklistDone: (j['checklist_done'] as num?)?.toInt() ?? 0,
-        checklistTotal: (j['checklist_total'] as num?)?.toInt() ?? 0,
-        tags: ((j['tags'] as List?) ?? const []).cast<String>(),
-        wikiLinks: ((j['wiki_links'] as List?) ?? const []).cast<String>(),
-        attachmentHashes: ((j['attachment_hashes'] as List?) ?? const []).cast<String>(),
-        rev: (j['rev'] as num?)?.toInt() ?? 1,
-        createdAt: DateTime.tryParse(j['created_at'] as String? ?? '') ?? DateTime.now(),
-        updatedAt: DateTime.tryParse(j['updated_at'] as String? ?? '') ?? DateTime.now(),
-        deletedAt: j['deleted_at'] != null ? DateTime.tryParse(j['deleted_at'] as String) : null,
-      );
+    id: j['id'] as String,
+    folderId: j['folder_id'] as String?,
+    title: (j['title'] as String?) ?? '无标题便签',
+    content: (j['content'] as String?) ?? '',
+    excerpt: (j['excerpt'] as String?) ?? '',
+    paperStyle: PaperStyle.fromApi(j['paper_style'] as String?),
+    isPinned: (j['is_pinned'] as bool?) ?? false,
+    isStarred: (j['is_starred'] as bool?) ?? false,
+    isLocked: (j['is_locked'] as bool?) ?? false,
+    sortOrder: (j['sort_order'] as num?)?.toDouble() ?? 0,
+    wordCount: (j['word_count'] as num?)?.toInt() ?? 0,
+    charCount: (j['char_count'] as num?)?.toInt() ?? 0,
+    hasImages: (j['has_images'] as bool?) ?? false,
+    checklistDone: (j['checklist_done'] as num?)?.toInt() ?? 0,
+    checklistTotal: (j['checklist_total'] as num?)?.toInt() ?? 0,
+    tags: ((j['tags'] as List?) ?? const []).cast<String>(),
+    wikiLinks: ((j['wiki_links'] as List?) ?? const []).cast<String>(),
+    attachmentHashes: ((j['attachment_hashes'] as List?) ?? const []).cast<String>(),
+    rev: (j['rev'] as num?)?.toInt() ?? 1,
+    createdAt: DateTime.tryParse(j['created_at'] as String? ?? '') ?? DateTime.now(),
+    updatedAt: DateTime.tryParse(j['updated_at'] as String? ?? '') ?? DateTime.now(),
+    deletedAt: j['deleted_at'] != null ? DateTime.tryParse(j['deleted_at'] as String) : null,
+  );
 }
 
 class NoteVersionModel {
@@ -222,30 +222,26 @@ class NoteVersionModel {
   final DateTime createdAt;
 
   factory NoteVersionModel.fromJson(Map<String, dynamic> j) => NoteVersionModel(
-        id: j['id'] as String,
-        noteId: j['note_id'] as String,
-        content: j['content'] as String,
-        wordCount: (j['word_count'] as num?)?.toInt() ?? 0,
-        createdAt: DateTime.tryParse(j['created_at'] as String? ?? '') ?? DateTime.now(),
-      );
+    id: j['id'] as String,
+    noteId: j['note_id'] as String,
+    content: j['content'] as String,
+    wordCount: (j['word_count'] as num?)?.toInt() ?? 0,
+    createdAt: DateTime.tryParse(j['created_at'] as String? ?? '') ?? DateTime.now(),
+  );
 }
 
 class SearchHitModel {
-  const SearchHitModel({
-    required this.note,
-    required this.snippet,
-    required this.score,
-  });
+  const SearchHitModel({required this.note, required this.snippet, required this.score});
 
   final NoteSummaryModel note;
   final String snippet;
   final double score;
 
   factory SearchHitModel.fromJson(Map<String, dynamic> j) => SearchHitModel(
-        note: NoteSummaryModel.fromJson(j['note'] as Map<String, dynamic>),
-        snippet: (j['snippet'] as String?) ?? '',
-        score: (j['score'] as num?)?.toDouble() ?? 0,
-      );
+    note: NoteSummaryModel.fromJson(j['note'] as Map<String, dynamic>),
+    snippet: (j['snippet'] as String?) ?? '',
+    score: (j['score'] as num?)?.toDouble() ?? 0,
+  );
 }
 
 class StatsCounts {
@@ -262,11 +258,11 @@ class StatsCounts {
   final int trash;
 
   factory StatsCounts.fromJson(Map<String, dynamic> j) => StatsCounts(
-        all: (j['all'] as num?)?.toInt() ?? 0,
-        starred: (j['starred'] as num?)?.toInt() ?? 0,
-        locked: (j['locked'] as num?)?.toInt() ?? 0,
-        trash: (j['trash'] as num?)?.toInt() ?? 0,
-      );
+    all: (j['all'] as num?)?.toInt() ?? 0,
+    starred: (j['starred'] as num?)?.toInt() ?? 0,
+    locked: (j['locked'] as num?)?.toInt() ?? 0,
+    trash: (j['trash'] as num?)?.toInt() ?? 0,
+  );
 }
 
 class SyncConfigModel {
@@ -276,6 +272,8 @@ class SyncConfigModel {
     required this.username,
     required this.password,
     required this.autoSyncIntervalSecs,
+    this.automatic = true,
+    this.nas = false,
   });
 
   final bool enabled;
@@ -283,22 +281,30 @@ class SyncConfigModel {
   final String username;
   final String password;
   final int autoSyncIntervalSecs;
+  final bool automatic;
+  final bool nas;
+
+  static const nutstoreUrl = 'https://dav.jianguoyun.com/dav/SmartisanNotes/';
 
   Map<String, dynamic> toJson() => {
-        'enabled': enabled,
-        'server_url': serverUrl,
-        'username': username,
-        'password': password,
-        'auto_sync_interval_secs': autoSyncIntervalSecs,
-      };
+    'enabled': enabled,
+    'server_url': serverUrl,
+    'username': username,
+    'password': password,
+    'auto_sync_interval_secs': autoSyncIntervalSecs,
+    'automatic': automatic,
+    'nas': nas,
+  };
 
   factory SyncConfigModel.fromJson(Map<String, dynamic> j) => SyncConfigModel(
-        enabled: (j['enabled'] as bool?) ?? false,
-        serverUrl: (j['server_url'] as String?) ?? 'https://dav.jianguoyun.com/dav/SmartisanNotes/',
-        username: (j['username'] as String?) ?? '',
-        password: (j['password'] as String?) ?? '',
-        autoSyncIntervalSecs: (j['auto_sync_interval_secs'] as num?)?.toInt() ?? 60,
-      );
+    enabled: (j['enabled'] as bool?) ?? false,
+    serverUrl: (j['server_url'] as String?) ?? nutstoreUrl,
+    username: (j['username'] as String?) ?? '',
+    password: (j['password'] as String?) ?? '',
+    autoSyncIntervalSecs: (j['auto_sync_interval_secs'] as num?)?.toInt() ?? 60,
+    automatic: j['automatic'] as bool? ?? true,
+    nas: j['nas'] as bool? ?? false,
+  );
 }
 
 class SyncReportModel {
@@ -322,16 +328,28 @@ class SyncReportModel {
   final bool skippedNoChange;
   final DateTime syncedAt;
 
+  String get summary {
+    if (skippedNoChange) return '便签已同步';
+    return [
+      '上传 $pushed',
+      '拉取 $pulled',
+      if (merged > 0) '已合并 $merged',
+      if (conflicts > 0) '冲突 $conflicts',
+      if (attachmentsUploaded + attachmentsDownloaded > 0)
+        '附件 ${attachmentsUploaded + attachmentsDownloaded}',
+    ].join(' · ');
+  }
+
   factory SyncReportModel.fromJson(Map<String, dynamic> j) => SyncReportModel(
-        pulled: (j['pulled'] as num?)?.toInt() ?? 0,
-        pushed: (j['pushed'] as num?)?.toInt() ?? 0,
-        merged: (j['merged'] as num?)?.toInt() ?? 0,
-        conflicts: (j['conflicts'] as num?)?.toInt() ?? 0,
-        attachmentsUploaded: (j['attachments_uploaded'] as num?)?.toInt() ?? 0,
-        attachmentsDownloaded: (j['attachments_downloaded'] as num?)?.toInt() ?? 0,
-        skippedNoChange: (j['skipped_no_change'] as bool?) ?? false,
-        syncedAt: DateTime.tryParse(j['synced_at'] as String? ?? '') ?? DateTime.now(),
-      );
+    pulled: (j['pulled'] as num?)?.toInt() ?? 0,
+    pushed: (j['pushed'] as num?)?.toInt() ?? 0,
+    merged: (j['merged'] as num?)?.toInt() ?? 0,
+    conflicts: (j['conflicts'] as num?)?.toInt() ?? 0,
+    attachmentsUploaded: (j['attachments_uploaded'] as num?)?.toInt() ?? 0,
+    attachmentsDownloaded: (j['attachments_downloaded'] as num?)?.toInt() ?? 0,
+    skippedNoChange: (j['skipped_no_change'] as bool?) ?? false,
+    syncedAt: DateTime.tryParse(j['synced_at'] as String? ?? '') ?? DateTime.now(),
+  );
 }
 
 class SyncStatusModel {
@@ -346,12 +364,36 @@ class SyncStatusModel {
   final int remoteNoteCount;
 
   factory SyncStatusModel.fromJson(Map<String, dynamic> j) => SyncStatusModel(
-        lastSyncedAt: j['last_synced_at'] != null
-            ? DateTime.tryParse(j['last_synced_at'] as String)
-            : null,
-        pendingChanges: (j['pending_changes'] as num?)?.toInt() ?? 0,
-        remoteNoteCount: (j['remote_note_count'] as num?)?.toInt() ?? 0,
-      );
+    lastSyncedAt: j['last_synced_at'] != null
+        ? DateTime.tryParse(j['last_synced_at'] as String)
+        : null,
+    pendingChanges: (j['pending_changes'] as num?)?.toInt() ?? 0,
+    remoteNoteCount: (j['remote_note_count'] as num?)?.toInt() ?? 0,
+  );
+}
+
+enum AiReasoning {
+  auto('自动'),
+  low('低'),
+  medium('中'),
+  high('高'),
+  max('最高');
+
+  const AiReasoning(this.label);
+  final String label;
+}
+
+List<AiReasoning> availableReasoning(String address, String kind, String modelId) {
+  final model = modelId.trim().toLowerCase();
+  final host = Uri.tryParse(address)?.host;
+  if (host == 'api.deepseek.com' ||
+      (host == 'api.siliconflow.cn' &&
+          (model.contains('deepseek-v4') || model.contains('glm-5.2')))) {
+    return const [AiReasoning.auto, AiReasoning.high, AiReasoning.max];
+  }
+  return AiReasoning.values
+      .where((e) => e != AiReasoning.max || host == 'api.siliconflow.cn' || kind == 'anthropic')
+      .toList();
 }
 
 class AiProfileModel {
@@ -365,6 +407,11 @@ class AiProfileModel {
     required this.embeddingModel,
     required this.temperature,
     required this.maxTokens,
+    this.reasoning = AiReasoning.auto,
+    this.contextRounds = 6,
+    this.contextTokens = 0,
+    this.modelWindow = 0,
+    this.autoCompress = true,
   });
 
   final String id;
@@ -373,33 +420,76 @@ class AiProfileModel {
   final String baseUrl;
   final String apiKey;
   final String chatModel;
+  bool get isLocal => const {'localhost', '127.0.0.1', '::1'}.contains(Uri.tryParse(baseUrl)?.host);
   final String embeddingModel;
   final double temperature;
   final int maxTokens;
+  final AiReasoning reasoning;
+  final int contextRounds;
+  // 0 follows the endpoint, -1 additionally caps history by complete turns.
+  final int contextTokens;
+  final int modelWindow;
+  bool get usesTurns => contextTokens < 0;
+  bool get historyEnabled => !usesTurns || contextRounds > 0;
+  int get tokenWindow {
+    final requested = contextTokens > 0
+        ? contextTokens
+        : modelWindow > 0
+        ? modelWindow
+        : 32000;
+    return modelWindow > 0 && requested > modelWindow ? modelWindow : requested;
+  }
+
+  int get inputBudget {
+    final thinking = switch (reasoning) {
+      AiReasoning.auto => 0,
+      AiReasoning.low => 1024,
+      AiReasoning.medium => 4096,
+      AiReasoning.high => 8192,
+      AiReasoning.max => 16384,
+    };
+    return tokenWindow * 95 ~/ 100 - maxTokens - thinking;
+  }
+
+  final bool autoCompress;
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'name': name,
-        'kind': kind,
-        'base_url': baseUrl,
-        'api_key': apiKey,
-        'chat_model': chatModel,
-        'embedding_model': embeddingModel,
-        'temperature': temperature,
-        'max_tokens': maxTokens,
-      };
+    'id': id,
+    'name': name,
+    'kind': kind,
+    'base_url': baseUrl,
+    'api_key': apiKey,
+    'chat_model': chatModel,
+    'embedding_model': embeddingModel,
+    'temperature': temperature,
+    'max_tokens': maxTokens,
+    'reasoning_effort': reasoning.name,
+    'context_rounds': contextRounds,
+    'context_tokens': contextTokens,
+    'model_window': modelWindow,
+    'auto_compress': autoCompress,
+  };
 
   factory AiProfileModel.fromJson(Map<String, dynamic> j) => AiProfileModel(
-        id: (j['id'] as String?) ?? 'default',
-        name: (j['name'] as String?) ?? 'DeepSeek / OpenAI 兼容',
-        kind: (j['kind'] as String?) ?? 'open_ai_compatible',
-        baseUrl: (j['base_url'] as String?) ?? 'https://api.deepseek.com/v1',
-        apiKey: (j['api_key'] as String?) ?? '',
-        chatModel: (j['chat_model'] as String?) ?? 'deepseek-chat',
-        embeddingModel: (j['embedding_model'] as String?) ?? '',
-        temperature: (j['temperature'] as num?)?.toDouble() ?? 0.7,
-        maxTokens: (j['max_tokens'] as num?)?.toInt() ?? 2048,
-      );
+    id: (j['id'] as String?) ?? 'default',
+    name: (j['name'] as String?) ?? 'DeepSeek / OpenAI 兼容',
+    kind: (j['kind'] as String?) ?? 'open_ai_compatible',
+    baseUrl: (j['base_url'] as String?) ?? 'https://api.deepseek.com/v1',
+    apiKey: (j['api_key'] as String?) ?? '',
+    chatModel: (j['chat_model'] as String?) ?? 'deepseek-chat',
+    embeddingModel: (j['embedding_model'] as String?) ?? '',
+    temperature: (j['temperature'] as num?)?.toDouble() ?? 0.7,
+    maxTokens: (j['max_tokens'] as num?)?.toInt() ?? 2048,
+    reasoning:
+        AiReasoning.values.where((e) => e.name == j['reasoning_effort']).firstOrNull ??
+        AiReasoning.auto,
+    contextTokens:
+        ((j['context_tokens'] as num?)?.toInt() ?? (j.containsKey('context_rounds') ? -1 : 0))
+            .clamp(-1, 100000000),
+    modelWindow: ((j['model_window'] as num?)?.toInt() ?? 0).clamp(0, 100000000),
+    contextRounds: ((j['context_rounds'] as num?)?.toInt() ?? 6).clamp(0, 32),
+    autoCompress: j['auto_compress'] != false,
+  );
 }
 
 class DiffLineModel {
@@ -409,27 +499,23 @@ class DiffLineModel {
   final String content;
 
   factory DiffLineModel.fromJson(Map<String, dynamic> j) => DiffLineModel(
-        tag: (j['tag'] as String?) ?? 'equal',
-        content: (j['content'] as String?) ?? '',
-      );
+    tag: (j['tag'] as String?) ?? 'equal',
+    content: (j['content'] as String?) ?? '',
+  );
 }
 
 class DiffHunkModel {
-  const DiffHunkModel({
-    required this.lines,
-    required this.added,
-    required this.removed,
-  });
+  const DiffHunkModel({required this.lines, required this.added, required this.removed});
 
   final List<DiffLineModel> lines;
   final int added;
   final int removed;
 
   factory DiffHunkModel.fromJson(Map<String, dynamic> j) => DiffHunkModel(
-        lines: ((j['lines'] as List?) ?? const [])
-            .map((e) => DiffLineModel.fromJson(e as Map<String, dynamic>))
-            .toList(),
-        added: (j['added'] as num?)?.toInt() ?? 0,
-        removed: (j['removed'] as num?)?.toInt() ?? 0,
-      );
+    lines: ((j['lines'] as List?) ?? const [])
+        .map((e) => DiffLineModel.fromJson(e as Map<String, dynamic>))
+        .toList(),
+    added: (j['added'] as num?)?.toInt() ?? 0,
+    removed: (j['removed'] as num?)?.toInt() ?? 0,
+  );
 }

@@ -1,7 +1,9 @@
+import '../../l10n/strings.dart';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -9,11 +11,7 @@ import '../../theme/smartisan_theme.dart';
 import '../../widgets/smartisan_dialogs.dart';
 
 class SmartisanImageCropPage extends StatefulWidget {
-  const SmartisanImageCropPage({
-    super.key,
-    required this.imagePath,
-    required this.isDark,
-  });
+  const SmartisanImageCropPage({super.key, required this.imagePath, required this.isDark});
 
   final String imagePath;
   final bool isDark;
@@ -30,7 +28,8 @@ class _SmartisanImageCropPageState extends State<SmartisanImageCropPage> {
   bool _exporting = false;
   int _quarterTurns = 0;
   double? _aspectRatio;
-  Rect _cropNorm = const Rect.fromLTRB(0.05, 0.05, 0.95, 0.95);
+  static const _full = Rect.fromLTRB(0, 0, 1, 1);
+  Rect _cropNorm = _full;
   _CropDragKind _dragKind = _CropDragKind.none;
   Offset _lastLocal = Offset.zero;
 
@@ -39,6 +38,8 @@ class _SmartisanImageCropPageState extends State<SmartisanImageCropPage> {
     ('1:1', 1.0),
     ('4:3', 4.0 / 3.0),
     ('16:9', 16.0 / 9.0),
+    ('3:4', 3.0 / 4.0),
+    ('9:16', 9.0 / 16.0),
   ];
 
   @override
@@ -51,7 +52,7 @@ class _SmartisanImageCropPageState extends State<SmartisanImageCropPage> {
     try {
       final bytes = await File(widget.imagePath).readAsBytes();
       final codec = await ui.instantiateImageCodec(bytes);
-      final frame = await codec.getNextFrame();
+      final frame = await codec.getNextFrame().whenComplete(codec.dispose);
       if (!mounted) {
         frame.image.dispose();
         return;
@@ -90,10 +91,9 @@ class _SmartisanImageCropPageState extends State<SmartisanImageCropPage> {
     HapticFeedback.selectionClick();
     setState(() {
       _quarterTurns = (_quarterTurns + 1) % 4;
-      _cropNorm = const Rect.fromLTRB(0.05, 0.05, 0.95, 0.95);
-      if (_aspectRatio != null) {
-        _applyAspectRatio(_aspectRatio!);
-      }
+      final r = _cropNorm;
+      _cropNorm = Rect.fromLTRB(1 - r.bottom, r.left, 1 - r.top, r.right);
+      if (_aspectRatio != null) _aspectRatio = 1 / _aspectRatio!;
     });
   }
 
@@ -102,7 +102,7 @@ class _SmartisanImageCropPageState extends State<SmartisanImageCropPage> {
     setState(() {
       _quarterTurns = 0;
       _aspectRatio = null;
-      _cropNorm = const Rect.fromLTRB(0.05, 0.05, 0.95, 0.95);
+      _cropNorm = _full;
     });
   }
 
@@ -111,16 +111,16 @@ class _SmartisanImageCropPageState extends State<SmartisanImageCropPage> {
     setState(() {
       _aspectRatio = ratio;
       if (ratio == null) return;
-      final imgAspect = _rotatedWidth / _rotatedHeight;
-      double w = 0.88;
-      double h = (w * imgAspect) / ratio;
-      if (h > 0.88) {
-        h = 0.88;
-        w = (h * ratio) / imgAspect;
-      }
-      w = w.clamp(0.15, 1.0);
-      h = h.clamp(0.15, 1.0);
-      _cropNorm = Rect.fromCenter(center: const Offset(0.5, 0.5), width: w, height: h);
+      final relative = ratio * _rotatedHeight / _rotatedWidth;
+      final w = math.min(1.0, relative);
+      final h = math.min(1.0, 1 / relative);
+      final center = _cropNorm.center;
+      _cropNorm = Rect.fromLTWH(
+        (center.dx - w / 2).clamp(0.0, 1 - w),
+        (center.dy - h / 2).clamp(0.0, 1 - h),
+        w,
+        h,
+      );
     });
   }
 
@@ -155,110 +155,70 @@ class _SmartisanImageCropPageState extends State<SmartisanImageCropPage> {
     final dy = (localPos.dy - _lastLocal.dy) / imgRect.height;
     _lastLocal = localPos;
 
-    const minSize = 0.14;
-    var l = _cropNorm.left;
-    var t = _cropNorm.top;
-    var r = _cropNorm.right;
-    var b = _cropNorm.bottom;
-
+    final crop = _cropNorm;
     if (_dragKind == _CropDragKind.move) {
-      final w = r - l;
-      final h = b - t;
-      l = (l + dx).clamp(0.0, 1.0 - w);
-      t = (t + dy).clamp(0.0, 1.0 - h);
-      r = l + w;
-      b = t + h;
-    } else {
-      switch (_dragKind) {
-        case _CropDragKind.topLeft:
-          l = (l + dx).clamp(0.0, r - minSize);
-          t = (t + dy).clamp(0.0, b - minSize);
-          break;
-        case _CropDragKind.topRight:
-          r = (r + dx).clamp(l + minSize, 1.0);
-          t = (t + dy).clamp(0.0, b - minSize);
-          break;
-        case _CropDragKind.bottomLeft:
-          l = (l + dx).clamp(0.0, r - minSize);
-          b = (b + dy).clamp(t + minSize, 1.0);
-          break;
-        case _CropDragKind.bottomRight:
-          r = (r + dx).clamp(l + minSize, 1.0);
-          b = (b + dy).clamp(t + minSize, 1.0);
-          break;
-        default:
-          break;
-      }
-      if (_aspectRatio != null) {
-        final imgAspect = _rotatedWidth / _rotatedHeight;
-        final w = (r - l).clamp(minSize, 1.0);
-        var h = (w * imgAspect) / _aspectRatio!;
-        if (_dragKind == _CropDragKind.topLeft || _dragKind == _CropDragKind.topRight) {
-          t = (b - h).clamp(0.0, b - minSize);
-          h = b - t;
-          final nw = (h * _aspectRatio!) / imgAspect;
-          if (_dragKind == _CropDragKind.topLeft) {
-            l = (r - nw).clamp(0.0, r - minSize);
-          } else {
-            r = (l + nw).clamp(l + minSize, 1.0);
-          }
-        } else {
-          b = (t + h).clamp(t + minSize, 1.0);
-          h = b - t;
-          final nw = (h * _aspectRatio!) / imgAspect;
-          if (_dragKind == _CropDragKind.bottomLeft) {
-            l = (r - nw).clamp(0.0, r - minSize);
-          } else {
-            r = (l + nw).clamp(l + minSize, 1.0);
-          }
-        }
-      }
+      setState(
+        () => _cropNorm = Rect.fromLTWH(
+          (crop.left + dx).clamp(0.0, math.max(0.0, 1 - crop.width)),
+          (crop.top + dy).clamp(0.0, math.max(0.0, 1 - crop.height)),
+          crop.width,
+          crop.height,
+        ),
+      );
+      return;
     }
-
-    setState(() => _cropNorm = Rect.fromLTRB(l, t, r, b));
+    final left = _dragKind == _CropDragKind.topLeft || _dragKind == _CropDragKind.bottomLeft;
+    final top = _dragKind == _CropDragKind.topLeft || _dragKind == _CropDragKind.topRight;
+    final fixedX = left ? crop.right : crop.left;
+    final fixedY = top ? crop.bottom : crop.top;
+    final maxW = left ? fixedX : 1 - fixedX;
+    final maxH = top ? fixedY : 1 - fixedY;
+    final minW = math.min(maxW, 38 / imgRect.width);
+    final minH = math.min(maxH, 38 / imgRect.height);
+    var w = (crop.width + (left ? -dx : dx)).clamp(minW, maxW);
+    var h = (crop.height + (top ? -dy : dy)).clamp(minH, maxH);
+    if (_aspectRatio case final ratio?) {
+      final relative = ratio * imgRect.height / imgRect.width;
+      final cap = math.min(maxW, maxH * relative);
+      final floor = math.min(cap, math.max(minW, minH * relative));
+      w = (dx.abs() > dy.abs() ? w : h * relative).clamp(floor, cap);
+      h = w / relative;
+    }
+    setState(
+      () => _cropNorm = Rect.fromLTWH(left ? fixedX - w : fixedX, top ? fixedY - h : fixedY, w, h),
+    );
   }
 
   Future<void> _confirmCrop() async {
     final src = _decoded;
     if (src == null || _exporting) return;
+    if (_cropNorm == _full && _quarterTurns == 0) {
+      Navigator.of(context).pop();
+      return;
+    }
     setState(() => _exporting = true);
     try {
       final rotW = _rotatedWidth;
       final rotH = _rotatedHeight;
+      final outW = math.max(1, (_cropNorm.width * rotW).round());
+      final outH = math.max(1, (_cropNorm.height * rotH).round());
 
-      final rotRec = ui.PictureRecorder();
-      final rotCanvas = Canvas(rotRec);
-      rotCanvas.translate(rotW / 2, rotH / 2);
-      rotCanvas.rotate(_quarterTurns * math.pi / 2);
-      rotCanvas.translate(-src.width / 2, -src.height / 2);
-      rotCanvas.drawImage(src, Offset.zero, Paint()..filterQuality = FilterQuality.high);
-      final rotPic = rotRec.endRecording();
-      final rotatedImg = await rotPic.toImage(rotW.round(), rotH.round());
-
-      final srcRect = Rect.fromLTRB(
-        (_cropNorm.left * rotW).clamp(0.0, rotW - 1),
-        (_cropNorm.top * rotH).clamp(0.0, rotH - 1),
-        (_cropNorm.right * rotW).clamp(1.0, rotW),
-        (_cropNorm.bottom * rotH).clamp(1.0, rotH),
+      // Draw directly into the final crop instead of allocating a second
+      // full-resolution, rotated photo.
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder);
+      canvas.translate(
+        rotW / 2 - (rotW * _cropNorm.left).round(),
+        rotH / 2 - (rotH * _cropNorm.top).round(),
       );
-      final outW = math.max(1, srcRect.width.round());
-      final outH = math.max(1, srcRect.height.round());
-
-      final cropRec = ui.PictureRecorder();
-      final cropCanvas = Canvas(cropRec);
-      cropCanvas.drawImageRect(
-        rotatedImg,
-        srcRect,
-        Rect.fromLTWH(0, 0, outW.toDouble(), outH.toDouble()),
-        Paint()..filterQuality = FilterQuality.high,
-      );
-      final cropPic = cropRec.endRecording();
-      final croppedImg = await cropPic.toImage(outW, outH);
-      final byteData = await croppedImg.toByteData(format: ui.ImageByteFormat.png);
-
-      rotatedImg.dispose();
-      croppedImg.dispose();
-
+      canvas.rotate(_quarterTurns * math.pi / 2);
+      canvas.translate(-src.width / 2, -src.height / 2);
+      canvas.drawImage(src, Offset.zero, Paint());
+      final picture = recorder.endRecording();
+      final image = await picture.toImage(outW, outH).whenComplete(picture.dispose);
+      final byteData = await image
+          .toByteData(format: ui.ImageByteFormat.png)
+          .whenComplete(image.dispose);
       if (!mounted) return;
       if (byteData == null) {
         showSmartisanToast(context, '图片裁剪失败');
@@ -295,18 +255,18 @@ class _SmartisanImageCropPageState extends State<SmartisanImageCropPage> {
                     GestureDetector(
                       behavior: HitTestBehavior.opaque,
                       onTap: () => Navigator.of(context).pop(),
-                      child: const Padding(
+                      child: Padding(
                         padding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                         child: Text(
-                          '取消',
+                          context.tr('取消'),
                           style: TextStyle(color: Color(0xFFCFCFCF), fontSize: 15),
                         ),
                       ),
                     ),
-                    const Expanded(
+                    Expanded(
                       child: Center(
                         child: Text(
-                          '编辑图片',
+                          context.tr('编辑图片'),
                           style: TextStyle(
                             color: Colors.white,
                             fontSize: 17,
@@ -317,11 +277,11 @@ class _SmartisanImageCropPageState extends State<SmartisanImageCropPage> {
                     ),
                     GestureDetector(
                       behavior: HitTestBehavior.opaque,
-                      onTap: _exporting ? null : _confirmCrop,
+                      onTap: _exporting || _loading ? null : _confirmCrop,
                       child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                         child: Text(
-                          _exporting ? '处理中…' : '完成',
+                          context.tr(_exporting ? '处理中…' : '完成'),
                           style: TextStyle(
                             color: _exporting ? const Color(0xFF777777) : const Color(0xFFE0A253),
                             fontSize: 15,
@@ -337,10 +297,7 @@ class _SmartisanImageCropPageState extends State<SmartisanImageCropPage> {
             Expanded(
               child: _loading || _decoded == null
                   ? const Center(
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Color(0xFFE0A253),
-                      ),
+                      child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFFE0A253)),
                     )
                   : Padding(
                       padding: const EdgeInsets.all(20),
@@ -357,6 +314,7 @@ class _SmartisanImageCropPageState extends State<SmartisanImageCropPage> {
 
                           return GestureDetector(
                             behavior: HitTestBehavior.opaque,
+                            dragStartBehavior: DragStartBehavior.down,
                             onPanStart: (d) {
                               _dragKind = _hitTest(d.localPosition, cropPx);
                               _lastLocal = d.localPosition;
@@ -394,42 +352,45 @@ class _SmartisanImageCropPageState extends State<SmartisanImageCropPage> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      for (final item in _ratios) ...[
-                        GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () => _applyAspectRatio(item.$2),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                            margin: const EdgeInsets.symmetric(horizontal: 4),
-                            decoration: BoxDecoration(
-                              color: _aspectRatio == item.$2
-                                  ? const Color(0x33E0A253)
-                                  : const Color(0xFF2A282A),
-                              borderRadius: BorderRadius.circular(6),
-                              border: Border.all(
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (final item in _ratios) ...[
+                          GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: _loading || _exporting ? null : () => _applyAspectRatio(item.$2),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                              margin: const EdgeInsets.symmetric(horizontal: 4),
+                              decoration: BoxDecoration(
                                 color: _aspectRatio == item.$2
-                                    ? const Color(0xFFE0A253)
-                                    : const Color(0xFF3A383A),
-                                width: 0.8,
+                                    ? const Color(0x33E0A253)
+                                    : const Color(0xFF2A282A),
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(
+                                  color: _aspectRatio == item.$2
+                                      ? const Color(0xFFE0A253)
+                                      : const Color(0xFF3A383A),
+                                  width: 0.8,
+                                ),
                               ),
-                            ),
-                            child: Text(
-                              item.$1,
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                color: _aspectRatio == item.$2
-                                    ? const Color(0xFFE0A253)
-                                    : const Color(0xFFCFCFCF),
-                                fontWeight: FontWeight.w600,
+                              child: Text(
+                                context.tr(item.$1),
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: _aspectRatio == item.$2
+                                      ? const Color(0xFFE0A253)
+                                      : const Color(0xFFCFCFCF),
+                                  fontWeight: FontWeight.w600,
+                                ),
                               ),
                             ),
                           ),
-                        ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
                   const SizedBox(height: 12),
                   Row(
@@ -440,11 +401,7 @@ class _SmartisanImageCropPageState extends State<SmartisanImageCropPage> {
                         label: '旋转 90°',
                         onTap: _rotate90,
                       ),
-                      _CropToolBtn(
-                        icon: Icons.refresh_rounded,
-                        label: '重置',
-                        onTap: _reset,
-                      ),
+                      _CropToolBtn(icon: Icons.refresh_rounded, label: '重置', onTap: _reset),
                     ],
                   ),
                 ],
@@ -458,11 +415,7 @@ class _SmartisanImageCropPageState extends State<SmartisanImageCropPage> {
 }
 
 class _CropToolBtn extends StatelessWidget {
-  const _CropToolBtn({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-  });
+  const _CropToolBtn({required this.icon, required this.label, required this.onTap});
 
   final IconData icon;
   final String label;
@@ -481,7 +434,7 @@ class _CropToolBtn extends StatelessWidget {
             Icon(icon, size: 18, color: const Color(0xFFDCDCDC)),
             const SizedBox(width: 6),
             Text(
-              label,
+              context.tr(label),
               style: const TextStyle(color: Color(0xFFDCDCDC), fontSize: 13.5),
             ),
           ],
@@ -539,8 +492,16 @@ class _CropOverlayPainter extends CustomPainter {
     canvas.drawLine(cropRect.bottomLeft, cropRect.bottomLeft + const Offset(arm, 0), cornerPaint);
     canvas.drawLine(cropRect.bottomLeft, cropRect.bottomLeft + const Offset(0, -arm), cornerPaint);
 
-    canvas.drawLine(cropRect.bottomRight, cropRect.bottomRight + const Offset(-arm, 0), cornerPaint);
-    canvas.drawLine(cropRect.bottomRight, cropRect.bottomRight + const Offset(0, -arm), cornerPaint);
+    canvas.drawLine(
+      cropRect.bottomRight,
+      cropRect.bottomRight + const Offset(-arm, 0),
+      cornerPaint,
+    );
+    canvas.drawLine(
+      cropRect.bottomRight,
+      cropRect.bottomRight + const Offset(0, -arm),
+      cornerPaint,
+    );
   }
 
   @override

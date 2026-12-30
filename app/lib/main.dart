@@ -1,9 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'l10n/strings.dart';
 
 import 'animations/smartisan_transitions.dart';
-import 'bridge/rust_bridge.dart';
+
+import 'features/ai_assistant/ai_dialogue.dart';
+import 'features/ai_assistant/ai_sources.dart';
 import 'features/editor/note_editor_page.dart';
+import 'features/folders/folder_name_dialog.dart';
 import 'features/folders/folder_popover.dart';
 import 'features/notes_list/notes_list_page.dart';
 import 'features/settings/settings_page.dart';
@@ -21,42 +26,39 @@ void main() {
 }
 
 class SmartisanNotesNeoApp extends StatefulWidget {
-  const SmartisanNotesNeoApp({super.key});
+  const SmartisanNotesNeoApp({super.key, this.dataDirectory});
+
+  final String? dataDirectory;
 
   @override
   State<SmartisanNotesNeoApp> createState() => _SmartisanNotesNeoAppState();
 }
 
-class _SmartisanNotesNeoAppState extends State<SmartisanNotesNeoApp>
-    with WidgetsBindingObserver {
+class _SmartisanNotesNeoAppState extends State<SmartisanNotesNeoApp> with WidgetsBindingObserver {
   final AppController _controller = AppController();
   String? _bootError;
   bool _precached = false;
-  DateTime? _pausedAt;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     _boot();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused) {
-      _pausedAt = DateTime.now();
-    } else if (state == AppLifecycleState.resumed) {
-      final paused = _pausedAt;
-      _pausedAt = null;
-      if (paused != null && DateTime.now().difference(paused) >= const Duration(seconds: 2)) {
-        _controller.lockAppIfEnabled();
-      }
+    if (state == AppLifecycleState.hidden || state == AppLifecycleState.paused) {
+      _controller.lockAppIfEnabled();
     }
+    if (state == AppLifecycleState.resumed) _controller.syncOnResume();
   }
 
   Future<void> _boot() async {
+    if (_bootError != null) setState(() => _bootError = null);
     try {
-      await _controller.init();
+      await _controller.init(overrideDataDir: widget.dataDirectory);
     } catch (e) {
       if (mounted) setState(() => _bootError = e.toString());
     }
@@ -100,7 +102,10 @@ class _SmartisanNotesNeoAppState extends State<SmartisanNotesNeoApp>
         };
 
         return MaterialApp(
-          title: '锤子便签',
+          onGenerateTitle: (context) => context.tr('锤子便签'),
+          locale: _controller.locale,
+          supportedLocales: const [Locale('zh'), Locale('en')],
+          localizationsDelegates: const [NotesLanguage(), ...GlobalMaterialLocalizations.delegates],
           debugShowCheckedModeBanner: false,
           themeMode: mode,
           theme: buildSmartisanThemeData(lightPalette, fontScale: _controller.fontScale),
@@ -113,34 +118,48 @@ class _SmartisanNotesNeoAppState extends State<SmartisanNotesNeoApp>
                 return _BootErrorView(error: _bootError!, palette: palette, onRetry: _boot);
               }
               if (!ready) {
-                return Scaffold(
-                  backgroundColor: palette.windowBg,
-                  body: const SizedBox.expand(),
-                );
+                return Scaffold(backgroundColor: palette.windowBg, body: const SizedBox.expand());
               }
-              return Stack(
-                fit: StackFit.expand,
-                children: [
-                  _WorkspaceShell(
-                    key: const ValueKey('workspace_shell'),
-                    controller: _controller,
-                  ),
-                  ValueListenableBuilder<bool>(
-                    valueListenable: _controller.appLockedNotifier,
-                    builder: (lockCtx, locked, _) {
-                      if (!locked) return const SizedBox.shrink();
-                      return SmartisanPinPage(
-                        key: const ValueKey('app_startup_lock'),
-                        controller: _controller,
-                        mode: SmartisanPinMode.verify,
-                        title: '输入密码',
-                        allowBack: false,
-                        onVerify: _controller.unlockApp,
-                        onUnlocked: (_) {},
-                      );
-                    },
-                  ),
-                ],
+              return _WorkspaceShell(controller: _controller);
+            },
+          ),
+          builder: (context, navigator) => ValueListenableBuilder<bool>(
+            valueListenable: _controller.appLockedNotifier,
+            child: navigator,
+            builder: (ctx, locked, content) {
+              final dark = Theme.of(ctx).brightness == Brightness.dark;
+              return AnnotatedRegion<SystemUiOverlayStyle>(
+                value: (dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark).copyWith(
+                  statusBarColor: Colors.transparent,
+                  systemNavigationBarColor: Colors.transparent,
+                  systemNavigationBarDividerColor: Colors.transparent,
+                  systemNavigationBarIconBrightness: dark ? Brightness.light : Brightness.dark,
+                  systemNavigationBarContrastEnforced: false,
+                  systemStatusBarContrastEnforced: false,
+                ),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    ExcludeFocus(
+                      excluding: locked,
+                      child: Offstage(offstage: locked, child: content),
+                    ),
+                    if (locked)
+                      Navigator(
+                        onGenerateRoute: (_) => MaterialPageRoute<void>(
+                          builder: (_) => SmartisanPinPage(
+                            key: const ValueKey('app_startup_lock'),
+                            controller: _controller,
+                            mode: SmartisanPinMode.verify,
+                            title: '输入密码',
+                            allowBack: false,
+                            onVerify: _controller.unlockApp,
+                            onUnlocked: (_) {},
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
               );
             },
           ),
@@ -151,11 +170,7 @@ class _SmartisanNotesNeoAppState extends State<SmartisanNotesNeoApp>
 }
 
 class _BootErrorView extends StatelessWidget {
-  const _BootErrorView({
-    required this.error,
-    required this.palette,
-    required this.onRetry,
-  });
+  const _BootErrorView({required this.error, required this.palette, required this.onRetry});
 
   final String error;
   final SmartisanPalette palette;
@@ -173,11 +188,18 @@ class _BootErrorView extends StatelessWidget {
             children: [
               Icon(Icons.error_outline_rounded, size: 44, color: palette.warningRed),
               const SizedBox(height: 12),
-              Text('核心引擎启动失败', style: TextStyle(color: palette.listTitle, fontSize: 17)),
+              Text(
+                context.tr('核心引擎启动失败'),
+                style: TextStyle(color: palette.listTitle, fontSize: 17),
+              ),
               const SizedBox(height: 8),
-              Text(error, textAlign: TextAlign.center, style: TextStyle(color: palette.timeText)),
+              Text(
+                error,
+                textAlign: TextAlign.center,
+                style: TextStyle(color: palette.timeText),
+              ),
               const SizedBox(height: 16),
-              FilledButton(onPressed: onRetry, child: const Text('重试')),
+              FilledButton(onPressed: onRetry, child: Text(context.tr('重试'))),
             ],
           ),
         ),
@@ -187,7 +209,7 @@ class _BootErrorView extends StatelessWidget {
 }
 
 class _WorkspaceShell extends StatefulWidget {
-  const _WorkspaceShell({super.key, required this.controller});
+  const _WorkspaceShell({required this.controller});
 
   final AppController controller;
 
@@ -203,20 +225,22 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
   String? _activeDetailNoteId;
   Future<NoteDetailModel?>? _activeDetailPrefetch;
   bool _activeDetailIsNew = false;
-  double _detailOriginY = 0.0;
+  bool _deletingDetail = false;
   bool _detailOpen = false;
   bool _closingDetail = false;
   bool _creatingNote = false;
   bool _draggingDetailBack = false;
   bool _folderPopoverOpen = false;
+  bool? _previousWide;
+  final _editorKey = GlobalKey();
 
   @override
   void initState() {
     super.initState();
     _detailTransitCtrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 320),
-      reverseDuration: SmartisanMotion.pageReverse,
+      duration: SmartisanMotion.pageTransit,
+      reverseDuration: SmartisanMotion.pageTransit,
     );
     _popoverAnim = AnimationController(
       vsync: this,
@@ -233,12 +257,7 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
     super.dispose();
   }
 
-  void _openNoteMobile(
-    String noteId, {
-    bool isNewNote = false,
-    NoteDetailModel? preloadedNote,
-    double? cardCenterY,
-  }) {
+  void _openNoteMobile(String noteId, {bool isNewNote = false, NoteDetailModel? preloadedNote}) {
     FocusScope.of(context).unfocus();
     widget.controller.selectedNoteIdNotifier.value = noteId;
     _editorHandle.barState.value = const NoteEditorBarState();
@@ -246,32 +265,66 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
       _popoverAnim.reverse();
       _folderPopoverOpen = false;
     }
-    var originY = 0.0;
-    if (cardCenterY != null) {
-      final h = MediaQuery.sizeOf(context).height;
-      final topBar = MediaQuery.paddingOf(context).top + SmartisanMetrics.titleBarHeight;
-      final bodyH = (h - topBar).clamp(200.0, 4000.0);
-      originY = (((cardCenterY - topBar) / bodyH) * 2.0 - 1.0).clamp(-0.82, 0.82);
-    }
     setState(() {
       _activeDetailNoteId = noteId;
-      _activeDetailPrefetch =
-          preloadedNote != null ? Future.value(preloadedNote) : RustCore.instance.getNote(noteId);
+      _activeDetailPrefetch = preloadedNote != null
+          ? Future.value(preloadedNote)
+          : widget.controller.core.getNote(noteId);
       _activeDetailIsNew = isNewNote;
-      _detailOriginY = originY;
+      _deletingDetail = false;
       _detailOpen = true;
     });
-    _detailTransitCtrl.forward(from: 0);
+    _detailTransitCtrl.value = 0;
+    _revealDetail();
   }
 
-  Future<void> _closeNoteMobile() async {
-    if (!_detailOpen || _closingDetail) return;
+  void _cancelBackGesture() {
+    if (!_draggingDetailBack) return;
+    _draggingDetailBack = false;
+    _revealDetail();
+  }
+
+  void _revealDetail() {
+    _detailTransitCtrl.animateTo(1, curve: Curves.easeInOut);
+  }
+
+  void _startDelete() {
+    setState(() => _deletingDetail = true);
+    _editorHandle.startDeleteAnim();
+  }
+
+  Future<void> _confirmDelete() async {
+    try {
+      await _editorHandle.softDelete();
+    } finally {
+      if (mounted && _deletingDetail) setState(() => _deletingDetail = false);
+    }
+  }
+
+  Future<void> _closeNoteMobile({bool afterDelete = false}) async {
+    if (!_detailOpen || _closingDetail || (_deletingDetail && !afterDelete)) return;
+    if (afterDelete) {
+      // The editor has saved and removed the note. Its paper has already
+      // folded into the trash, so there is no page left to slide away.
+      _detailTransitCtrl.value = 0;
+      setState(() {
+        _deletingDetail = false;
+        _detailOpen = false;
+        _activeDetailNoteId = null;
+        _activeDetailPrefetch = null;
+        _activeDetailIsNew = false;
+      });
+      return;
+    }
     _closingDetail = true;
     try {
-      await _editorHandle.prepareClose();
+      if (!await _editorHandle.prepareClose()) {
+        if (mounted) _revealDetail();
+        return;
+      }
       if (!mounted) return;
       setState(() => _detailOpen = false);
-      await _detailTransitCtrl.reverse();
+      await _detailTransitCtrl.animateBack(0, curve: Curves.easeInOut).orCancel;
       if (mounted && !_detailOpen) {
         setState(() {
           _activeDetailNoteId = null;
@@ -279,15 +332,19 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
           _activeDetailIsNew = false;
         });
       }
+    } on TickerCanceled {
+      return;
     } finally {
       _closingDetail = false;
     }
   }
 
   Future<void> _createAndOpen({required bool isWide}) async {
-    if (_creatingNote) return;
+    if (_creatingNote || _closingDetail || _deletingDetail) return;
     _creatingNote = true;
     try {
+      if ((isWide || _detailOpen) && !await _editorHandle.prepareClose()) return;
+      if (!mounted) return;
       final created = await widget.controller.createNewNote();
       if (!mounted) return;
       if (isWide) {
@@ -300,6 +357,71 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
     }
   }
 
+  Future<void> _switchNote(String id, {bool wide = true}) async {
+    if (_creatingNote ||
+        _closingDetail ||
+        id == (wide ? widget.controller.selectedNoteIdNotifier.value : _activeDetailNoteId)) {
+      return;
+    }
+    if (!await _editorHandle.prepareClose() || !mounted) return;
+    if (wide) {
+      widget.controller.selectedNoteIdNotifier.value = id;
+    } else {
+      _openNoteMobile(id);
+    }
+  }
+
+  Future<void> _openDialogue() async {
+    final c = widget.controller;
+    FocusScope.of(context).unfocus();
+    if (_creatingNote || _closingDetail || _detailOpen) return;
+    if (_previousWide == true && !await _editorHandle.prepareClose()) return;
+    if (!mounted) return;
+    final navigator = Navigator.of(context);
+    if (!c.hasAiConfigured) {
+      await navigator.push(SmartisanPaperRoute<void>(builder: (_) => AiConfigPage(controller: c)));
+      if (!mounted || !c.hasAiConfigured) return;
+    }
+    final docs = await navigator.push(
+      SmartisanPaperRoute<List<NoteDetailModel>>(builder: (_) => AiSourcesPage(controller: c)),
+    );
+    if (!mounted || docs == null || c.appLockedNotifier.value) return;
+    final answer = await navigator.push(
+      SmartisanPaperRoute<String>(
+        builder: (_) => AiDialoguePage(
+          controller: c,
+          source: '',
+          references: docs,
+          onEdited: _editorHandle.reloadIfSelected,
+          applyLabel: '存为新便签',
+          isSelection: false,
+          canSend: () async {
+            for (final doc in docs) {
+              final current = await c.core.getNote(doc.id);
+              if (current == null ||
+                  current.isLocked ||
+                  current.deletedAt != null ||
+                  current.rev != doc.rev ||
+                  current.content != doc.content) {
+                return false;
+              }
+            }
+            return mounted;
+          },
+        ),
+      ),
+    );
+    if (!mounted || answer == null || answer.isEmpty) return;
+    try {
+      final created = await c.createNewNote(initialContent: answer);
+      if (mounted && _previousWide != true) {
+        _openNoteMobile(created.id, preloadedNote: created);
+      }
+    } catch (_) {
+      if (mounted) showSmartisanToast(context, '保存失败，请检查本机存储空间');
+    }
+  }
+
   void _openSettings() {
     FocusScope.of(context).unfocus();
     if (_folderPopoverOpen) {
@@ -307,9 +429,7 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
       setState(() => _folderPopoverOpen = false);
     }
     Navigator.of(context).push(
-      SmartisanPaperRoute<void>(
-        builder: (_) => SettingsPage(controller: widget.controller),
-      ),
+      SmartisanSettingsRoute<void>(builder: (_) => SettingsPage(controller: widget.controller)),
     );
   }
 
@@ -325,45 +445,21 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
     }
   }
 
-  Future<void> _showCreateFolderDialog() async {
-    final isDark = widget.controller.paletteFor(context).isDark;
-    final name = await showSmartisanInputDialog(
-      context: context,
-      isDark: isDark,
-      title: '新建文件夹',
-      hintText: '输入文件夹名称',
-    );
-    if (name != null && name.isNotEmpty) {
-      await widget.controller.createFolder(name);
-    }
-  }
-
-  Future<void> _showRenameFolderDialog(FolderModel folder) async {
-    final isDark = widget.controller.paletteFor(context).isDark;
-    final name = await showSmartisanInputDialog(
-      context: context,
-      isDark: isDark,
-      title: '重命名文件夹',
-      initialValue: folder.name,
-      hintText: '输入新名称',
-      confirmText: '保存',
-    );
-    if (name != null && name.isNotEmpty) {
-      await widget.controller.renameFolder(folder.id, name);
-    }
-  }
-
   Future<void> _confirmDeleteFolders(List<FolderModel> targets) async {
     if (targets.isEmpty) return;
     final isDark = widget.controller.paletteFor(context).isDark;
-    final title = targets.length == 1
+    final title = context.english
+        ? (targets.length == 1
+              ? 'Delete “${targets.first.name}”?'
+              : 'Delete ${targets.length} folders?')
+        : targets.length == 1
         ? '删除「${targets.first.name}」？'
         : '删除选中的 ${targets.length} 个文件夹？';
     final ok = await showSmartisanDialog(
       context: context,
       isDark: isDark,
       title: title,
-      message: '文件夹内的便签将保留在「全部便签」中。',
+      message: context.tr('文件夹内的便签将保留在「全部便签」中。'),
       confirmText: '删除',
       destructive: true,
     );
@@ -378,7 +474,7 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
       context: context,
       isDark: isDark,
       title: '清空回收站？',
-      message: '回收站中的所有便签将被永久删除，无法恢复。',
+      message: context.tr('回收站中的所有便签将被永久删除，无法恢复。'),
       confirmText: '清空',
       destructive: true,
     );
@@ -391,6 +487,14 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
   Widget build(BuildContext context) {
     final p = widget.controller.paletteFor(context);
     final isWide = MediaQuery.sizeOf(context).width >= 820;
+    if (_previousWide == true && !isWide) {
+      _activeDetailNoteId = widget.controller.selectedNoteIdNotifier.value;
+      _activeDetailPrefetch = null;
+      _activeDetailIsNew = widget.controller.newNoteId == _activeDetailNoteId;
+      _detailOpen = _activeDetailNoteId != null;
+      _detailTransitCtrl.value = _detailOpen ? 1 : 0;
+    }
+    _previousWide = isWide;
 
     return CallbackShortcuts(
       bindings: {
@@ -426,85 +530,63 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
           children: [
             SmartisanWoodBackground(
               isDark: isDark,
+              showBarShadow: !_deletingDetail,
               child: Column(
                 children: [
-                  _buildSharedTitleBar(c, p),
+                  IgnorePointer(ignoring: _deletingDetail, child: _buildSharedTitleBar(c, p)),
                   Expanded(
                     child: LayoutBuilder(
                       builder: (ctx, box) {
                         final w = box.maxWidth;
+                        final listView = NotesListView(
+                          controller: c,
+                          palette: p,
+                          externalTitleBar: true,
+                          onOpenNote: (NoteSummaryModel n) => _openNoteMobile(n.id),
+                          onCreateNote: () => _createAndOpen(isWide: false),
+                          onOpenSettings: _openSettings,
+                        );
+                        final editor = _activeDetailNoteId == null
+                            ? null
+                            : NoteEditorPage(
+                                key: _editorKey,
+                                controller: c,
+                                noteId: _activeDetailNoteId!,
+                                prefetchedNote: _activeDetailPrefetch,
+                                pageEntrance: _detailTransitCtrl,
+                                externalTitleBar: true,
+                                isNewNote: _activeDetailIsNew,
+                                handle: _editorHandle,
+                                onRequestClose: () =>
+                                    _closeNoteMobile(afterDelete: _deletingDetail),
+                                onOpenLinkedNote: (id) => _switchNote(id, wide: false),
+                              );
                         return AnimatedBuilder(
                           animation: _detailTransitCtrl,
                           builder: (ctx, _) {
                             final v = _detailTransitCtrl.value;
-                            final isReversing =
-                                _detailTransitCtrl.status == AnimationStatus.reverse;
-
-                            double slideT;
-                            double detailScale;
-                            double listScale;
-                            if (_draggingDetailBack) {
-                              slideT = v;
-                              detailScale = 0.96 + 0.04 * slideT;
-                              listScale = 1.0 - 0.025 * slideT;
-                            } else if (isReversing) {
-                              slideT = 1.0 - SmartisanMotion.decelerateExpo.transform(1.0 - v);
-                              detailScale = 0.95 + 0.05 * slideT;
-                              listScale = 1.0 - 0.025 * slideT;
-                            } else {
-                              slideT = SmartisanMotion.decelerateExpo.transform(v);
-                              detailScale = 0.935 + 0.065 * slideT;
-                              listScale = 1.0 - 0.025 * slideT;
-                            }
-
-                            final showList = slideT < 0.999 || _activeDetailNoteId == null;
-                            final showDetail =
-                                _activeDetailNoteId != null && (_detailOpen || v > 0.001);
-
+                            // SlidePushAnimation translates two full-width frames together.
                             return Stack(
                               clipBehavior: Clip.hardEdge,
                               children: [
                                 Offstage(
                                   key: const ValueKey('mobile_list_pane'),
-                                  offstage: !showList,
+                                  offstage: v == 1 && editor != null,
                                   child: Transform.translate(
-                                    offset: Offset(-slideT * w * 0.28, 0),
-                                    child: Transform.scale(
-                                      scale: listScale,
-                                      alignment: Alignment(0.0, _detailOriginY),
-                                      child: IgnorePointer(
-                                        ignoring: _detailOpen,
-                                        child: NotesListView(
-                                          controller: c,
-                                          palette: p,
-                                          externalTitleBar: true,
-                                          onOpenNote: (NoteSummaryModel n, {double? cardCenterY}) =>
-                                              _openNoteMobile(n.id, cardCenterY: cardCenterY),
-                                          onCreateNote: () => _createAndOpen(isWide: false),
-                                          onOpenSettings: _openSettings,
-                                        ),
-                                      ),
+                                    offset: Offset(-v * w, 0),
+                                    child: IgnorePointer(
+                                      ignoring: _detailOpen || _closingDetail,
+                                      child: RepaintBoundary(child: listView),
                                     ),
                                   ),
                                 ),
-                                if (showDetail)
+                                if (editor != null)
                                   Transform.translate(
                                     key: ValueKey('mobile_detail_pane_$_activeDetailNoteId'),
-                                    offset: Offset((1.0 - slideT) * w, 0),
-                                    child: Transform.scale(
-                                      scale: detailScale,
-                                      alignment: Alignment(0.0, _detailOriginY),
-                                      child: NoteEditorPage(
-                                        key: ValueKey(_activeDetailNoteId),
-                                        controller: c,
-                                        noteId: _activeDetailNoteId!,
-                                        prefetchedNote: _activeDetailPrefetch,
-                                        externalTitleBar: true,
-                                        isNewNote: _activeDetailIsNew,
-                                        handle: _editorHandle,
-                                        onRequestClose: _closeNoteMobile,
-                                        onOpenLinkedNote: (id) => _openNoteMobile(id),
-                                      ),
+                                    offset: Offset((1.0 - v) * w, 0),
+                                    child: IgnorePointer(
+                                      ignoring: _deletingDetail || _closingDetail,
+                                      child: RepaintBoundary(child: editor),
                                     ),
                                   ),
                                 if (_detailOpen)
@@ -514,34 +596,38 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
                                     top: 0,
                                     bottom: 0,
                                     width: 22,
-                                    child: GestureDetector(
+                                    child: Listener(
                                       behavior: HitTestBehavior.translucent,
-                                      onHorizontalDragStart: (_) {
-                                        if (_editorHandle.barState.value.editing) return;
-                                        setState(() => _draggingDetailBack = true);
-                                      },
-                                      onHorizontalDragUpdate: (details) {
-                                        if (!_draggingDetailBack || w <= 0) return;
-                                        _detailTransitCtrl.value =
-                                            (_detailTransitCtrl.value - details.delta.dx / w)
-                                                .clamp(0.0, 1.0);
-                                      },
-                                      onHorizontalDragEnd: (details) {
-                                        if (!_draggingDetailBack) return;
-                                        final shouldClose = _detailTransitCtrl.value < 0.68 ||
-                                            (details.primaryVelocity ?? 0) > 360;
-                                        setState(() => _draggingDetailBack = false);
-                                        if (shouldClose) {
-                                          _closeNoteMobile();
-                                        } else {
-                                          _detailTransitCtrl.forward();
-                                        }
-                                      },
-                                      onHorizontalDragCancel: () {
-                                        if (!_draggingDetailBack) return;
-                                        setState(() => _draggingDetailBack = false);
-                                        _detailTransitCtrl.forward();
-                                      },
+                                      onPointerCancel: (_) => _cancelBackGesture(),
+                                      child: GestureDetector(
+                                        behavior: HitTestBehavior.translucent,
+                                        onHorizontalDragStart: (_) {
+                                          if (_closingDetail ||
+                                              _deletingDetail ||
+                                              _editorHandle.barState.value.editing) {
+                                            return;
+                                          }
+                                          _detailTransitCtrl.stop();
+                                          _draggingDetailBack = true;
+                                        },
+                                        onHorizontalDragUpdate: (details) {
+                                          if (!_draggingDetailBack || w <= 0) return;
+                                          _detailTransitCtrl.value =
+                                              (_detailTransitCtrl.value - details.delta.dx / w)
+                                                  .clamp(0.0, 1.0);
+                                        },
+                                        onHorizontalDragEnd: (details) {
+                                          if (!_draggingDetailBack) return;
+                                          final shouldClose = _detailTransitCtrl.value < 0.5;
+                                          _draggingDetailBack = false;
+                                          if (shouldClose) {
+                                            _closeNoteMobile();
+                                          } else {
+                                            _revealDetail();
+                                          }
+                                        },
+                                        onHorizontalDragCancel: _cancelBackGesture,
+                                      ),
                                     ),
                                   ),
                               ],
@@ -560,12 +646,22 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
                 palette: p,
                 animation: _popoverAnim,
                 onClose: _toggleFolderPopover,
-                onCreateFolder: _showCreateFolderDialog,
-                onRenameFolder: _showRenameFolderDialog,
+                onCreateFolder: () => showFolderNameDialog(context, c),
+                onRenameFolder: (folder) => showFolderNameDialog(context, c, folder: folder),
                 onDeleteFolders: _confirmDeleteFolders,
               ),
           ],
         ),
+      ),
+    );
+  }
+
+  static Widget _navTransition(Widget child, Animation<double> progress) {
+    return FadeTransition(
+      opacity: progress,
+      child: SlideTransition(
+        position: Tween<Offset>(begin: const Offset(0, -0.10), end: Offset.zero).animate(progress),
+        child: child,
       ),
     );
   }
@@ -580,163 +676,159 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
           builder: (ctx, ed, _) {
             return SmartisanTitleBar(
               palette: p,
-              title: _detailOpen ? '' : c.currentScopeTitle,
-              showDropdownArrow: !_detailOpen,
+              title: c.scopeKind == ActiveScopeKind.folder
+                  ? c.currentScopeTitle
+                  : context.tr(c.currentScopeTitle),
+              detailProgress: _activeDetailNoteId == null ? null : _detailTransitCtrl,
+              showDropdownArrow: true,
               dropdownExpanded: _folderPopoverOpen,
               onTitleTap: _detailOpen ? null : _toggleFolderPopover,
-              leading: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 180),
-                child: _detailOpen
+              detailLeading: AnimatedSwitcher(
+                duration: SmartisanMotion.navTransit,
+                transitionBuilder: _navTransition,
+                child: Row(
+                  key: ValueKey('detail_lead_${ed.editing}'),
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SmartisanTitleBarIconButton(
+                      isDark: isDark,
+                      assetKey: 'btn_back',
+                      tooltip: context.tr('返回'),
+                      onTap: _closeNoteMobile,
+                    ),
+                    if (ed.editing) ...[
+                      const SizedBox(width: 6),
+                      SmartisanUndoRedoButton(
+                        isDark: isDark,
+                        isRedo: false,
+                        enabled: ed.canUndo,
+                        tooltip: context.tr('撤销'),
+                        onTap: _editorHandle.undo,
+                      ),
+                      const SizedBox(width: 6),
+                      SmartisanUndoRedoButton(
+                        isDark: isDark,
+                        isRedo: true,
+                        enabled: ed.canRedo,
+                        tooltip: context.tr('重做'),
+                        onTap: _editorHandle.redo,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              leading: ListLeadingActions(
+                key: const ValueKey('list_settings'),
+                controller: c,
+                isDark: isDark,
+                onSettings: _openSettings,
+              ),
+              detailTrailing: AnimatedSwitcher(
+                duration: SmartisanMotion.navTransit,
+                transitionBuilder: _navTransition,
+                child: (!ed.ready || ed.isLocked
+                    ? const SizedBox(key: ValueKey('detail_empty'), width: 1)
+                    : ed.isTrash
                     ? Row(
-                        key: ValueKey('detail_lead_${ed.editing}'),
+                        key: const ValueKey('detail_trash'),
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           SmartisanTitleBarIconButton(
                             isDark: isDark,
-                            assetKey: 'btn_back',
-                            tooltip: '返回',
-                            onTap: _closeNoteMobile,
+                            assetKey: 'btn_delete',
+                            tooltip: context.tr('彻底删除'),
+                            onTap: _editorHandle.purge,
                           ),
-                          if (ed.editing) ...[
-                            const SizedBox(width: 6),
-                            SmartisanUndoRedoButton(
-                              isDark: isDark,
-                              isRedo: false,
-                              enabled: ed.canUndo,
-                              tooltip: '撤销',
-                              onTap: _editorHandle.undo,
-                            ),
-                            const SizedBox(width: 6),
-                            SmartisanUndoRedoButton(
-                              isDark: isDark,
-                              isRedo: true,
-                              enabled: ed.canRedo,
-                              tooltip: '重做',
-                              onTap: _editorHandle.redo,
-                            ),
-                          ],
+                          const SizedBox(width: 8),
+                          SmartisanTitleBarIconButton(
+                            isDark: isDark,
+                            assetKey: 'btn_restore',
+                            tooltip: context.tr('恢复便签'),
+                            onTap: _editorHandle.restore,
+                          ),
                         ],
                       )
-                    : SmartisanTitleBarIconButton(
-                        key: const ValueKey('list_settings'),
-                        isDark: isDark,
-                        assetKey: 'btn_settings',
-                        tooltip: '设置',
-                        onTap: _openSettings,
-                      ),
-              ),
-              trailing: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 180),
-                child: _detailOpen
-                    ? (!ed.ready || ed.isLocked
-                        ? const SizedBox(key: ValueKey('detail_empty'), width: 1)
-                        : ed.isTrash
-                            ? Row(
-                                key: const ValueKey('detail_trash'),
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  SmartisanTitleBarIconButton(
-                                    isDark: isDark,
-                                    assetKey: 'btn_delete',
-                                    tooltip: '彻底删除',
-                                    onTap: _editorHandle.purge,
-                                  ),
-                                  const SizedBox(width: 8),
-                                  SmartisanTitleBarIconButton(
-                                    isDark: isDark,
-                                    assetKey: 'btn_restore',
-                                    tooltip: '恢复便签',
-                                    onTap: _editorHandle.restore,
-                                  ),
-                                ],
-                              )
-                            : ed.editing
-                                ? Row(
-                                    key: const ValueKey('detail_edit'),
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      SmartisanTitleBarIconButton(
-                                        isDark: isDark,
-                                        assetKey: 'btn_ai',
-                                        tooltip: 'AI 写作助手',
-                                        onTap: _editorHandle.openAi,
-                                      ),
-                                      const SizedBox(width: 6),
-                                      SmartisanTitleBarIconButton(
-                                        isDark: isDark,
-                                        assetKey: 'btn_pic',
-                                        tooltip: '插入图片',
-                                        onTap: _editorHandle.pickImage,
-                                      ),
-                                      const SizedBox(width: 6),
-                                      SmartisanTitleBarIconButton(
-                                        isDark: isDark,
-                                        assetKey: 'btn_save',
-                                        tooltip: '完成',
-                                        onTap: _editorHandle.doneEdit,
-                                      ),
-                                    ],
-                                  )
-                                : Row(
-                                    key: const ValueKey('detail_view'),
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      SmartisanTitleBarIconButton(
-                                        isDark: isDark,
-                                        assetKey: 'btn_ai',
-                                        tooltip: 'AI 写作助手',
-                                        onTap: _editorHandle.openAi,
-                                      ),
-                                      const SizedBox(width: 6),
-                                      SmartisanTrashAnimButton(
-                                        isDark: isDark,
-                                        onDeleteStart: _editorHandle.startDeleteAnim,
-                                        onDeleteConfirmed: _editorHandle.softDelete,
-                                      ),
-                                      const SizedBox(width: 6),
-                                      SmartisanTitleBarIconButton(
-                                        isDark: isDark,
-                                        assetKey: 'btn_share',
-                                        tooltip: '以图片形式分享',
-                                        onTap: _editorHandle.openShare,
-                                      ),
-                                    ],
-                                  ))
-                    : (c.scopeKind == ActiveScopeKind.trash
-                        ? SmartisanTitleBarIconButton(
-                            key: const ValueKey('list_clear_trash'),
+                    : ed.editing
+                    ? Row(
+                        key: const ValueKey('detail_edit'),
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SmartisanTitleBarIconButton(
                             isDark: isDark,
-                            assetKey: 'btn_delete',
-                            enabled: c.notes.isNotEmpty,
-                            tooltip: '清空回收站',
-                            onTap: _confirmEmptyTrash,
-                          )
-                        : Row(
-                            key: const ValueKey('list_actions'),
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              SmartisanTitleBarIconButton(
-                                isDark: isDark,
-                                assetKey: (c.sortBy == 'updated_asc' || c.sortBy == 'created_asc')
-                                    ? 'btn_sort_up'
-                                    : 'btn_sort_down',
-                                tooltip: '切换排序',
-                                onTap: () async {
-                                  await c.toggleSortOrder();
-                                  if (!ctx.mounted) return;
-                                  showSmartisanToast(ctx, '已切换：${c.sortOrderLabel}');
-                                },
-                              ),
-                              const SizedBox(width: 6),
-                              SmartisanTitleBarIconButton(
-                                isDark: isDark,
-                                assetKey: 'btn_create',
-                                tooltip: '新建便签',
-                                onTap: () => _createAndOpen(isWide: false),
-                              ),
-                            ],
-                          )),
+                            assetKey: 'btn_ai',
+                            tooltip: context.tr('AI 写作助手'),
+                            onTap: _editorHandle.openAi,
+                          ),
+                          const SizedBox(width: 6),
+                          SmartisanTitleBarIconButton(
+                            isDark: isDark,
+                            assetKey: 'btn_pic',
+                            tooltip: context.tr('插入图片'),
+                            onTap: _editorHandle.pickImage,
+                          ),
+                          const SizedBox(width: 6),
+                          SmartisanTitleBarIconButton(
+                            isDark: isDark,
+                            assetKey: 'btn_save',
+                            tooltip: context.tr('完成'),
+                            onTap: _editorHandle.doneEdit,
+                          ),
+                        ],
+                      )
+                    : Row(
+                        key: const ValueKey('detail_view'),
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SmartisanTitleBarIconButton(
+                            isDark: isDark,
+                            assetKey: 'btn_ai',
+                            tooltip: context.tr('AI 写作助手'),
+                            onTap: _editorHandle.openAi,
+                          ),
+                          const SizedBox(width: 6),
+                          SmartisanTrashAnimButton(
+                            isDark: isDark,
+                            onDeleteStart: _startDelete,
+                            onDeleteConfirmed: _confirmDelete,
+                          ),
+                          const SizedBox(width: 6),
+                          SmartisanTitleBarIconButton(
+                            isDark: isDark,
+                            assetKey: 'btn_share',
+                            tooltip: context.tr('分享'),
+                            onTap: _editorHandle.openShare,
+                          ),
+                        ],
+                      )),
               ),
+              trailing: (c.scopeKind == ActiveScopeKind.trash
+                  ? SmartisanTitleBarIconButton(
+                      key: const ValueKey('list_clear_trash'),
+                      isDark: isDark,
+                      assetKey: 'btn_delete',
+                      enabled: c.notes.isNotEmpty,
+                      tooltip: context.tr('清空回收站'),
+                      onTap: _confirmEmptyTrash,
+                    )
+                  : Row(
+                      key: const ValueKey('list_actions'),
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        SmartisanTitleBarIconButton(
+                          isDark: isDark,
+                          assetKey: 'note_list_knowledge',
+                          tooltip: context.tr('AI 对话'),
+                          onTap: _openDialogue,
+                        ),
+                        const SizedBox(width: 6),
+                        SmartisanTitleBarIconButton(
+                          isDark: isDark,
+                          assetKey: 'btn_create',
+                          tooltip: context.tr('新建便签'),
+                          onTap: () => _createAndOpen(isWide: false),
+                        ),
+                      ],
+                    )),
             );
           },
         );
@@ -754,8 +846,10 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
             child: NotesListView(
               controller: c,
               palette: p,
-              onOpenNote: (NoteSummaryModel n, {double? cardCenterY}) =>
-                  c.selectedNoteIdNotifier.value = n.id,
+              isSplitPane: true,
+              onOpenDialogue: _openDialogue,
+              onBeforeChange: _editorHandle.prepareClose,
+              onOpenNote: (NoteSummaryModel n) => _switchNote(n.id),
               onCreateNote: () => _createAndOpen(isWide: true),
               onOpenSettings: _openSettings,
             ),
@@ -766,14 +860,18 @@ class _WorkspaceShellState extends State<_WorkspaceShell> with TickerProviderSta
               valueListenable: c.selectedNoteIdNotifier,
               builder: (ctx, noteId, _) {
                 if (noteId == null) {
-                  return Center(child: Text('选择或新建一篇便签', style: TextStyle(color: p.timeText)));
+                  return Center(
+                    child: Text(context.tr('选择或新建一篇便签'), style: TextStyle(color: p.timeText)),
+                  );
                 }
                 return NoteEditorPage(
-                  key: ValueKey(noteId),
+                  key: _editorKey,
                   controller: c,
                   noteId: noteId,
                   embedded: true,
-                  onOpenLinkedNote: (id) => c.selectedNoteIdNotifier.value = id,
+                  handle: _editorHandle,
+                  isNewNote: c.newNoteId == noteId,
+                  onOpenLinkedNote: _switchNote,
                 );
               },
             ),

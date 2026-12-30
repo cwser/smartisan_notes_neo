@@ -237,12 +237,12 @@ class SmartisanPalette {
         dividerLight: Color(0x0DFFFFFF),
         markdownAccent: Color(0xFF98BF6F),
         markdownAccentPressed: Color(0xFF7FA854),
-        searchMatch: Color(0xFFE65C53),
+        searchMatch: Color(0xFFFF5D52),
         favStar: Color(0xFFFDB92A),
         linkBlue: Color(0xFF6B9DFF),
         warningRed: Color(0xFFFF5D52),
         successGreen: Color(0xFF79AD31),
-        pullRefreshText: Color(0xFFCFCFCF),
+        pullRefreshText: Color(0xFF727272),
       );
     }
 
@@ -259,31 +259,31 @@ class SmartisanPalette {
       paperBg: paper,
       cardBg: const Color(0xFFFBF8F1),
       surfaceElevated: const Color(0xFFFAFAFA),
-      settingsBg: const Color(0xFFF1F1F1),
+      settingsBg: const Color(0xFFE6E6E6),
       settingsCardBg: const Color(0xFFFFFFFF),
       settingsBarBg: const Color(0xFFF5F5F5),
       titleBarColor: const Color(0xFF786353),
       titleBarText: const Color(0xFFFFFFFF),
       titleBarShadow: const Color(0xFF453D3B),
       deleteWoodBg: const Color(0xFF613B24),
-      listTitle: const Color(0xFF5C3C2A),
-      bodyText: const Color(0xD15C3C2A),
+      listTitle: const Color(0xFF6E432F),
+      bodyText: const Color(0xFF734F2C),
       quoteText: const Color(0xFF9E836C),
-      timeText: const Color(0x705C3C2A),
-      detailTimeText: const Color(0x545C3C2A),
+      timeText: const Color(0xFFB9A691),
+      detailTimeText: const Color(0xFFB9A691),
       folderText: const Color(0xA85C3C2A),
-      cursorColor: const Color(0xFF8B6952),
+      cursorColor: const Color(0xFFAB8A72),
       selectionBg: const Color(0x335C3C2A),
       dividerDark: const Color(0x185C3C2A),
       dividerLight: const Color(0x88FFFFFF),
       markdownAccent: const Color(0xFF95AC3E),
       markdownAccentPressed: const Color(0xFF7D9812),
-      searchMatch: const Color(0xFFE65C53),
+      searchMatch: const Color(0xFFD16D62),
       favStar: const Color(0xFFFDB92A),
       linkBlue: const Color(0xFF5C89F2),
       warningRed: const Color(0xFFCC3E39),
       successGreen: const Color(0xFF79AD31),
-      pullRefreshText: const Color(0xFF9A7F6B),
+      pullRefreshText: const Color(0xFFB9A691),
     );
   }
 }
@@ -310,28 +310,29 @@ class SmartisanMotion {
   static const Duration pageTransit = Duration(milliseconds: 300);
   static const Duration pageReverse = Duration(milliseconds: 280);
   static const Duration popupEnter = Duration(milliseconds: 150);
-  static const Duration popupExit = Duration(milliseconds: 100);
+  static const Duration popupExit = Duration(milliseconds: 150);
   static const Duration bottomSheet = Duration(milliseconds: 300);
   static const Duration navTransit = Duration(milliseconds: 150);
-  static const Duration slideReveal = Duration(milliseconds: 200);
+  static const Duration slideReveal = Duration(milliseconds: 130);
 
+  static const Curve pageCurve = _SmartisanDecelerateCurve(1.0);
   static const Curve decelerateExpo = _SmartisanDecelerateCurve(3.0);
   static const Curve decelerateQuint = _SmartisanDecelerateCurve(2.0);
 }
 
 class SmartisanMetrics {
-  static const double titleBarHeight = 48.0;
-  static const double detailHeaderHeight = 50.3;
-  static const double quickInputBarHeight = 42.66;
-  static const double rtfInputBarHeight = 45.0;
-  static const double pullSyncHeaderHeight = 80.0;
-  static const double detailPaddingLeft = 39.0;
-  static const double detailPaddingRight = 18.0;
+  static const double titleBarHeight = 44.0;
+  static const double detailHeaderHeight = 39.0;
+  static const double quickInputBarHeight = 40.0;
+  static const double rtfInputBarHeight = 49.0;
+  static const double pullSyncHeaderHeight = 60.0;
+  static const double detailPaddingLeft = 31.0;
+  static const double detailPaddingRight = 9.0;
   static const double listTitleSize = 16.5;
   static const double detailBodySize = 16.0;
   static const double detailQuoteSize = 14.0;
   static const double detailCaptionSize = 14.5;
-  static const double settingItemTextSize = 17.5;
+  static const double settingItemTextSize = 17.0;
 }
 
 ThemeData buildSmartisanThemeData(SmartisanPalette p, {double fontScale = 1.0}) {

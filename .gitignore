@@ -1,11 +1,23 @@
+# OS & Editor
 .DS_Store
 *.swp
+*.iml
 .idea/
 .vscode/
+app/.idea/
 
+# Local agent / env / signing secrets
+AGENTS.md
+.env
+.env.*
+*.keystore
+*.jks
+key.properties
+
+# Rust build outputs
 rust/target/
-rust/Cargo.lock
 
+# Flutter build & generated local files
 app/build/
 app/.dart_tool/
 app/.flutter-plugins
@@ -14,14 +26,29 @@ app/ios/Pods/
 app/macos/Pods/
 app/ios/.symlinks/
 app/macos/.symlinks/
+app/ios/Flutter/ephemeral/
+app/ios/Flutter/Generated.xcconfig
+app/ios/Flutter/flutter_export_environment.sh
 app/android/.gradle/
+app/android/.kotlin/
 app/android/local.properties
 app/windows/flutter/ephemeral/
 app/macos/Flutter/ephemeral/
+
+# Native compiled artifacts
 app/ios/RustCore/
 app/macos/RustCore/
 app/android/app/src/main/jniLibs/
 
+# Local databases & release packages
 *.db
 *.db-wal
 *.db-shm
+dist/
+release/
+*.dmg
+*.apk
+*.aab
+*.ipa
+*.msix
+

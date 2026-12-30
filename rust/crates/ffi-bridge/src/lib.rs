@@ -3,25 +3,22 @@ use std::ffi::{CStr, CString, c_char};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use anyhow::{Result, anyhow};
+use anyhow::{Context, Result, anyhow};
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use core_ai::{AiChatMessage, AiProfile, AiWriteAction, stream_ai_write, stream_chat};
 use core_crypto::{create_passphrase_verifier, verify_passphrase};
-use core_domain::{
-    NoteFilter, PaperStyle, SyncStatus, compute_line_diff, to_markdown_document,
-};
+use core_domain::{NoteFilter, PaperStyle, SyncStatus, compute_line_diff, to_markdown_document};
 use core_storage::NoteStore;
-use core_sync::{SyncBackend, SyncConfig, SyncEngine, WebDavBackend};
+use core_sync::{SyncConfig, SyncEngine, WebDavBackend};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::runtime::Runtime;
-use tokio::sync::mpsc;
-use tokio::task::JoinHandle;
+use tokio::sync::oneshot;
 
 struct AppRuntime {
     store: NoteStore,
     rt: Runtime,
-    streams: Mutex<HashMap<u64, JoinHandle<()>>>,
+    streams: Mutex<HashMap<u64, oneshot::Sender<()>>>,
     next_stream_id: AtomicU64,
 }
 
@@ -141,19 +138,27 @@ pub extern "C" fn sn_stream_start(
 
     let stream_id = app.next_stream_id.fetch_add(1, Ordering::Relaxed);
     let app_clone = Arc::clone(&app);
-    let handle = app.rt.spawn(async move {
-        let result = run_stream(&app_clone, &method_name, payload, cb).await;
-        if let Err(e) = result {
-            emit_event(cb, json!({ "type": "error", "message": e.to_string() }));
-        }
+    let (cancel_tx, cancel_rx) = oneshot::channel();
+    let Ok(mut streams) = app.streams.lock() else {
+        emit_event(cb, json!({"type":"error","message":"无法启动 AI 任务"}));
+        return 0;
+    };
+    streams.insert(stream_id, cancel_tx);
+    drop(streams);
+    app.rt.spawn(async move {
+        let terminal = tokio::select! {
+            biased;
+            _ = cancel_rx => json!({"type":"cancelled"}),
+            result = run_stream(&method_name, payload, cb) => match result {
+                Ok(event) => event,
+                Err(e) => json!({"type":"error","message":e.to_string()}),
+            }
+        };
         if let Ok(mut map) = app_clone.streams.lock() {
             map.remove(&stream_id);
         }
+        emit_event(cb, terminal);
     });
-
-    if let Ok(mut map) = app.streams.lock() {
-        map.insert(stream_id, handle);
-    }
     stream_id
 }
 
@@ -162,7 +167,7 @@ pub extern "C" fn sn_stream_cancel(stream_id: u64) {
     if let Ok(app) = current_runtime() {
         if let Ok(mut map) = app.streams.lock() {
             if let Some(h) = map.remove(&stream_id) {
-                h.abort();
+                let _ = h.send(());
             }
         }
     }
@@ -221,6 +226,17 @@ fn dispatch_call(app: &AppRuntime, method: &str, p: Value) -> Result<Value> {
             let id = req_str(&p, "id")?;
             Ok(serde_json::to_value(store.get_note(&id)?)?)
         }
+        "notes.export" => {
+            let ids = serde_json::from_value(p["ids"].clone())?;
+            let notes = store.export_notes(p["folder_id"].as_str(), ids)?;
+            Ok(Value::Array(notes))
+        }
+        "notes.transfer_keys" => Ok(serde_json::to_value(store.transfer_keys()?)?),
+        "notes.import" => {
+            let mut payload = p;
+            let notes = serde_json::from_value(payload["notes"].take())?;
+            Ok(json!({"imported": store.import_notes(notes)?}))
+        }
         "notes.create" => {
             let folder_id = p
                 .get("folder_id")
@@ -234,6 +250,15 @@ fn dispatch_call(app: &AppRuntime, method: &str, p: Value) -> Result<Value> {
             let note = store.create_note(folder_id, content)?;
             Ok(serde_json::to_value(note)?)
         }
+        "notes.apply_ai_edit" => {
+            let note = store.apply_ai_edit(
+                &req_str(&p, "id")?,
+                p["rev"].as_i64().context("缺少版本号")?,
+                &req_str(&p, "original")?,
+                &req_str(&p, "content")?,
+            )?;
+            Ok(serde_json::to_value(note)?)
+        }
         "notes.update" => {
             let id = req_str(&p, "id")?;
             let mut note = store
@@ -242,6 +267,7 @@ fn dispatch_call(app: &AppRuntime, method: &str, p: Value) -> Result<Value> {
             let mut content_changed = false;
             let mut folder_changed = false;
             if let Some(content) = p.get("content").and_then(|v| v.as_str()) {
+                anyhow::ensure!(!note.is_locked, "请先解密私密便签");
                 if note.content != content {
                     note.content = content.to_string();
                     content_changed = true;
@@ -295,7 +321,14 @@ fn dispatch_call(app: &AppRuntime, method: &str, p: Value) -> Result<Value> {
         "notes.search" => {
             let query = req_str(&p, "query")?;
             let limit = p.get("limit").and_then(|v| v.as_u64()).unwrap_or(40) as usize;
-            Ok(serde_json::to_value(store.search_notes(&query, limit)?)?)
+            let folder_id = p.get("folder_id").and_then(|v| v.as_str());
+            let starred = p
+                .get("starred_only")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            Ok(serde_json::to_value(
+                store.search_in_scope(&query, limit, folder_id, starred)?,
+            )?)
         }
         "tags.list" => Ok(serde_json::to_value(store.list_tags()?)?),
         "notes.backlinks" => {
@@ -315,7 +348,9 @@ fn dispatch_call(app: &AppRuntime, method: &str, p: Value) -> Result<Value> {
         "notes.diff" => {
             let old_text = req_str(&p, "old_text")?;
             let new_text = req_str(&p, "new_text")?;
-            Ok(serde_json::to_value(compute_line_diff(&old_text, &new_text))?)
+            Ok(serde_json::to_value(compute_line_diff(
+                &old_text, &new_text,
+            ))?)
         }
         "notes.export_markdown" => {
             let id = req_str(&p, "id")?;
@@ -328,10 +363,17 @@ fn dispatch_call(app: &AppRuntime, method: &str, p: Value) -> Result<Value> {
             let has = store.get_setting("vault_verifier")?.is_some();
             Ok(json!({ "configured": has }))
         }
+        "vault.change_passphrase" => {
+            store.change_passphrase(&req_str(&p, "old")?, &req_str(&p, "new")?)?;
+            Ok(json!({"configured":true}))
+        }
         "vault.set_passphrase" => {
+            anyhow::ensure!(
+                store.get_setting("vault_verifier")?.is_none(),
+                "已有密码，请使用修改密码"
+            );
             let pass = req_str(&p, "passphrase")?;
-            let verifier =
-                create_passphrase_verifier(&pass).map_err(|e| anyhow!(e.to_string()))?;
+            let verifier = create_passphrase_verifier(&pass).map_err(|e| anyhow!(e.to_string()))?;
             store.set_setting("vault_verifier", &verifier)?;
             Ok(json!({ "configured": true }))
         }
@@ -402,31 +444,29 @@ fn dispatch_call(app: &AppRuntime, method: &str, p: Value) -> Result<Value> {
             store.set_setting(&key, &value)?;
             Ok(json!({ "ok": true }))
         }
-        "sync.get_config" => {
-            let cfg: SyncConfig = store
-                .get_setting("sync_config")?
-                .and_then(|s| serde_json::from_str(&s).ok())
-                .unwrap_or_default();
-            Ok(serde_json::to_value(cfg)?)
+        "ai.model_catalog" => {
+            let profile: AiProfile = serde_json::from_value(p)?;
+            Ok(json!(
+                app.rt
+                    .block_on(core_ai::provider::model_catalog(&profile))?
+            ))
         }
-        "sync.save_config" => {
-            let cfg: SyncConfig = serde_json::from_value(p)?;
-            store.set_setting("sync_config", &serde_json::to_string(&cfg)?)?;
-            Ok(json!({ "ok": true }))
+        "ai.list_models" => {
+            let profile: AiProfile = serde_json::from_value(p)?;
+            Ok(json!(app.rt.block_on(core_ai::list_models(&profile))?))
         }
         "sync.test_connection" => {
             let cfg: SyncConfig = serde_json::from_value(p)?;
             let backend = WebDavBackend::new(&cfg.server_url, cfg.username, cfg.password)?;
-            let msg = app.rt.block_on(backend.test_connection())?;
+            let engine = SyncEngine::new(store, &backend);
+            let msg = app.rt.block_on(engine.test_connection())?;
             Ok(json!({ "message": msg }))
         }
         "sync.run" => {
-            let cfg: SyncConfig = store
-                .get_setting("sync_config")?
-                .and_then(|s| serde_json::from_str(&s).ok())
-                .ok_or_else(|| anyhow!("请先配置坚果云 WebDAV 同步信息"))?;
+            let cfg: SyncConfig = serde_json::from_value(p)?;
+            anyhow::ensure!(cfg.enabled, "同步已关闭");
             if cfg.username.trim().is_empty() || cfg.password.trim().is_empty() {
-                return Err(anyhow!("请填写坚果云账号与应用专用密码"));
+                return Err(anyhow!("请填写 WebDAV 用户名与应用专用密码"));
             }
             let backend = WebDavBackend::new(&cfg.server_url, cfg.username, cfg.password)?;
             let engine = SyncEngine::new(store, &backend);
@@ -435,87 +475,51 @@ fn dispatch_call(app: &AppRuntime, method: &str, p: Value) -> Result<Value> {
         }
         "sync.status" => {
             let pending = store.list_dirty_note_ids()?.len() as i64;
-            let last_synced_at = store
-                .get_sync_meta("last_synced_at")?
-                .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok())
-                .map(|d| d.with_timezone(&chrono::Utc));
-            let remote_note_count = store
-                .get_sync_meta("remote_note_count")?
-                .and_then(|s| s.parse::<i64>().ok())
-                .unwrap_or(0);
-            let status = SyncStatus {
+            let mut status = SyncStatus {
                 is_syncing: false,
-                last_synced_at,
+                last_synced_at: None,
                 pending_changes: pending,
                 last_error: None,
-                remote_note_count,
+                remote_note_count: 0,
                 conflict_count: 0,
             };
+            if let (Some(url), Some(username)) = (p["server_url"].as_str(), p["username"].as_str())
+                && let Ok(scope) = WebDavBackend::scope_for(url, username)
+                && store.get_sync_meta("scope_v2")?.as_ref() == Some(&scope)
+            {
+                status.last_synced_at = store
+                    .get_sync_meta("last_synced_at")?
+                    .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok())
+                    .map(|d| d.with_timezone(&chrono::Utc));
+                status.remote_note_count = store
+                    .get_sync_meta("remote_note_count")?
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or_default();
+                status.conflict_count = store
+                    .get_sync_meta("conflict_count")?
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or_default();
+            }
             Ok(serde_json::to_value(status)?)
-        }
-        "ai.get_profiles" => {
-            let profiles: Vec<AiProfile> = store
-                .get_setting("ai_profiles")?
-                .and_then(|s| serde_json::from_str(&s).ok())
-                .unwrap_or_else(|| vec![AiProfile::default()]);
-            let active_id = store
-                .get_setting("ai_active_profile_id")?
-                .unwrap_or_else(|| profiles.first().map(|p| p.id.clone()).unwrap_or_default());
-            Ok(json!({ "profiles": profiles, "active_id": active_id }))
-        }
-        "ai.save_profiles" => {
-            let profiles: Vec<AiProfile> = serde_json::from_value(
-                p.get("profiles")
-                    .cloned()
-                    .ok_or_else(|| anyhow!("Missing profiles"))?,
-            )?;
-            let active_id = p
-                .get("active_id")
-                .and_then(|v| v.as_str())
-                .unwrap_or("default");
-            store.set_setting("ai_profiles", &serde_json::to_string(&profiles)?)?;
-            store.set_setting("ai_active_profile_id", active_id)?;
-            Ok(json!({ "ok": true }))
         }
         _ => Err(anyhow!("Unknown FFI method: {method}")),
     }
 }
 
-async fn run_stream(
-    app: &AppRuntime,
-    method: &str,
-    p: Value,
-    cb: StreamCallback,
-) -> Result<()> {
-    let profile = active_ai_profile(&app.store, p.get("profile"))?;
-    let (tx, mut rx) = mpsc::channel::<String>(64);
-
-    let forward_task = tokio::spawn(async move {
-        while let Some(delta) = rx.recv().await {
-            emit_event(cb, json!({ "type": "delta", "text": delta }));
-        }
-    });
-
+async fn run_stream(method: &str, mut p: Value, cb: StreamCallback) -> Result<Value> {
+    let profile: AiProfile =
+        serde_json::from_value(p["profile"].take()).context("请先配置 AI 接口")?;
+    let emit = |delta: &str| emit_event(cb, json!({"type":"delta","text":delta}));
     match method {
         "ai.stream_write" => {
             #[derive(Deserialize)]
             struct WritePayload {
                 action: AiWriteAction,
                 selected_text: String,
-                context: Option<String>,
             }
             let wp: WritePayload = serde_json::from_value(p)?;
-            let full = stream_ai_write(
-                &profile,
-                &wp.action,
-                &wp.selected_text,
-                wp.context.as_deref(),
-                tx,
-            )
-            .await?;
-            let _ = forward_task.await;
-            let diff = compute_line_diff(&wp.selected_text, &full);
-            emit_event(cb, json!({ "type": "done", "full_text": full, "diff": diff }));
+            let full = stream_ai_write(&profile, &wp.action, &wp.selected_text, emit).await?;
+            Ok(json!({"type":"done","full_text":full}))
         }
         "ai.stream_chat" => {
             let messages: Vec<AiChatMessage> = serde_json::from_value(
@@ -523,34 +527,11 @@ async fn run_stream(
                     .cloned()
                     .ok_or_else(|| anyhow!("Missing messages"))?,
             )?;
-            let answer = stream_chat(&profile, &messages, tx).await?;
-            let _ = forward_task.await;
-            emit_event(cb, json!({ "type": "done", "full_text": answer }));
+            let answer = stream_chat(&profile, &messages, emit).await?;
+            Ok(json!({"type":"done","full_text":answer}))
         }
-        _ => return Err(anyhow!("Unknown stream method: {method}")),
+        _ => Err(anyhow!("Unknown stream method: {method}")),
     }
-
-    Ok(())
-}
-
-fn active_ai_profile(store: &NoteStore, override_profile: Option<&Value>) -> Result<AiProfile> {
-    if let Some(v) = override_profile {
-        if !v.is_null() {
-            return Ok(serde_json::from_value(v.clone())?);
-        }
-    }
-    let profiles: Vec<AiProfile> = store
-        .get_setting("ai_profiles")?
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_else(|| vec![AiProfile::default()]);
-    let active_id = store.get_setting("ai_active_profile_id")?.unwrap_or_default();
-    let chosen = profiles
-        .iter()
-        .find(|p| p.id == active_id)
-        .or_else(|| profiles.first())
-        .cloned()
-        .unwrap_or_default();
-    Ok(chosen)
 }
 
 fn req_str(v: &Value, key: &str) -> Result<String> {
@@ -570,7 +551,10 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let c_dir = CString::new(dir.path().to_str().unwrap()).unwrap();
         let init_res = sn_init(c_dir.as_ptr());
-        let init_str = unsafe { CStr::from_ptr(init_res) }.to_str().unwrap().to_string();
+        let init_str = unsafe { CStr::from_ptr(init_res) }
+            .to_str()
+            .unwrap()
+            .to_string();
         sn_free_string(init_res);
         assert!(init_str.contains("\"ok\":true"));
 

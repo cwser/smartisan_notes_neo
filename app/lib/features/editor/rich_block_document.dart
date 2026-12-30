@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../theme/smartisan_theme.dart';
+import 'editor_surfaces.dart';
 
 enum RichBlockKind {
   paragraph,
@@ -44,7 +45,7 @@ class RichTextBlockController extends TextEditingController {
 
   int cleanOffset(int rawOffset) => rawOffset.clamp(0, text.length);
 
-  double get ruledLineHeight => fontScale <= 1.0 ? 42.0 : 42.0 * fontScale;
+  double get ruledLineHeight => editorLineHeight(fontScale);
 
   TextStyle resolveBaseStyle() {
     switch (kind) {
@@ -157,7 +158,7 @@ class RichBlockNode {
     this.focusNode,
     this.captionFocusNode,
     this.lastCleanText = '',
-    this.pendingBold = false,
+    this.pendingBold,
   });
 
   final String id;
@@ -173,7 +174,7 @@ class RichBlockNode {
   FocusNode? focusNode;
   FocusNode? captionFocusNode;
   String lastCleanText;
-  bool pendingBold;
+  bool? pendingBold;
 
   bool get isTextBlock => kind != RichBlockKind.image && kind != RichBlockKind.divider;
 
@@ -213,7 +214,7 @@ List<BoldSpanRange> adjustBoldSpansForEdit({
   required List<BoldSpanRange> existing,
   required String oldText,
   required String newText,
-  required bool pendingBold,
+  required bool? pendingBold,
 }) {
   if (oldText == newText) return existing;
 
@@ -237,37 +238,15 @@ List<BoldSpanRange> adjustBoldSpansForEdit({
   final insertedLen = newEditEnd - prefix;
 
   final updated = <BoldSpanRange>[];
-  var coveredBySpan = false;
-
-  for (final s in existing) {
-    if (s.end <= prefix) {
-      if (s.end == prefix && insertedLen > 0 && pendingBold) {
-        updated.add(BoldSpanRange(s.start, newEditEnd));
-        coveredBySpan = true;
-      } else {
-        updated.add(s);
-      }
-    } else if (s.start >= oldEditEnd) {
-      updated.add(BoldSpanRange(s.start + delta, s.end + delta));
-    } else if (s.start <= prefix && s.end >= oldEditEnd) {
-      final nextEnd = s.end + delta;
-      if (nextEnd > s.start) {
-        updated.add(BoldSpanRange(s.start, nextEnd));
-        coveredBySpan = true;
-      }
-    } else if (s.start < prefix && s.end > prefix && s.end < oldEditEnd) {
-      if (prefix > s.start) {
-        updated.add(BoldSpanRange(s.start, prefix));
-      }
-    } else if (s.start >= prefix && s.start < oldEditEnd && s.end > oldEditEnd) {
-      final nextEnd = s.end + delta;
-      if (nextEnd > newEditEnd) {
-        updated.add(BoldSpanRange(newEditEnd, nextEnd));
-      }
+  for (final span in existing) {
+    if (span.start < prefix) {
+      updated.add(BoldSpanRange(span.start, span.end.clamp(span.start, prefix)));
+    }
+    if (span.end > oldEditEnd) {
+      updated.add(BoldSpanRange(span.start.clamp(oldEditEnd, span.end) + delta, span.end + delta));
     }
   }
-
-  if (insertedLen > 0 && pendingBold && !coveredBySpan) {
+  if (insertedLen > 0 && (pendingBold ?? isRangeBold(existing, prefix, oldEditEnd))) {
     updated.add(BoldSpanRange(prefix, newEditEnd));
   }
 
@@ -340,6 +319,7 @@ List<BoldSpanRange> toggleBoldRange(
 }
 
 String serializeInlineBold(String clean, List<BoldSpanRange> spans) {
+  if (spans.isEmpty) return clean;
   final norm = normalizeBoldSpans(spans, clean.length);
   if (norm.isEmpty) return clean;
   final buf = StringBuffer();

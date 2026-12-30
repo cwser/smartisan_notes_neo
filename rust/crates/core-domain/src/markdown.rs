@@ -201,8 +201,6 @@ struct NoteFrontmatter {
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
     deleted_at: Option<DateTime<Utc>>,
-    #[serde(default)]
-    title_hint: Option<String>,
 }
 
 /// Lossless, human-readable Markdown + JSON-frontmatter serialization for Nutstore WebDAV sync
@@ -220,17 +218,12 @@ pub fn to_markdown_document(note: &Note) -> Result<String> {
         created_at: note.created_at,
         updated_at: note.updated_at,
         deleted_at: note.deleted_at,
-        title_hint: if note.is_locked {
-            Some(note.title.clone())
-        } else {
-            None
-        },
     };
     let header_json = serde_json::to_string_pretty(&fm)?;
     let body = if note.is_locked {
         note.encrypted_payload
             .as_deref()
-            .unwrap_or(&note.content)
+            .context("私密便签缺少密文")?
     } else {
         &note.content
     };
@@ -251,13 +244,13 @@ pub fn from_markdown_document(doc: &str) -> Result<Note> {
         serde_json::from_str(header_str).context("Invalid note frontmatter JSON")?;
 
     if fm.is_locked {
-        let title = fm.title_hint.unwrap_or_else(|| "私密便签".to_string());
+        let title = "私密便签".to_string();
         Ok(Note {
             id: fm.id,
             folder_id: fm.folder_id,
             title,
             content: String::new(),
-            excerpt: "已端到端加密".to_string(),
+            excerpt: "正文已加密".to_string(),
             paper_style: fm.paper_style,
             is_pinned: fm.is_pinned,
             is_starred: fm.is_starred,

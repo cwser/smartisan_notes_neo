@@ -8,9 +8,9 @@ import 'package:smartisan_notes_neo/widgets/smartisan_app_bar.dart';
 import 'package:smartisan_notes_neo/widgets/smartisan_icons.dart';
 
 void main() {
-  test('Smartisan v7 extracted assets and display labels match APK parity specs', () {
-    expect(SmartisanAssets.pullSyncKeys.length, 70);
-    expect(SmartisanAssets.trashAnimFrames.length, 15);
+  test('iOS list assets and editor metrics, plus local lock and refresh resources', () {
+    expect(SmartisanMetrics.pullSyncHeaderHeight, 60);
+    expect(SmartisanAssets.trashAnimFrames.length, 14);
     for (var d = 0; d <= 9; d++) {
       expect(SmartisanAssets.path('pin_key_$d', isDark: false), contains('pin_key_$d.png'));
       expect(
@@ -20,10 +20,10 @@ void main() {
     }
     expect(SmartisanAssets.path('pin_key_blank', isDark: false), contains('pin_key_blank.png'));
     expect(SmartisanAssets.path('pin_key_del', isDark: false), contains('pin_key_del.png'));
-    expect(SmartisanAssets.path('folder_checked', isDark: false), contains('folder_checked.png'));
+    expect(SmartisanAssets.path('folder_checked', isDark: false), contains('folder_multiple_select.png'));
     expect(
       SmartisanAssets.path('folder_unchecked', isDark: false),
-      contains('folder_unchecked.png'),
+      contains('folder_multiple_unselect.png'),
     );
     expect(SmartisanAssets.path('img_btn_edit', isDark: false), contains('img_btn_edit.png'));
     expect(SmartisanAssets.path('dslv_item_shadow', isDark: false), contains('dslv_item_shadow.png'));
@@ -43,10 +43,10 @@ void main() {
     expect(PaperStyle.classic.displayName, '默认');
     expect(PaperStyle.warm.displayName, '深');
     expect(PaperStyle.vintage.displayName, '最深');
-    expect(SmartisanMetrics.titleBarHeight, 48.0);
-    expect(SmartisanMetrics.detailHeaderHeight, 50.3);
-    expect(SmartisanMetrics.quickInputBarHeight, 42.66);
-    expect(SmartisanMetrics.rtfInputBarHeight, 45.0);
+    expect(SmartisanMetrics.titleBarHeight, 44.0);
+    expect(SmartisanMetrics.detailHeaderHeight, 39.0);
+    expect(SmartisanMetrics.quickInputBarHeight, 40.0);
+    expect(SmartisanMetrics.rtfInputBarHeight, 49.0);
     expect(SmartisanMotion.bottomSheet, const Duration(milliseconds: 300));
   });
 
@@ -316,11 +316,11 @@ void main() {
         .toList();
 
     expect(serializeBlocksToMarkdown(nodes), sample);
-    expect(nodes.first.textCtrl!.ruledLineHeight, 42.0);
+    expect(nodes.first.textCtrl!.ruledLineHeight, 38.0);
     nodes.first.textCtrl!.fontScale = 0.85;
-    expect(nodes.first.textCtrl!.ruledLineHeight, 42.0);
+    expect(nodes.first.textCtrl!.ruledLineHeight, 38.0);
     nodes.first.textCtrl!.fontScale = 1.18;
-    expect(nodes.first.textCtrl!.ruledLineHeight, closeTo(49.56, 0.01));
+    expect(nodes.first.textCtrl!.ruledLineHeight, 46.0);
     for (final n in nodes) {
       n.dispose();
     }

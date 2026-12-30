@@ -1,5 +1,7 @@
+import '../../l10n/strings.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
 
 import '../../models/models.dart';
 import '../../state/app_controller.dart';
@@ -55,115 +57,107 @@ class _FolderPopoverPanelState extends State<FolderPopoverPanel> {
   @override
   Widget build(BuildContext context) {
     final c = widget.controller;
-    final p = widget.palette;
-    final isDark = p.isDark;
-    final topOffset = MediaQuery.paddingOf(context).top + SmartisanMetrics.titleBarHeight - 8;
-
-    final curved = CurvedAnimation(
-      parent: widget.animation,
-      curve: SmartisanMotion.decelerateExpo,
-      reverseCurve: Curves.easeInCubic,
-    );
-
-    return Stack(
-      children: [
-        FadeTransition(
-          opacity: curved,
-          child: GestureDetector(
-            onTap: widget.onClose,
-            child: ColoredBox(
-              color: Colors.black.withValues(alpha: isDark ? 0.50 : 0.28),
-              child: const SizedBox.expand(),
+    final isDark = widget.palette.isDark;
+    final top = MediaQuery.paddingOf(context).top + SmartisanMetrics.titleBarHeight - 6;
+    final progress = widget.animation.drive(CurveTween(curve: Curves.easeOut));
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final available = (constraints.maxHeight - top - 10).clamp(0.0, 314.0);
+        return Stack(
+          children: [
+            FadeTransition(
+              opacity: progress,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: widget.onClose,
+                child: ColoredBox(
+                  color: Colors.black.withValues(alpha: isDark ? .38 : .2),
+                  child: const SizedBox.expand(),
+                ),
+              ),
             ),
-          ),
-        ),
-        Positioned(
-          top: topOffset,
-          left: 16,
-          right: 16,
-          child: FadeTransition(
-            opacity: Tween<double>(begin: 0.5, end: 1.0).animate(curved),
-            child: SlideTransition(
-              position: Tween<Offset>(
-                begin: const Offset(0, -0.015),
-                end: Offset.zero,
-              ).animate(curved),
+            Positioned(
+              top: top,
+              left: 31,
+              right: 31,
               child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    minWidth: 220,
-                    minHeight: 150,
-                    maxWidth: 344,
-                    maxHeight: 456,
-                  ),
-                  child: Material(
-                    color: Colors.transparent,
-                    child: isDark
-                        ? Stack(
-                            clipBehavior: Clip.none,
-                            alignment: Alignment.topCenter,
-                            children: [
-                              Padding(
-                                padding: const EdgeInsets.only(top: 8.5),
-                                child: Container(
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFF262426),
-                                    borderRadius: BorderRadius.circular(10),
-                                    border: Border.all(
-                                      color: const Color(0xFF3A373A),
-                                      width: 0.8,
-                                    ),
-                                    boxShadow: [
-                                      BoxShadow(
-                                        color: Colors.black.withValues(alpha: 0.48),
-                                        blurRadius: 18,
-                                        offset: const Offset(0, 8),
-                                      ),
-                                    ],
-                                  ),
-                                  child: ClipRRect(
-                                    borderRadius: BorderRadius.circular(10),
-                                    child: _buildPopoverInnerColumn(c, isDark),
-                                  ),
+                child: FadeTransition(
+                  opacity: progress,
+                  child: ScaleTransition(
+                    scale: Tween<double>(begin: .95, end: 1).animate(progress),
+                    alignment: Alignment.topCenter,
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: 420, maxHeight: available),
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Stack(
+                          clipBehavior: Clip.none,
+                          alignment: Alignment.topCenter,
+                          children: [
+                            Positioned.fill(
+                              left: -31,
+                              right: -31,
+                              top: -46,
+                              bottom: -46,
+                              child: Image(
+                                image: ExactAssetImage(
+                                  'assets/ios/${isDark ? "dark_" : ""}bg_pop_layer.png',
+                                  scale: 3,
                                 ),
-                              ),
-                              Positioned(
-                                top: 0.8,
-                                child: CustomPaint(
-                                  size: const Size(18, 9),
-                                  painter: const _DarkPopoverArrowPainter(
-                                    fill: Color(0xFF262426),
-                                    border: Color(0xFF3A373A),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          )
-                        : Container(
-                            padding: const EdgeInsets.fromLTRB(24, 17, 24, 27),
-                            decoration: BoxDecoration(
-                              image: SmartisanAssets.ninePatchDecoration(
-                                'popup_window_bg',
-                                isDark: false,
-                                scale: 3.0,
+                                centerSlice: const Rect.fromLTRB(146 / 3, 181 / 3, 49, 182 / 3),
+                                fit: BoxFit.fill,
                               ),
                             ),
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(6),
-                              child: _buildPopoverInnerColumn(c, isDark),
+                            Material(
+                              color: Colors.transparent,
+                              borderRadius: BorderRadius.circular(8),
+                              clipBehavior: Clip.antiAlias,
+                              child: ListenableBuilder(
+                                listenable: Listenable.merge([c.listRevision, c.syncingNotifier]),
+                                builder: (_, _) => _buildPopoverInnerColumn(c, isDark),
+                              ),
                             ),
-                          ),
+                            Positioned(
+                              top: -5.5,
+                              child: Image(
+                                image: SmartisanAssets.imageProvider(
+                                  'bg_pop_layer_arrow',
+                                  isDark: isDark,
+                                ),
+                                width: 15,
+                                height: 6,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-        ),
-      ],
+          ],
+        );
+      },
     );
   }
 
+  String _syncLabel(AppController c) {
+    if (!c.syncConfig.enabled) return '仅保存在本机';
+    if (c.syncingNotifier.value) return '正在同步便签…';
+    final date = c.syncStatus.lastSyncedAt?.toLocal();
+    return date == null
+        ? '尚未同步'
+        : context.english
+        ? 'Last sync ${DateFormat("M/d HH:mm").format(date)}'
+        : '上次同步：${DateFormat("M/d HH:mm").format(date)}';
+  }
+
   Widget _buildPopoverInnerColumn(AppController c, bool isDark) {
+    final folders = [...c.folders];
+    if (c.foldersByName) {
+      folders.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    }
     final validChecked = c.folders.where((f) => _checkedIds.contains(f.id)).toList();
 
     return Column(
@@ -200,7 +194,7 @@ class _FolderPopoverPanelState extends State<FolderPopoverPanel> {
                   widget.onClose();
                 },
               ),
-              for (final f in c.folders)
+              for (final f in folders)
                 _FolderItemRow(
                   isDark: isDark,
                   iconKey: 'folder_doc',
@@ -258,35 +252,56 @@ class _FolderPopoverPanelState extends State<FolderPopoverPanel> {
           ),
         ),
         Container(
-          height: 0.7,
-          color: isDark ? const Color(0xFF3A373A) : const Color(0xFFE9E9E9),
-        ),
-        Container(
-          height: 48,
-          padding: const EdgeInsets.symmetric(horizontal: 6),
-          color: isDark ? const Color(0xFF2B292B) : const Color(0xFFF6F6F6),
+          height: 44,
+          padding: const EdgeInsets.symmetric(horizontal: 2),
           child: Row(
             children: [
               _PopupBottomBtn(
                 isDark: isDark,
                 label: _editMode ? '完成' : '编辑',
+                icon: _editMode ? 'folder_edit_cancel' : 'folder_edit_mutiple',
                 onTap: _toggleEditMode,
               ),
-              const Spacer(),
-              if (_editMode && validChecked.isNotEmpty)
+              Expanded(
+                child: Text(
+                  _editMode
+                      ? (context.english
+                            ? '${validChecked.length} selected'
+                            : '已选 ${validChecked.length} 个文件夹')
+                      : context.tr(_syncLabel(c)),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 10,
+                    color: isDark ? const Color(0xFF8E8E8E) : const Color(0x66000000),
+                  ),
+                ),
+              ),
+              if (folders.length > 1 && !_editMode)
                 _PopupBottomBtn(
                   isDark: isDark,
-                  label: '删除 (${validChecked.length})',
-                  destructive: true,
-                  onTap: () {
-                    widget.onClose();
-                    widget.onDeleteFolders(validChecked);
-                  },
+                  label: c.foldersByName ? '按时间排列文件夹' : '按名称排列文件夹',
+                  icon: c.foldersByName ? 'sort_by_alphabet' : 'sort_by_time',
+                  onTap: c.toggleFolderSort,
+                ),
+              if (_editMode)
+                _PopupBottomBtn(
+                  isDark: isDark,
+                  label: '${context.tr("删除")} (${validChecked.length})',
+                  icon: 'folder_delete',
+                  onTap: validChecked.isEmpty
+                      ? null
+                      : () {
+                          widget.onClose();
+                          widget.onDeleteFolders(validChecked);
+                        },
                 )
               else
                 _PopupBottomBtn(
                   isDark: isDark,
                   label: '新建文件夹',
+                  icon: 'folder_new',
                   onTap: () {
                     widget.onClose();
                     widget.onCreateFolder();
@@ -297,39 +312,6 @@ class _FolderPopoverPanelState extends State<FolderPopoverPanel> {
         ),
       ],
     );
-  }
-}
-
-class _DarkPopoverArrowPainter extends CustomPainter {
-  const _DarkPopoverArrowPainter({required this.fill, required this.border});
-
-  final Color fill;
-  final Color border;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final path = Path()
-      ..moveTo(0, size.height)
-      ..lineTo(size.width / 2, 0)
-      ..lineTo(size.width, size.height)
-      ..close();
-    canvas.drawPath(path, Paint()..color = fill);
-    final stroke = Path()
-      ..moveTo(0, size.height)
-      ..lineTo(size.width / 2, 0)
-      ..lineTo(size.width, size.height);
-    canvas.drawPath(
-      stroke,
-      Paint()
-        ..color = border
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 0.8,
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant _DarkPopoverArrowPainter oldDelegate) {
-    return oldDelegate.fill != fill || oldDelegate.border != border;
   }
 }
 
@@ -382,7 +364,7 @@ class MoveFolderPopover extends StatelessWidget {
                   Padding(
                     padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
                     child: Text(
-                      '移动到其他文件夹',
+                      context.tr('移动到其他文件夹'),
                       style: TextStyle(
                         fontSize: 12,
                         color: isDark ? const Color(0xFF888888) : const Color(0x4C000000),
@@ -460,13 +442,14 @@ class _FolderItemRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final textColor = isDark ? const Color(0xFFBCBCBC) : const Color(0x99000000);
-    final countColor = isDark ? const Color(0xFF727272) : const Color(0x55000000);
+    final countColor = isDark ? const Color(0xFF727272) : const Color(0x66000000);
     final isEditableUserFolder = editMode && onRename != null;
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
+    return Stack(
       children: [
         InkWell(
+          highlightColor: isDark ? const Color(0x14FFFFFF) : const Color(0xFFF5F5F5),
+          onLongPress: !editMode ? onRename : null,
           onTap: () {
             HapticFeedback.selectionClick();
             onTap();
@@ -492,16 +475,16 @@ class _FolderItemRow extends StatelessWidget {
                               fit: BoxFit.contain,
                             )
                           : (leadingOverride ??
-                              Image(
-                                image: SmartisanAssets.imageProvider(
-                                  iconKey,
-                                  isDark: isDark,
-                                  scale: 3.0,
-                                ),
-                                width: 30,
-                                height: 30,
-                                fit: BoxFit.contain,
-                              )),
+                                Image(
+                                  image: SmartisanAssets.imageProvider(
+                                    iconKey,
+                                    isDark: isDark,
+                                    scale: 3.0,
+                                  ),
+                                  width: 20,
+                                  height: 20,
+                                  fit: BoxFit.contain,
+                                )),
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -510,17 +493,19 @@ class _FolderItemRow extends StatelessWidget {
                       TextSpan(
                         children: [
                           TextSpan(
-                            text: name,
+                            text: iconKey == 'folder_doc' && leadingOverride == null
+                                ? name
+                                : context.tr(name),
                             style: TextStyle(
                               fontSize: 15,
                               color: textColor,
-                              fontWeight: selected && !editMode ? FontWeight.w600 : FontWeight.w400,
+                              fontWeight: FontWeight.w400,
                             ),
                           ),
                           if (count >= 0)
                             TextSpan(
                               text: '  $count',
-                              style: TextStyle(fontSize: 12, color: countColor),
+                              style: TextStyle(fontSize: 15, color: countColor),
                             ),
                         ],
                       ),
@@ -567,10 +552,12 @@ class _FolderItemRow extends StatelessWidget {
           ),
         ),
         if (showDivider)
-          Container(
+          Positioned(
+            bottom: 0,
+            left: 10,
+            right: 10,
             height: 0.7,
-            margin: const EdgeInsets.symmetric(horizontal: 10),
-            color: isDark ? const Color(0xFF333133) : const Color(0xFFE9E9E9),
+            child: ColoredBox(color: isDark ? const Color(0xFF333133) : const Color(0xFFE9E9E9)),
           ),
       ],
     );
@@ -582,13 +569,13 @@ class _PopupBottomBtn extends StatefulWidget {
     required this.isDark,
     required this.label,
     required this.onTap,
-    this.destructive = false,
+    required this.icon,
   });
 
   final bool isDark;
   final String label;
-  final VoidCallback onTap;
-  final bool destructive;
+  final VoidCallback? onTap;
+  final String icon;
 
   @override
   State<_PopupBottomBtn> createState() => _PopupBottomBtnState();
@@ -601,60 +588,34 @@ class _PopupBottomBtnState extends State<_PopupBottomBtn> {
   Widget build(BuildContext context) {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTapDown: (_) => setState(() => _pressed = true),
+      onTapDown: widget.onTap == null ? null : (_) => setState(() => _pressed = true),
       onTapCancel: () => setState(() => _pressed = false),
-      onTapUp: (_) {
-        setState(() => _pressed = false);
-        HapticFeedback.lightImpact();
-        widget.onTap();
-      },
-      child: widget.destructive
-          ? Container(
-              constraints: const BoxConstraints(minWidth: 74),
-              height: 32,
-              margin: const EdgeInsets.symmetric(horizontal: 4),
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: _pressed
-                      ? const [Color(0xFFC43934), Color(0xFFB3312C)]
-                      : const [Color(0xFFDE4B45), Color(0xFFCB3B35)],
-                ),
-                borderRadius: BorderRadius.circular(5),
-                border: Border.all(color: const Color(0xFFA82C28), width: 0.7),
-              ),
-              child: Text(
-                widget.label,
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: Colors.white,
-                ),
-              ),
-            )
-          : Container(
-              constraints: const BoxConstraints(minWidth: 66),
-              height: 44,
-              padding: const EdgeInsets.symmetric(horizontal: 15),
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                image: SmartisanAssets.ninePatchDecoration(
-                  _pressed ? 'folder_btn_press' : 'folder_btn',
-                  isDark: widget.isDark,
-                  scale: 3.0,
-                ),
-              ),
-              child: Text(
-                widget.label,
-                style: TextStyle(
-                  fontSize: 12,
-                  color: widget.isDark ? const Color(0xFFBCBCBC) : const Color(0xFF555555),
-                ),
+      onTapUp: widget.onTap == null
+          ? null
+          : (_) {
+              setState(() => _pressed = false);
+              HapticFeedback.lightImpact();
+              widget.onTap?.call();
+            },
+      child: Tooltip(
+        message: context.tr(widget.label),
+        child: SizedBox(
+          width: 44,
+          height: 44,
+          child: Center(
+            child: AnimatedOpacity(
+              duration: const Duration(milliseconds: 80),
+              opacity: widget.onTap == null ? .35 : (_pressed ? .5 : 1),
+              child: Image(
+                image: SmartisanAssets.imageProvider(widget.icon, isDark: widget.isDark),
+                width: 36,
+                height: 28,
+                gaplessPlayback: true,
               ),
             ),
+          ),
+        ),
+      ),
     );
   }
 }

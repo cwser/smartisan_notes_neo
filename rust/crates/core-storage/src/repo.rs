@@ -4,7 +4,8 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, anyhow};
 use chrono::{DateTime, Duration, Utc};
-use core_crypto::{decrypt_with_passphrase, encrypt_with_passphrase};
+pub mod transfer;
+mod vault;
 use core_domain::{
     AttachmentMeta, Folder, FolderKind, Note, NoteFilter, NoteSortBy, NoteSummary, NoteVersion,
     PaperStyle, SearchHit, sha256_hex,
@@ -12,6 +13,8 @@ use core_domain::{
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+
+pub mod sync;
 
 use crate::schema::run_migrations;
 use crate::search::{build_pinyin_and_tokens, tokenize_query};
@@ -65,6 +68,7 @@ impl NoteStore {
             data_dir,
             attachments_dir,
         };
+        store.migrate_locked_metadata()?;
         store.seed_initial_data_if_empty()?;
         Ok(store)
     }
@@ -81,38 +85,82 @@ impl NoteStore {
         self.conn.lock().expect("SQLite mutex poisoned")
     }
 
+    const STARTER_WORK: &'static str = "e2616e3f-2054-4811-a6f9-8be9cb8dc73c";
+    const STARTER_LIFE: &'static str = "639634a0-d39e-422b-83a6-82d2354cfa67";
+    const STARTER_DATE: DateTime<Utc> = DateTime::from_timestamp(1_735_732_800, 0).unwrap();
+
+    fn starter_notes() -> &'static [Note; 3] {
+        static NOTES: std::sync::OnceLock<[Note; 3]> = std::sync::OnceLock::new();
+        NOTES.get_or_init(|| {
+            let starter = |id: &str, folder: &str, order: i64, text: &str| {
+                let mut note = Note::new(Some(folder.into()), text, order as f64 * 1000.0);
+                note.id = id.into();
+                note.created_at = Self::STARTER_DATE + Duration::seconds(order);
+                note.updated_at = note.created_at;
+                note
+            };
+            let mut welcome = starter(
+                "21c0b1ef-b356-4470-bf28-08afc393c8e5",
+                Self::STARTER_WORK,
+                1,
+                "欢迎使用锤子便签\n\n不要因为走得太远，就忘了当初为什么出发。\n\n便签默认只保存在这台设备上，无需登录，没有广告。\n\n下拉可刷新本机列表。如需多设备同步，可在设置中添加自己的 WebDAV 目录。AI 写作也由你自行配置。",
+            );
+            welcome.is_pinned = true;
+            welcome.is_starred = true;
+            let mut tips = starter(
+                "1b5f72be-25ff-49f7-9681-64949da84de5",
+                Self::STARTER_WORK,
+                2,
+                "排版与快捷手势说明\n\n- [x] 长按便签卡片可上下拖拽排序\n- [x] 向右滑动卡片快速删除或恢复\n- [x] 点击顶部标题栏切换或新建文件夹\n- [ ] 在设置中配置坚果云 WebDAV 开启同步\n- [ ] 在设置中填入自己的 AI 接口开启写作助手",
+            );
+            tips.paper_style = PaperStyle::Warm;
+            let mut life = starter(
+                "3a689b7d-2509-4b65-abfd-48c8b65e9caa",
+                Self::STARTER_LIFE,
+                3,
+                "周末购物与阅读清单\n\n- [x] 挂耳咖啡豆一包\n- [ ] 《设计心理学》第三章\n- [ ] 给阳台的绿植换盆",
+            );
+            life.paper_style = PaperStyle::Vintage;
+            [welcome, tips, life]
+        })
+    }
+
+    pub fn is_pristine_starter(note: &Note) -> bool {
+        note.rev == 1 && Self::starter_notes().contains(note)
+    }
+
     fn seed_initial_data_if_empty(&self) -> Result<()> {
-        let initialized: Option<String> = self.get_setting("initialized_v1")?;
-        if initialized.is_some() {
+        let mut conn = self.lock_conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let initialized: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM settings WHERE key = 'initialized_v1')
+                 OR EXISTS(SELECT 1 FROM notes) OR EXISTS(SELECT 1 FROM folders)
+                 OR EXISTS(SELECT 1 FROM sync_dirty)",
+            [],
+            |row| row.get(0),
+        )?;
+        if initialized {
             return Ok(());
         }
 
-        let work = self.create_folder("灵感与随笔")?;
-        let life = self.create_folder("生活清单")?;
-
-        let mut welcome = self.create_note(
-            Some(work.id.clone()),
-            "欢迎使用锤子便签\n\n不要因为走得太远，就忘了当初为什么出发。\n\n纯本地存储，零广告，无登录干扰。\n下拉列表即可通过坚果云 WebDAV 多端增量同步，写作时点击右上角即可自由接入自己的 AI 模型。",
+        for (id, name, order) in [
+            (Self::STARTER_WORK, "灵感与随笔", 10),
+            (Self::STARTER_LIFE, "生活清单", 20),
+        ] {
+            tx.execute(
+                "INSERT INTO folders (id, name, sort_order, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?4)",
+                params![id, name, order, Self::STARTER_DATE.to_rfc3339()],
+            )?;
+        }
+        for note in Self::starter_notes() {
+            Self::save_note_tx(&tx, note, true, true)?;
+        }
+        tx.execute(
+            "INSERT INTO settings (key, value) VALUES ('initialized_v1', 'true')",
+            [],
         )?;
-        welcome.is_pinned = true;
-        welcome.is_starred = true;
-        self.update_note(&welcome, true)?;
-
-        let mut tips = self.create_note(
-            Some(work.id),
-            "排版与快捷手势说明\n\n- [x] 长按便签卡片可上下拖拽排序\n- [x] 向右滑动卡片快速删除或恢复\n- [x] 点击顶部标题栏切换或新建文件夹\n- [ ] 在设置中配置坚果云 WebDAV 开启同步\n- [ ] 在设置中填入自己的 AI 接口开启写作助手",
-        )?;
-        tips.paper_style = PaperStyle::Warm;
-        self.update_note(&tips, true)?;
-
-        let mut life_note = self.create_note(
-            Some(life.id),
-            "周末购物与阅读清单\n\n- [x] 挂耳咖啡豆一包\n- [ ] 《设计心理学》第三章\n- [ ] 给阳台的绿植换盆",
-        )?;
-        life_note.paper_style = PaperStyle::Vintage;
-        self.update_note(&life_note, true)?;
-
-        self.set_setting("initialized_v1", "true")?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -121,11 +169,9 @@ impl NoteStore {
     pub fn get_setting(&self, key: &str) -> Result<Option<String>> {
         let conn = self.lock_conn();
         let val = conn
-            .query_row(
-                "SELECT value FROM settings WHERE key = ?1",
-                [key],
-                |row| row.get(0),
-            )
+            .query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| {
+                row.get(0)
+            })
             .optional()?;
         Ok(val)
     }
@@ -142,11 +188,9 @@ impl NoteStore {
     pub fn get_sync_meta(&self, key: &str) -> Result<Option<String>> {
         let conn = self.lock_conn();
         let val = conn
-            .query_row(
-                "SELECT value FROM sync_meta WHERE key = ?1",
-                [key],
-                |row| row.get(0),
-            )
+            .query_row("SELECT value FROM sync_meta WHERE key = ?1", [key], |row| {
+                row.get(0)
+            })
             .optional()?;
         Ok(val)
     }
@@ -163,17 +207,21 @@ impl NoteStore {
     // ==================== FOLDERS ====================
 
     pub fn list_folders(&self) -> Result<Vec<Folder>> {
-        let conn = self.lock_conn();
+        Self::read_folders(&self.lock_conn(), false)
+    }
+
+    fn read_folders(conn: &Connection, for_sync: bool) -> Result<Vec<Folder>> {
         let mut stmt = conn.prepare(
             r#"
             SELECT f.id, f.name, f.icon, f.kind, f.sort_order, f.created_at, f.updated_at, f.deleted_at,
-                   (SELECT COUNT(*) FROM notes n WHERE n.folder_id = f.id AND n.deleted_at IS NULL) AS cnt
+                   CASE WHEN ?1 THEN 0 ELSE
+                   (SELECT COUNT(*) FROM notes n WHERE n.folder_id = f.id AND n.deleted_at IS NULL) END
             FROM folders f
-            WHERE f.deleted_at IS NULL
-            ORDER BY f.sort_order ASC, f.created_at ASC
+            WHERE ?1 OR f.deleted_at IS NULL
+            ORDER BY f.sort_order ASC, f.created_at ASC, f.id ASC
             "#,
         )?;
-        let rows = stmt.query_map([], |row| {
+        let rows = stmt.query_map([for_sync], |row| {
             let kind_str: String = row.get(3)?;
             let kind = match kind_str.as_str() {
                 "all" => FolderKind::All,
@@ -211,6 +259,11 @@ impl NoteStore {
             )
             .unwrap_or(0);
         let folder = Folder::new_user(name, max_order + 10);
+        Self::insert_folder(&conn, &folder)?;
+        Ok(folder)
+    }
+
+    fn insert_folder(conn: &Connection, folder: &Folder) -> Result<()> {
         conn.execute(
             r#"
             INSERT INTO folders (id, name, icon, kind, sort_order, created_at, updated_at, deleted_at)
@@ -225,7 +278,7 @@ impl NoteStore {
                 folder.updated_at.to_rfc3339(),
             ],
         )?;
-        Ok(folder)
+        Ok(())
     }
 
     pub fn rename_folder(&self, folder_id: &str, new_name: &str) -> Result<()> {
@@ -238,42 +291,33 @@ impl NoteStore {
     }
 
     pub fn delete_folder(&self, folder_id: &str) -> Result<()> {
-        let conn = self.lock_conn();
+        let mut conn = self.lock_conn();
+        let tx = conn.transaction()?;
         let now = Utc::now().to_rfc3339();
-        conn.execute(
-            "UPDATE notes SET folder_id = NULL, updated_at = ?1 WHERE folder_id = ?2",
+        tx.execute(
+            "INSERT OR REPLACE INTO sync_dirty (note_id, dirty_at)
+             SELECT id, ?1 FROM notes WHERE folder_id = ?2",
             params![now, folder_id],
         )?;
-        conn.execute(
+        tx.execute(
+            "UPDATE notes SET folder_id = NULL, rev = rev + 1, updated_at = ?1 WHERE folder_id = ?2",
+            params![now, folder_id],
+        )?;
+        tx.execute(
             "UPDATE folders SET deleted_at = ?1, updated_at = ?1 WHERE id = ?2",
             params![now, folder_id],
         )?;
-        Ok(())
-    }
-
-    pub fn upsert_folder_raw(&self, folder: &Folder) -> Result<()> {
-        let conn = self.lock_conn();
-        conn.execute(
-            r#"
-            INSERT OR REPLACE INTO folders (id, name, icon, kind, sort_order, created_at, updated_at, deleted_at)
-            VALUES (?1, ?2, ?3, 'user', ?4, ?5, ?6, ?7)
-            "#,
-            params![
-                folder.id,
-                folder.name,
-                folder.icon,
-                folder.sort_order,
-                folder.created_at.to_rfc3339(),
-                folder.updated_at.to_rfc3339(),
-                folder.deleted_at.map(|d| d.to_rfc3339()),
-            ],
-        )?;
+        tx.commit()?;
         Ok(())
     }
 
     // ==================== NOTES CRUD ====================
 
-    pub fn create_note(&self, folder_id: Option<String>, content: impl Into<String>) -> Result<Note> {
+    pub fn create_note(
+        &self,
+        folder_id: Option<String>,
+        content: impl Into<String>,
+    ) -> Result<Note> {
         let conn = self.lock_conn();
         let max_order: f64 = conn
             .query_row(
@@ -283,12 +327,18 @@ impl NoteStore {
             )
             .unwrap_or(0.0);
         let note = Note::new(folder_id, content, max_order + 1000.0);
-        Self::save_note_tx(&conn, &note, true, true)?;
+        let tx = conn.unchecked_transaction()?;
+        Self::save_note_tx(&tx, &note, true, true)?;
+        tx.commit()?;
         Ok(note)
     }
 
     pub fn get_note(&self, note_id: &str) -> Result<Option<Note>> {
         let conn = self.lock_conn();
+        Self::read_note(&conn, note_id)
+    }
+
+    fn read_note(conn: &Connection, note_id: &str) -> Result<Option<Note>> {
         let note = conn
             .query_row(
                 r#"
@@ -305,8 +355,7 @@ impl NoteStore {
         Ok(note)
     }
 
-    pub fn list_all_notes_for_sync(&self) -> Result<Vec<Note>> {
-        let conn = self.lock_conn();
+    fn read_sync_notes(conn: &Connection) -> Result<Vec<Note>> {
         let mut stmt = conn.prepare(
             r#"
             SELECT id, folder_id, title, content, excerpt, paper_style, is_pinned, is_starred,
@@ -344,16 +393,15 @@ impl NoteStore {
         updated.rev += 1;
 
         let conn = self.lock_conn();
-        Self::save_note_tx(&conn, &updated, mark_dirty, record_version)?;
+        let tx = conn.unchecked_transaction()?;
+        let current = Self::read_note(&tx, &note.id)?.context("便签已被删除")?;
+        anyhow::ensure!(
+            current.rev == note.rev && current.content_hash == note.content_hash,
+            "便签已在其他位置更新，请重新打开"
+        );
+        Self::save_note_tx(&tx, &updated, mark_dirty, record_version)?;
+        tx.commit()?;
         Ok(updated)
-    }
-
-    /// Saves a note directly from sync without incrementing rev or re-marking dirty.
-    pub fn apply_synced_note(&self, note: &Note) -> Result<()> {
-        let conn = self.lock_conn();
-        Self::save_note_tx(&conn, note, false, true)?;
-        conn.execute("DELETE FROM sync_dirty WHERE note_id = ?1", [&note.id])?;
-        Ok(())
     }
 
     fn save_note_tx(
@@ -362,6 +410,17 @@ impl NoteStore {
         mark_dirty: bool,
         record_version: bool,
     ) -> Result<()> {
+        if note.is_locked {
+            anyhow::ensure!(
+                note.content.is_empty() && note.encrypted_payload.is_some(),
+                "不能向私密便签写入明文"
+            );
+            conn.execute(
+                "UPDATE sync_base_snapshots SET base_content = '' WHERE note_id = ?1",
+                [&note.id],
+            )?;
+            conn.execute("DELETE FROM note_versions WHERE note_id = ?1", [&note.id])?;
+        }
         let tags_json = serde_json::to_string(&note.tags)?;
         let links_json = serde_json::to_string(&note.wiki_links)?;
         let att_json = serde_json::to_string(&note.attachment_hashes)?;
@@ -477,8 +536,23 @@ impl NoteStore {
             conn.execute("DELETE FROM embeddings WHERE note_id = ?1", [&note.id])?;
         }
 
+        if record_version {
+            Self::snapshot(conn, note, false)?;
+        }
+
+        if mark_dirty {
+            conn.execute(
+                "INSERT OR REPLACE INTO sync_dirty (note_id, dirty_at) VALUES (?1, ?2)",
+                params![note.id, Utc::now().to_rfc3339()],
+            )?;
+        }
+
+        Ok(())
+    }
+
+    fn snapshot(conn: &Connection, note: &Note, force: bool) -> Result<()> {
         // Record Time-Machine version snapshot (deduplicated + throttled to avoid spam)
-        if record_version && !note.is_locked && note.deleted_at.is_none() && !note.content.trim().is_empty() {
+        if !note.is_locked && note.deleted_at.is_none() && !note.content.trim().is_empty() {
             let latest: Option<(String, String)> = conn
                 .query_row(
                     "SELECT content_hash, created_at FROM note_versions WHERE note_id = ?1 ORDER BY created_at DESC LIMIT 1",
@@ -494,7 +568,7 @@ impl NoteStore {
                         false
                     } else {
                         let dt = parse_dt(&last_ts);
-                        Utc::now() - dt >= Duration::seconds(45)
+                        force || Utc::now() - dt >= Duration::seconds(45)
                     }
                 }
             };
@@ -524,14 +598,31 @@ impl NoteStore {
             }
         }
 
-        if mark_dirty {
-            conn.execute(
-                "INSERT OR REPLACE INTO sync_dirty (note_id, dirty_at) VALUES (?1, ?2)",
-                params![note.id, Utc::now().to_rfc3339()],
-            )?;
-        }
-
         Ok(())
+    }
+
+    pub fn apply_ai_edit(&self, id: &str, rev: i64, original: &str, content: &str) -> Result<Note> {
+        let conn = self.lock_conn();
+        let tx = conn.unchecked_transaction()?;
+        let mut note = Self::read_note(&tx, id)?.context("便签已被删除")?;
+        anyhow::ensure!(
+            !note.is_locked
+                && note.deleted_at.is_none()
+                && note.rev == rev
+                && note.content == original,
+            "便签状态已更新，请重新引用"
+        );
+        anyhow::ensure!(!content.trim().is_empty(), "不能用空回答替换便签");
+        if content != original {
+            Self::snapshot(&tx, &note, true)?;
+            note.content = content.to_string();
+            note.refresh_derived_fields();
+            note.updated_at = Utc::now();
+            note.rev += 1;
+            Self::save_note_tx(&tx, &note, true, false)?;
+        }
+        tx.commit()?;
+        Ok(note)
     }
 
     pub fn list_notes(&self, filter: &NoteFilter) -> Result<Vec<NoteSummary>> {
@@ -585,7 +676,10 @@ impl NoteStore {
         );
 
         let mut stmt = conn.prepare(&sql)?;
-        let rows = stmt.query_map(rusqlite::params_from_iter(sql_params.iter()), row_to_summary)?;
+        let rows = stmt.query_map(
+            rusqlite::params_from_iter(sql_params.iter()),
+            row_to_summary,
+        )?;
         let mut out = Vec::new();
         for r in rows {
             out.push(r?);
@@ -632,115 +726,87 @@ impl NoteStore {
     }
 
     pub fn purge_note(&self, note_id: &str) -> Result<()> {
-        let conn = self.lock_conn();
-        conn.execute("DELETE FROM notes_fts WHERE note_id = ?1", [note_id])?;
-        conn.execute("DELETE FROM notes WHERE id = ?1", [note_id])?;
-        conn.execute("DELETE FROM sync_dirty WHERE note_id = ?1", [note_id])?;
+        let mut conn = self.lock_conn();
+        let tx = conn.transaction()?;
+        tx.execute("DELETE FROM notes_fts WHERE note_id = ?1", [note_id])?;
+        if tx.execute("DELETE FROM notes WHERE id = ?1", [note_id])? > 0 {
+            // A dirty id without a row propagates the purge without retaining the text.
+            tx.execute(
+                "UPDATE sync_base_snapshots SET base_content = '' WHERE note_id = ?1",
+                [note_id],
+            )?;
+            tx.execute(
+                "INSERT OR REPLACE INTO sync_dirty (note_id, dirty_at) VALUES (?1, ?2)",
+                params![note_id, Utc::now().to_rfc3339()],
+            )?;
+        }
+        tx.commit()?;
         Ok(())
-    }
-
-    // ==================== ENCRYPTION (E2EE) ====================
-
-    pub fn lock_note(&self, note_id: &str, passphrase: &str) -> Result<Note> {
-        let mut note = self
-            .get_note(note_id)?
-            .ok_or_else(|| anyhow!("Note not found: {note_id}"))?;
-        if note.is_locked {
-            return Ok(note);
-        }
-        let envelope = encrypt_with_passphrase(passphrase, note.id.as_bytes(), &note.content)
-            .map_err(|e| anyhow!(e.to_string()))?;
-        note.is_locked = true;
-        note.encrypted_payload = Some(envelope);
-        note.content = String::new();
-        note.excerpt = "已端到端加密".to_string();
-        note.tags.clear();
-        note.wiki_links.clear();
-        self.update_note(&note, true)
-    }
-
-    pub fn decrypt_locked_note_content(&self, note_id: &str, passphrase: &str) -> Result<String> {
-        let note = self
-            .get_note(note_id)?
-            .ok_or_else(|| anyhow!("Note not found: {note_id}"))?;
-        if !note.is_locked {
-            return Ok(note.content);
-        }
-        let payload = note
-            .encrypted_payload
-            .as_deref()
-            .ok_or_else(|| anyhow!("Missing encrypted payload"))?;
-        decrypt_with_passphrase(passphrase, note.id.as_bytes(), payload)
-            .map_err(|e| anyhow!(e.to_string()))
-    }
-
-    pub fn unlock_note_permanently(&self, note_id: &str, passphrase: &str) -> Result<Note> {
-        let plain = self.decrypt_locked_note_content(note_id, passphrase)?;
-        let mut note = self
-            .get_note(note_id)?
-            .ok_or_else(|| anyhow!("Note not found: {note_id}"))?;
-        note.is_locked = false;
-        note.encrypted_payload = None;
-        note.content = plain;
-        self.update_note(&note, true)
-    }
-
-    pub fn update_locked_note_content(
-        &self,
-        note_id: &str,
-        passphrase: &str,
-        new_plaintext: &str,
-    ) -> Result<Note> {
-        let mut note = self
-            .get_note(note_id)?
-            .ok_or_else(|| anyhow!("Note not found: {note_id}"))?;
-        let meta = core_domain::extract_markdown_meta(new_plaintext);
-        let envelope = encrypt_with_passphrase(passphrase, note.id.as_bytes(), new_plaintext)
-            .map_err(|e| anyhow!(e.to_string()))?;
-        note.title = meta.title;
-        note.is_locked = true;
-        note.encrypted_payload = Some(envelope);
-        note.content = String::new();
-        note.excerpt = "已端到端加密".to_string();
-        self.update_note(&note, true)
     }
 
     // ==================== SEARCH, TAGS, BACKLINKS, VERSIONS ====================
 
     pub fn search_notes(&self, query: &str, limit: usize) -> Result<Vec<SearchHit>> {
-        let Some(fts_query) = tokenize_query(query) else {
-            return Ok(Vec::new());
-        };
-        let conn = self.lock_conn();
-        let mut stmt = conn.prepare(
-            r#"
-            SELECT n.id, n.folder_id, n.title, n.excerpt, n.paper_style, n.is_pinned, n.is_starred,
-                   n.is_locked, n.sort_order, n.word_count, n.has_images, n.first_image_hash,
-                   n.checklist_done, n.checklist_total, n.tags_json, n.created_at, n.updated_at, n.deleted_at,
-                   bm25(notes_fts, 1.0, 5.0, 2.0, 3.0, 3.0) AS rank_score,
-                   snippet(notes_fts, 2, '【', '】', '…', 18) AS snip
-            FROM notes_fts
-            JOIN notes n ON n.id = notes_fts.note_id
-            WHERE notes_fts MATCH ?1 AND n.deleted_at IS NULL AND n.is_locked = 0
-            ORDER BY rank_score ASC
-            LIMIT ?2
-            "#,
-        )?;
-        let rows = stmt.query_map(params![fts_query, limit as i64], |row| {
-            let note = row_to_summary(row)?;
-            let rank: f64 = row.get(18)?;
-            let snip: String = row.get(19)?;
-            Ok(SearchHit {
-                note,
-                snippet: snip.replace(' ', ""),
-                score: -rank,
-                match_kind: "fts_pinyin".to_string(),
-            })
-        })?;
-        let mut out = Vec::new();
-        for r in rows {
-            out.push(r?);
+        self.search_in_scope(query, limit, None, false)
+    }
+
+    pub fn search_in_scope(
+        &self,
+        query: &str,
+        limit: usize,
+        folder_id: Option<&str>,
+        starred_only: bool,
+    ) -> Result<Vec<SearchHit>> {
+        let query = query.trim();
+        if query.is_empty() || limit == 0 || query.chars().count() > 512 {
+            return Ok(vec![]);
         }
+        let matcher = crate::search::Query::new(query)?;
+        let conn = self.lock_conn();
+        let mut ranks = std::collections::HashMap::new();
+        if !matcher.tags_only
+            && let Some(fts_query) = tokenize_query(query)
+        {
+            let mut stmt=conn.prepare("SELECT note_id, -bm25(notes_fts,1.0,5.0,2.0,3.0,3.0) FROM notes_fts WHERE notes_fts MATCH ?1")?;
+            let mut rows = stmt.query([fts_query])?;
+            while let Some(row) = rows.next()? {
+                ranks.insert(row.get::<_, String>(0)?, row.get::<_, f64>(1)?);
+            }
+        }
+        let mut stmt=conn.prepare(
+            "SELECT id, folder_id, title, excerpt, paper_style, is_pinned, is_starred,
+            is_locked, sort_order, word_count, has_images, first_image_hash,
+            checklist_done, checklist_total, tags_json, created_at, updated_at, deleted_at, content
+            FROM notes WHERE deleted_at IS NULL AND is_locked=0 AND (?1 IS NULL OR folder_id=?1) AND (NOT ?2 OR is_starred=1)"
+        )?;
+        let mut rows = stmt.query(params![folder_id, starred_only])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            let rank = ranks.get(row.get_ref(0)?.as_str()?).copied();
+            if let Some((score, mut snippet, kind)) = matcher.score(
+                row.get_ref(2)?.as_str()?,
+                row.get_ref(18)?.as_str()?,
+                row.get_ref(14)?.as_str()?,
+                rank,
+            ) {
+                let note = row_to_summary(row)?;
+                if snippet.is_empty() {
+                    snippet = note.excerpt.clone();
+                }
+                out.push(SearchHit {
+                    note,
+                    score,
+                    snippet,
+                    match_kind: kind.into(),
+                });
+            }
+        }
+        out.sort_by(|a, b| {
+            b.score
+                .total_cmp(&a.score)
+                .then_with(|| b.note.updated_at.cmp(&a.note.updated_at))
+        });
+        out.truncate(limit);
         Ok(out)
     }
 
@@ -792,6 +858,13 @@ impl NoteStore {
 
     pub fn list_versions(&self, note_id: &str) -> Result<Vec<NoteVersion>> {
         let conn = self.lock_conn();
+        if Self::read_note(&conn, note_id)?.is_some_and(|n| n.is_locked) {
+            return Ok(vec![]);
+        }
+        Self::read_versions(&conn, note_id)
+    }
+
+    fn read_versions(conn: &Connection, note_id: &str) -> Result<Vec<NoteVersion>> {
         let mut stmt = conn.prepare(
             "SELECT id, note_id, content, content_hash, word_count, created_at FROM note_versions WHERE note_id = ?1 ORDER BY created_at DESC",
         )?;
@@ -825,6 +898,7 @@ impl NoteStore {
         let mut note = self
             .get_note(note_id)?
             .ok_or_else(|| anyhow!("Note not found"))?;
+        anyhow::ensure!(!note.is_locked, "请先解除私密加密");
         note.content = version_content;
         self.update_note(&note, true)
     }
@@ -903,7 +977,10 @@ impl NoteStore {
     // ==================== SYNC STATE HELPERS ====================
 
     pub fn list_dirty_note_ids(&self) -> Result<Vec<String>> {
-        let conn = self.lock_conn();
+        Self::read_dirty_ids(&self.lock_conn())
+    }
+
+    fn read_dirty_ids(conn: &Connection) -> Result<Vec<String>> {
         let mut stmt = conn.prepare("SELECT note_id FROM sync_dirty ORDER BY dirty_at ASC")?;
         let rows = stmt.query_map([], |row| row.get(0))?;
         let mut out = Vec::new();
@@ -911,12 +988,6 @@ impl NoteStore {
             out.push(r?);
         }
         Ok(out)
-    }
-
-    pub fn clear_dirty(&self, note_id: &str) -> Result<()> {
-        let conn = self.lock_conn();
-        conn.execute("DELETE FROM sync_dirty WHERE note_id = ?1", [note_id])?;
-        Ok(())
     }
 
     pub fn get_sync_base(&self, note_id: &str) -> Result<Option<SyncBaseSnapshot>> {
@@ -939,28 +1010,9 @@ impl NoteStore {
         Ok(row)
     }
 
-    pub fn save_sync_base(&self, note: &Note) -> Result<()> {
-        let conn = self.lock_conn();
-        conn.execute(
-            "INSERT OR REPLACE INTO sync_base_snapshots (note_id, base_rev, base_hash, base_content, synced_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![
-                note.id,
-                note.rev,
-                note.content_hash,
-                note.content,
-                Utc::now().to_rfc3339(),
-            ],
-        )?;
-        Ok(())
-    }
-
     // ==================== EMBEDDINGS (LOCAL VECTOR STORE) ====================
 
-    pub fn replace_note_embeddings(
-        &self,
-        note_id: &str,
-        chunks: &[EmbeddingChunk],
-    ) -> Result<()> {
+    pub fn replace_note_embeddings(&self, note_id: &str, chunks: &[EmbeddingChunk]) -> Result<()> {
         let mut conn = self.lock_conn();
         let tx = conn.transaction()?;
         tx.execute("DELETE FROM embeddings WHERE note_id = ?1", [note_id])?;
@@ -1059,8 +1111,7 @@ fn parse_dt(s: &str) -> DateTime<Utc> {
 }
 
 fn row_to_note(row: &rusqlite::Row<'_>) -> rusqlite::Result<Note> {
-    let tags: Vec<String> =
-        serde_json::from_str(&row.get::<_, String>(16)?).unwrap_or_default();
+    let tags: Vec<String> = serde_json::from_str(&row.get::<_, String>(16)?).unwrap_or_default();
     let wiki_links: Vec<String> =
         serde_json::from_str(&row.get::<_, String>(17)?).unwrap_or_default();
     let attachment_hashes: Vec<String> =
@@ -1094,8 +1145,7 @@ fn row_to_note(row: &rusqlite::Row<'_>) -> rusqlite::Result<Note> {
 }
 
 fn row_to_summary(row: &rusqlite::Row<'_>) -> rusqlite::Result<NoteSummary> {
-    let tags: Vec<String> =
-        serde_json::from_str(&row.get::<_, String>(14)?).unwrap_or_default();
+    let tags: Vec<String> = serde_json::from_str(&row.get::<_, String>(14)?).unwrap_or_default();
     Ok(NoteSummary {
         id: row.get(0)?,
         folder_id: row.get(1)?,
@@ -1124,6 +1174,29 @@ mod tests {
     use tempfile::TempDir;
 
     #[test]
+    fn search_recall_ranking_and_scope() -> Result<()> {
+        let dir = TempDir::new()?;
+        let db = NoteStore::open(dir.path())?;
+        let a = db.create_note(None, "Notebook 周末去上海\n带上护照 #旅行计划")?;
+        let b = db.create_note(None, "上海\n周末 护照 旅行")?;
+        assert_eq!(db.search_notes("上海", 1)?[0].note.id, b.id);
+        for q in ["周上海", "护照 上海", "noteobok", "#旅行"] {
+            assert!(
+                db.search_notes(q, 10)?.iter().any(|h| h.note.id == a.id),
+                "{q}"
+            );
+            assert!(
+                db.search_in_scope(q, 10, Some("elsewhere"), false)?
+                    .is_empty()
+            );
+        }
+        assert_eq!(db.search_notes("#旅行", 10)?.len(), 1);
+        assert!(!db.search_notes("ook", 10)?.is_empty());
+        assert!(db.search_notes("nozzbook", 10)?.is_empty());
+        Ok(())
+    }
+
+    #[test]
     fn full_storage_lifecycle_search_pinyin_crypto_versions() {
         let dir = TempDir::new().unwrap();
         let store = NoteStore::open(dir.path()).unwrap();
@@ -1134,6 +1207,25 @@ mod tests {
 
         let hits_cn = store.search_notes("锤子", 10).unwrap();
         assert!(!hits_cn.is_empty());
+        let star = &hits_cn[0].note;
+        assert!(
+            !store
+                .search_in_scope("锤子", 1, star.folder_id.as_deref(), true)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            store
+                .search_in_scope("锤子", 1, Some("another"), false)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            store
+                .search_in_scope("挂耳咖啡", 10, None, true)
+                .unwrap()
+                .is_empty()
+        );
         let hits_py = store.search_notes("czbq", 10).unwrap();
         assert!(!hits_py.is_empty());
 

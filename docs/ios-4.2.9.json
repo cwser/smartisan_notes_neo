@@ -1,0 +1,234 @@
+{
+  "source_ipa": "锤子便签-4.2.9.ipa",
+  "catalog": "Payload/note.app/Assets.car",
+  "colors_argb": {
+    "ai_action_sheet_bg_color": {
+      "light": "#FFF7F7F7",
+      "dark": "#FF1C1A1C"
+    },
+    "ai_action_tab_normal_text_color": {
+      "light": "#4D000000",
+      "dark": "#FF696969"
+    },
+    "ai_action_tab_selected_text_color": {
+      "light": "#99000000",
+      "dark": "#FFACACAC"
+    },
+    "ai_input_bg_color": {
+      "light": "#FFFFFFFF",
+      "dark": "#FF272527"
+    },
+    "ai_input_text_color": {
+      "light": "#99000000",
+      "dark": "#FFEDEDED"
+    },
+    "ai_input_text_placeholder_color": {
+      "light": "#26000000",
+      "dark": "#FF535353"
+    },
+    "ai_input_textfield_bg_border_color": {
+      "light": "#14000000",
+      "dark": "#FF494949"
+    },
+    "ai_input_textfield_bg_fill_color": {
+      "light": "#08000000",
+      "dark": "#FF373537"
+    },
+    "edit_cursor_color": {
+      "light": "#FFAB8A72",
+      "dark": "#FFEDEDED"
+    },
+    "edit_text_color": {
+      "light": "#FF734F2C",
+      "dark": "#FFCFCFCF"
+    },
+    "edit_title_time_color": {
+      "light": "#FFB9A691",
+      "dark": "#FF696969"
+    },
+    "folder_list_item_count": {
+      "light": "#66000000",
+      "dark": "#FF727272"
+    },
+    "folder_list_item_divide": {
+      "light": "#14000000",
+      "dark": "#FF3D3D3D"
+    },
+    "folder_list_item_name": {
+      "light": "#99000000",
+      "dark": "#FFBCBCBC"
+    },
+    "folder_list_item_select": {
+      "light": "#FFF5F5F5",
+      "dark": "#14FFFFFF"
+    },
+    "folder_menu_title_text_color": {
+      "light": "#FFFFFFFF",
+      "dark": "#FFCFCFCF"
+    },
+    "folder_sheet_item_name_text_color": {
+      "light": "#99000000",
+      "dark": "#FFBCBCBC"
+    },
+    "folder_sync_time_lable": {
+      "light": "#4D000000",
+      "dark": "#FF8E8E8E"
+    },
+    "item_bg_normal_border_color": {
+      "light": "#1A000000",
+      "dark": "#FF2D2D2D"
+    },
+    "item_bg_normal_fill_color": {
+      "light": "#FFFFFFFF",
+      "dark": "#FF1C1A1C"
+    },
+    "item_bg_selected_fill_color": {
+      "light": "#FF5C89F2",
+      "dark": "#0FFFFFFF"
+    },
+    "no_note_text": {
+      "light": "#FFD0B693",
+      "dark": "#FF696969"
+    },
+    "note_content_text": {
+      "light": "#FF6E432F",
+      "dark": "#FFCFCFCF"
+    },
+    "note_date_text": {
+      "light": "#FFB9A691",
+      "dark": "#FF696969"
+    },
+    "note_quote_text_color": {
+      "light": "#FF9E836C",
+      "dark": "#FFACACAC"
+    },
+    "pull_load_color": {
+      "light": "#FFB9A691",
+      "dark": "#FF727272"
+    },
+    "rtf_keyboard_btn_color": {
+      "light": "#B2CC8739",
+      "dark": "#CCE0AB6D"
+    },
+    "rtf_keyboard_btn_color_disable": {
+      "light": "#33CC8739",
+      "dark": "#4DE0AB6E"
+    },
+    "rtf_keyboard_btn_color_highlight": {
+      "light": "#FFCC8739",
+      "dark": "#E5E0AB6E"
+    },
+    "search_highlight_text_color": {
+      "light": "#FFD16D62",
+      "dark": "#FFFF5D52"
+    },
+    "searchbar_cursor": {
+      "light": "#FF865E44",
+      "dark": "#FF535353"
+    },
+    "searchbar_text_color": {
+      "light": "#FF865E44",
+      "dark": "#FFCFCFCF"
+    },
+    "setting_bg_color": {
+      "light": "#FFE6E6E6",
+      "dark": "#FF121112"
+    }
+  },
+  "points": {
+    "NoteListTableViewCell.heightForCell": 75,
+    "NoteListTableViewCell.layoutSubviews": {
+      "textLeft": 52,
+      "dateTop": 4,
+      "dateHeight": 25,
+      "titleTop": 29,
+      "titleHeight": 42
+    },
+    "NoteListTableViewCell.initWithStyle:reuseIdentifier:": {
+      "dateFont": 12,
+      "titleFont": 16.5
+    },
+    "MyNoteTableViewController.viewDidLoad": {
+      "searchHeight": 37,
+      "emptyImageWidth": 139,
+      "emptyImageHeight": 147
+    },
+    "PDNoteListViewController.tableView:heightForRowAtIndexPath:": 56.5,
+    "FolderMenu.tableView:heightForRowAtIndexPath:": 44,
+    "PDBaseNavigationController.viewDidLoad": {
+      "shadowHeight": 62
+    },
+    "SMRtfKeyboard": {
+      "height": 49
+    },
+    "Settings.lineHeight": [
+      38,
+      46
+    ]
+  },
+  "motion": {
+    "NoteListTableViewCell.handlePan:": {
+      "snapMs": 130,
+      "overshootLimitPt": 20
+    },
+    "FolderMenu.showFolderMenu": {
+      "durationMs": 150,
+      "startScale": 0.95
+    },
+    "FolderMenu.hideFolderMenu": {
+      "durationMs": 150,
+      "endScale": 0.95
+    },
+    "MyNoteTableViewController.showAboutView": {
+      "modalPresentationStyle": 0,
+      "animated": true
+    },
+    "SlidePushAnimation.animateTransition:": {
+      "durationMs": 300,
+      "options": 0,
+      "sourceTranslationWidths": -1,
+      "destinationOriginWidths": 1
+    },
+    "SlidePushAnimation.handleSwipe:": {
+      "finishThreshold": 0.5
+    },
+    "KYPullToCurveView.setUp": {
+      "pullDistancePt": 60
+    },
+    "KYPullToCurveView.startLoading:": {
+      "rotationMs": 600
+    },
+    "KYPullToCurveView.stopRefreshing": {
+      "durationMs": 100
+    },
+    "CurveLayer.drawInContext:": {
+      "strokePt": 2.2,
+      "radiusPt": 8,
+      "sweepDegrees": 144
+    },
+    "SListView.initWithFrame:": {
+      "minimumPressDurationMs": 500
+    },
+    "SListView.handleLongPress:": {
+      "exchangeMs": 250,
+      "exchangeOptions": 131072,
+      "minCenterY": 35
+    },
+    "NoteListTableViewCell.deleteNote:": {
+      "fadeActionMs": 100,
+      "contentSlideMs": 200
+    },
+    "SListView.laterShowAnimation:": {
+      "durationMs": 150,
+      "options": 196608
+    },
+    "AddNoteViewController.playDeleteAnimation": {
+      "buttonMs": 516.66677,
+      "frames": [1, 6, 10, 13, 16, 19, 21, 23, 25, 26, 27, 28, 29, 30]
+    },
+    "PDNoteDetailAnimationManager.excuteDeleteAnimationWithImage:rect:barButtonRect:andFinsheBlock:": {
+      "durationMs": 500,
+      "endScale": 0.055
+    }
+  }
+}
