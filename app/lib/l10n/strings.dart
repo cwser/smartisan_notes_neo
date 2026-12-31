@@ -725,4 +725,13 @@ const _english = <String, String>{
   "切换列表视图密度": "Switch list view density",
   "在经典双行、紧凑单行、网格卡片间切换": "Cycle between Classic, Compact, and Grid views",
   "多选便签以批量移动、置顶、标星、合并或删除": "Select notes to batch move, pin, star, merge, or delete",
+  "新增": "Add",
+  "缩进": "Indent",
+  "反缩进": "Outdent",
+  "清已完成": "Clear done",
+  "聚焦": "Focus",
+  "退出聚焦": "Unfocus",
+  "返回编辑": "Edit",
+  "关闭预览": "Hide preview",
+  "预览": "Preview",
 };

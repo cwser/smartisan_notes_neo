@@ -106,6 +106,20 @@ class _PaperPainter extends BoxPainter {
   }
 }
 
+class StructuredToolbarItem {
+  const StructuredToolbarItem({
+    required this.icon,
+    required this.title,
+    this.active = false,
+    this.onPressed,
+  });
+
+  final IconData icon;
+  final String title;
+  final bool active;
+  final VoidCallback? onPressed;
+}
+
 class FormatToolbar extends StatelessWidget {
   const FormatToolbar({
     super.key,
@@ -120,6 +134,8 @@ class FormatToolbar extends StatelessWidget {
     required this.onTodo,
     this.onTogglePreview,
     this.previewVisible = false,
+    this.compactPreview = false,
+    this.structuredItems,
     required this.enabled,
   });
 
@@ -135,10 +151,13 @@ class FormatToolbar extends StatelessWidget {
   final VoidCallback onTodo;
   final VoidCallback? onTogglePreview;
   final bool previewVisible;
+  final bool compactPreview;
+  final List<StructuredToolbarItem>? structuredItems;
 
   @override
   Widget build(BuildContext context) {
-    final rich = mode == EditorFormatMode.richText;
+    final structured = structuredItems != null && structuredItems!.isNotEmpty;
+    final rich = mode == EditorFormatMode.richText || structured;
     final bottom = MediaQuery.viewInsetsOf(context).bottom > 0
         ? 0.0
         : MediaQuery.paddingOf(context).bottom;
@@ -174,33 +193,113 @@ class FormatToolbar extends StatelessWidget {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                for (final (index, action) in actions.indexed)
-                  Expanded(
-                    child: _FormatButton(
+                if (structured)
+                  for (final (index, item) in structuredItems!.indexed)
+                    Expanded(
+                      child: _FormatButton(
+                        dark: isDark,
+                        rich: true,
+                        iconData: item.icon,
+                        title: item.title,
+                        active: item.active,
+                        onPressed: enabled ? item.onPressed : null,
+                        divider: index != structuredItems!.length - 1,
+                      ),
+                    )
+                else ...[
+                  for (final (index, action) in actions.indexed)
+                    Expanded(
+                      child: _FormatButton(
+                        dark: isDark,
+                        rich: rich,
+                        icon: action.$1,
+                        title: rich ? action.$2 : action.$3,
+                        active: active.contains(action.$1),
+                        onPressed: enabled ? action.$4 : null,
+                        divider: index != actions.length - 1 || onTogglePreview != null,
+                      ),
+                    ),
+                  if (onTogglePreview != null)
+                    _PreviewToggleButton(
                       dark: isDark,
-                      rich: rich,
-                      icon: action.$1,
-                      title: rich ? action.$2 : action.$3,
-                      active: active.contains(action.$1),
-                      onPressed: enabled ? action.$4 : null,
-                      divider: index != actions.length - 1 || onTogglePreview != null,
+                      previewVisible: previewVisible,
+                      compactPreview: compactPreview,
+                      onPressed: onTogglePreview!,
+                    ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PreviewToggleButton extends StatefulWidget {
+  const _PreviewToggleButton({
+    required this.dark,
+    required this.previewVisible,
+    required this.compactPreview,
+    required this.onPressed,
+  });
+
+  final bool dark;
+  final bool previewVisible;
+  final bool compactPreview;
+  final VoidCallback onPressed;
+
+  @override
+  State<_PreviewToggleButton> createState() => _PreviewToggleButtonState();
+}
+
+class _PreviewToggleButtonState extends State<_PreviewToggleButton> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final highlighted = _pressed || widget.previewVisible;
+    final fg = widget.dark ? const Color(0xffaacc79) : const Color(0xff77882a);
+    final tooltip = context.english
+        ? (widget.previewVisible ? 'Hide live preview' : 'Live preview')
+        : (widget.previewVisible ? '关闭实时预览' : '实时预览');
+    return Tooltip(
+      message: tooltip,
+      child: Semantics(
+        button: true,
+        selected: widget.previewVisible,
+        label: tooltip,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onPressed,
+          onTapDown: (_) => setState(() => _pressed = true),
+          onTapUp: (_) => setState(() => _pressed = false),
+          onTapCancel: () => setState(() => _pressed = false),
+          child: SizedBox(
+            width: 44,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                Positioned.fill(
+                  top: 1,
+                  child: AnimatedOpacity(
+                    duration: Duration(milliseconds: _pressed ? 0 : 100),
+                    opacity: highlighted ? 1 : 0,
+                    child: Image(
+                      image: editorImage('md_down', widget.dark),
+                      fit: BoxFit.fill,
                     ),
                   ),
-                if (onTogglePreview != null)
-                  IconButton(
-                    tooltip: context.english
-                        ? (previewVisible ? 'Hide live preview' : 'Live preview')
-                        : (previewVisible ? '关闭实时预览' : '实时预览'),
-                    isSelected: previewVisible,
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints.tightFor(width: 38),
-                    onPressed: onTogglePreview,
-                    icon: Icon(
-                      previewVisible ? Icons.visibility : Icons.visibility_outlined,
-                      size: 19,
-                      color: isDark ? const Color(0xffaacc79) : const Color(0xff77882a),
-                    ),
-                  ),
+                ),
+                Icon(
+                  widget.compactPreview
+                      ? Icons.edit_outlined
+                      : (widget.previewVisible
+                            ? Icons.visibility_rounded
+                            : Icons.visibility_outlined),
+                  size: 19,
+                  color: fg,
+                ),
               ],
             ),
           ),
@@ -212,7 +311,8 @@ class FormatToolbar extends StatelessWidget {
 
 class _FormatButton extends StatefulWidget {
   const _FormatButton({
-    required this.icon,
+    this.icon,
+    this.iconData,
     required this.title,
     required this.rich,
     required this.dark,
@@ -220,7 +320,8 @@ class _FormatButton extends StatefulWidget {
     required this.onPressed,
     required this.divider,
   });
-  final String icon;
+  final String? icon;
+  final IconData? iconData;
   final String title;
   final bool rich;
   final bool dark;
@@ -252,6 +353,9 @@ class _FormatButtonState extends State<_FormatButton> {
         : dark
         ? const Color(0xffaacc79)
         : const Color(0xff899d31);
+    final iconColor = labelColor.withValues(
+      alpha: !enabled ? .28 : (highlighted ? 1.0 : .78),
+    );
     return Semantics(
       button: true,
       enabled: enabled,
@@ -277,7 +381,7 @@ class _FormatButtonState extends State<_FormatButton> {
                 ),
               ),
             ),
-            if (rich)
+            if (rich && widget.icon != null)
               Positioned(
                 top: 5,
                 child: Image(
@@ -286,6 +390,11 @@ class _FormatButtonState extends State<_FormatButton> {
                   height: 24,
                   gaplessPlayback: true,
                 ),
+              )
+            else if (rich && widget.iconData != null)
+              Positioned(
+                top: 7,
+                child: Icon(widget.iconData, size: 19.5, color: iconColor),
               ),
             Positioned(
               top: rich ? 29 : 0,

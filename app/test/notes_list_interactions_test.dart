@@ -42,11 +42,22 @@ class _LocalController extends AppController {
 
   Completer<void>? refresh;
   int refreshes = 0;
+  Completer<void>? syncGate;
+  int syncs = 0;
 
   @override
   Future<void> refreshAll() async {
     refreshes++;
     await refresh?.future;
+  }
+
+  @override
+  Future<SyncReportModel?> triggerSync({bool silent = false}) async {
+    syncs++;
+    if (!silent) setSyncBanner('正在同步…');
+    await syncGate?.future;
+    setSyncBanner('便签已同步', autoDismiss: const Duration(milliseconds: 1600));
+    return null;
   }
 
   @override
@@ -575,11 +586,15 @@ void main() {
     expect(find.text('新建便签'), findsOneWidget);
   });
 
-  testWidgets('同步成功提示自动收起，失败或冲突提示持续保留直到关闭', (tester) async {
+  testWidgets('同步成功提示浮层展示不挤压列表，下拉云同步在头部平滑收尾，失败或冲突提示持续保留直到关闭', (tester) async {
     final c = await _pumpList(tester);
+    final restSearchY = tester.getTopLeft(find.byType(TextField)).dy;
+
     c.setSyncBanner('便签已同步', autoDismiss: const Duration(milliseconds: 2400));
     await tester.pumpAndSettle();
     expect(find.text('便签已同步'), findsOneWidget);
+    // Floating sync capsule must NOT shift the search bar or note list down.
+    expect(tester.getTopLeft(find.byType(TextField)).dy, closeTo(restSearchY, 0.1));
 
     await tester.pump(const Duration(milliseconds: 1200));
     expect(find.text('便签已同步'), findsOneWidget);
@@ -593,6 +608,29 @@ void main() {
     await tester.tap(find.text('上传 2 · 拉取 1'));
     await tester.pumpAndSettle();
     expect(find.text('上传 2 · 拉取 1'), findsNothing);
+
+    // Pull-to-refresh with WebDAV enabled shows "便签已同步" inside the pull header and retracts smoothly.
+    c.syncConfig = const SyncConfigModel(
+      enabled: true,
+      serverUrl: SyncConfigModel.nutstoreUrl,
+      username: 'tester',
+      password: 'secret',
+      autoSyncIntervalSecs: 300,
+    );
+    c.syncGate = Completer();
+    await tester.drag(find.text('第二条'), const Offset(0, 220));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(c.syncs, 1);
+    expect(find.text('正在同步便签…'), findsOneWidget);
+    c.syncGate!.complete();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 550));
+    expect(find.text('便签已同步'), findsOneWidget);
+    expect(c.syncBannerNotifier.value, isNull);
+    await tester.pumpAndSettle();
+    expect(find.text('便签已同步'), findsNothing);
+    expect(tester.getTopLeft(find.byType(TextField)).dy, closeTo(restSearchY, 0.1));
 
     c.setSyncBanner('同步失败：网络中断');
     await tester.pumpAndSettle();

@@ -141,6 +141,8 @@ class _NoteEditorPageState extends State<NoteEditorPage>
   RustCore get _core => widget.controller.core;
   final FocusNode _mdFocusNode = FocusNode();
   final ScrollController _editorScrollCtrl = ScrollController();
+  final ChecklistEditorController _checklistCtrl = ChecklistEditorController();
+  final OutlineEditorController _outlineCtrl = OutlineEditorController();
   final _imageSizes = <String, Size>{};
   bool _pickingImage = false;
   bool _importingPhotos = false;
@@ -242,6 +244,8 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     _deleteAnimCtrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 660));
     _formatMode = widget.controller.defaultFormatMode;
     _mdFocusNode.addListener(_onMdFocusChanged);
+    _checklistCtrl.addListener(_onStructuredToolbarChanged);
+    _outlineCtrl.addListener(_onStructuredToolbarChanged);
     widget.handle?._editor = this;
     widget.controller.syncingNotifier.addListener(_onSyncChanged);
     _loadNote(initial: true);
@@ -352,6 +356,8 @@ class _NoteEditorPageState extends State<NoteEditorPage>
   void _unfocusAll({bool finishEditing = true}) {
     _documentSelection = null;
     _mdFocusNode.unfocus();
+    _checklistCtrl.unfocus();
+    _outlineCtrl.unfocus();
     for (final b in _blocks) {
       b.focusNode?.unfocus();
       b.captionFocusNode?.unfocus();
@@ -359,9 +365,12 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     FocusManager.instance.primaryFocus?.unfocus();
     _hasTextFocus = false;
     _keyboardDismissed = false;
-    if (mounted && _editing) {
+    if (mounted && (_editing || (finishEditing && _livePreview))) {
       setState(() {
-        if (finishEditing) _editing = false;
+        if (finishEditing) {
+          _editing = false;
+          _livePreview = false;
+        }
       });
       _syncHandleBarState();
     }
@@ -508,6 +517,10 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     _countDebounce?.cancel();
     _wordCountNotifier.dispose();
     _mdFocusNode.removeListener(_onMdFocusChanged);
+    _checklistCtrl.removeListener(_onStructuredToolbarChanged);
+    _outlineCtrl.removeListener(_onStructuredToolbarChanged);
+    _checklistCtrl.dispose();
+    _outlineCtrl.dispose();
     _mdCtrl?.removeListener(_syncMdBarState);
     _mdCtrl?.dispose();
     _mdFocusNode.dispose();
@@ -517,8 +530,40 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     super.dispose();
   }
 
+  void _onStructuredToolbarChanged() {
+    if (!mounted) return;
+    if (_formatMode == EditorFormatMode.checklist || _formatMode == EditorFormatMode.outline) {
+      setState(() {});
+    }
+  }
+
+  void _onStructuredFocusChanged(bool hasFocus) {
+    if ((_formatMode != EditorFormatMode.checklist && _formatMode != EditorFormatMode.outline) ||
+        !mounted ||
+        !_canEditBody) {
+      return;
+    }
+    final lostFocus = _hasTextFocus && !hasFocus;
+    if (_hasTextFocus != hasFocus || (hasFocus && !_editing)) {
+      setState(() {
+        _hasTextFocus = hasFocus;
+        if (hasFocus) _editing = true;
+      });
+      _syncHandleBarState();
+    }
+    if (lostFocus) {
+      unawaited(_flushSave());
+    }
+  }
+
   void _onMdFocusChanged() {
-    if (_formatMode == EditorFormatMode.richText || !mounted || !_canEditBody) return;
+    if (_formatMode == EditorFormatMode.richText ||
+        _formatMode == EditorFormatMode.checklist ||
+        _formatMode == EditorFormatMode.outline ||
+        !mounted ||
+        !_canEditBody) {
+      return;
+    }
     final hasFocus = _mdFocusNode.hasFocus;
     final lostFocus = _hasTextFocus && !hasFocus;
     if (_hasTextFocus != hasFocus || (hasFocus && !_editing)) {
@@ -1404,6 +1449,19 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     if (_draft == null || body == null || !body.hasSize) return;
     final local = body.globalToLocal(tap.globalPosition);
     if (local.dy < body.size.height) return;
+    if (_formatMode == EditorFormatMode.checklist) {
+      _checklistCtrl.focusOrAddAtEnd();
+      return;
+    }
+    if (_formatMode == EditorFormatMode.outline) {
+      _outlineCtrl.focusOrAddAtEnd();
+      return;
+    }
+    if (_formatMode == EditorFormatMode.markdown && _livePreview && _isCompactPreviewWidth) {
+      setState(() => _livePreview = false);
+      _focusEndOfDocument();
+      return;
+    }
     final current = _currentMarkdown();
     if (current.isNotEmpty && !current.endsWith('\n')) {
       if (_formatMode == EditorFormatMode.richText) {
@@ -1433,6 +1491,22 @@ class _NoteEditorPageState extends State<NoteEditorPage>
         _hasTextFocus = true;
       });
       _syncHandleBarState();
+    }
+    if (_formatMode == EditorFormatMode.checklist) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _editing && _formatMode == EditorFormatMode.checklist) {
+          _checklistCtrl.focusOrAddAtEnd();
+        }
+      });
+      return;
+    }
+    if (_formatMode == EditorFormatMode.outline) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _editing && _formatMode == EditorFormatMode.outline) {
+          _outlineCtrl.focusOrAddAtEnd();
+        }
+      });
+      return;
     }
     if (_formatMode == EditorFormatMode.richText) {
       RichBlockNode? target;
@@ -1931,12 +2005,39 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     }
   }
 
+  double _editorWidth = 800;
+
+  bool get _isCompactPreviewWidth => _editorWidth < 560;
+  bool get _isSideBySidePreviewWidth => _editorWidth >= 900;
+
+  bool get _isCompactMarkdownPreview =>
+      _formatMode == EditorFormatMode.markdown &&
+      _editing &&
+      _livePreview &&
+      !_aiPanelActive &&
+      !_aiTopicInputOpen &&
+      _isCompactPreviewWidth;
+
   void _toggleMarkdownLivePreview() {
     if (_formatMode != EditorFormatMode.markdown) return;
+    final next = !_livePreview;
+    final compact = _isCompactPreviewWidth;
+    HapticFeedback.selectionClick();
     setState(() {
       if (!_editing) _editing = true;
-      _livePreview = !_livePreview;
+      _livePreview = next;
     });
+    if (compact) {
+      if (next) {
+        _mdFocusNode.unfocus();
+      } else {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _editing && !_livePreview && _formatMode == EditorFormatMode.markdown) {
+            _mdFocusNode.requestFocus();
+          }
+        });
+      }
+    }
     _syncHandleBarState();
   }
 
@@ -2360,10 +2461,25 @@ class _NoteEditorPageState extends State<NoteEditorPage>
       _disposeBlocks();
     }
     _documentSelection = null;
-    setState(() => _formatMode = nextMode);
+    setState(() {
+      _formatMode = nextMode;
+      _livePreview = false;
+    });
     if (resume) {
       if (nextMode == EditorFormatMode.richText) {
         _focusRichCursor(current, cursor);
+      } else if (nextMode == EditorFormatMode.checklist) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _formatMode == EditorFormatMode.checklist) {
+            _checklistCtrl.focusOrAddAtEnd();
+          }
+        });
+      } else if (nextMode == EditorFormatMode.outline) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _formatMode == EditorFormatMode.outline) {
+            _outlineCtrl.focusOrAddAtEnd();
+          }
+        });
       } else {
         _mdFocusNode.requestFocus();
       }
@@ -3489,18 +3605,106 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     _syncHandleBarState();
   }
 
+  List<StructuredToolbarItem>? _buildStructuredToolbarItems() {
+    if (_formatMode == EditorFormatMode.checklist) {
+      final c = _checklistCtrl;
+      return [
+        StructuredToolbarItem(
+          icon: Icons.add_rounded,
+          title: '新增',
+          onPressed: c.addItem,
+        ),
+        StructuredToolbarItem(
+          icon: Icons.format_indent_increase_rounded,
+          title: '缩进',
+          onPressed: c.hasFocusedItem && c.canIndent ? c.indent : null,
+        ),
+        StructuredToolbarItem(
+          icon: Icons.format_indent_decrease_rounded,
+          title: '反缩进',
+          onPressed: c.hasFocusedItem && c.canOutdent ? c.outdent : null,
+        ),
+        StructuredToolbarItem(
+          icon: Icons.arrow_upward_rounded,
+          title: '上移',
+          onPressed: c.canMoveUp ? c.moveUp : null,
+        ),
+        StructuredToolbarItem(
+          icon: Icons.arrow_downward_rounded,
+          title: '下移',
+          onPressed: c.canMoveDown ? c.moveDown : null,
+        ),
+        StructuredToolbarItem(
+          icon: Icons.cleaning_services_outlined,
+          title: '清已完成',
+          onPressed: c.doneCount > 0 ? c.clearCompleted : null,
+        ),
+      ];
+    }
+    if (_formatMode == EditorFormatMode.outline) {
+      final o = _outlineCtrl;
+      return [
+        StructuredToolbarItem(
+          icon: Icons.add_rounded,
+          title: '新增',
+          onPressed: o.addNode,
+        ),
+        StructuredToolbarItem(
+          icon: Icons.format_indent_increase_rounded,
+          title: '缩进',
+          onPressed: o.canIndent ? o.indent : null,
+        ),
+        StructuredToolbarItem(
+          icon: Icons.format_indent_decrease_rounded,
+          title: '反缩进',
+          onPressed: o.canOutdent ? o.outdent : null,
+        ),
+        StructuredToolbarItem(
+          icon: o.isCollapsed ? Icons.unfold_more_rounded : Icons.unfold_less_rounded,
+          title: o.isCollapsed ? '展开' : '折叠',
+          active: o.isCollapsed,
+          onPressed: o.canCollapse ? o.toggleCollapse : null,
+        ),
+        StructuredToolbarItem(
+          icon: Icons.center_focus_strong_outlined,
+          title: o.isZoomed ? '退出聚焦' : '聚焦',
+          active: o.isZoomed,
+          onPressed: o.canZoom ? o.toggleZoom : null,
+        ),
+        StructuredToolbarItem(
+          icon: Icons.delete_outline_rounded,
+          title: '删除',
+          onPressed: o.canDelete ? o.deleteNode : null,
+        ),
+      ];
+    }
+    return null;
+  }
+
   Widget _buildBodyColumn(SmartisanPalette p) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        _editorWidth = constraints.maxWidth;
+        return _buildBodyColumnInner(p);
+      },
+    );
+  }
+
+  Widget _buildBodyColumnInner(SmartisanPalette p) {
     final isDark = p.isDark;
     final note = _note;
+    final compactPreview = _isCompactMarkdownPreview;
     final showQuickBar =
         note != null &&
         note.deletedAt == null &&
         (!note.isLocked || _unlockedForSession) &&
         _editing &&
         !_aiPanelActive &&
-        (_formatMode == EditorFormatMode.richText || _formatMode == EditorFormatMode.markdown) &&
-        _hasTextFocus &&
-        !_keyboardDismissed;
+        (_formatMode == EditorFormatMode.richText ||
+            _formatMode == EditorFormatMode.markdown ||
+            _formatMode == EditorFormatMode.checklist ||
+            _formatMode == EditorFormatMode.outline) &&
+        ((_hasTextFocus && !_keyboardDismissed) || compactPreview);
 
     final paper = _DeletePaperTransition(
       animation: _deleteAnimCtrl,
@@ -3734,12 +3938,16 @@ class _NoteEditorPageState extends State<NoteEditorPage>
               : TextFieldTapRegion(
                   child: FormatToolbar(
                     onTogglePreview: _formatMode == EditorFormatMode.markdown
-                        ? () => setState(() => _livePreview = !_livePreview)
+                        ? _toggleMarkdownLivePreview
                         : null,
                     previewVisible: _livePreview,
+                    compactPreview: compactPreview,
+                    structuredItems: _buildStructuredToolbarItems(),
                     isDark: isDark,
                     mode: _formatMode,
-                    enabled: !_blocks.any((b) => b.captionFocusNode?.hasFocus ?? false),
+                    enabled:
+                        !compactPreview &&
+                        !_blocks.any((b) => b.captionFocusNode?.hasFocus ?? false),
                     active: {
                       if (_barHeading) 'header',
                       if (_barCenter) 'center',
@@ -3849,7 +4057,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     style: _effectivePaper,
     dark: p.isDark,
     lineHeight: _ruledLineHeight,
-    ruled: !_readingMarkdown,
+    ruled: !_readingMarkdown && !_isCompactMarkdownPreview,
   );
 
   bool get _readingMarkdown =>
@@ -3898,6 +4106,17 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     final aiTextColor = isDark ? const Color(0xFFD89242) : const Color(0xFFC27B2B);
     final showTopicAction =
         (_aiFeature?.needsTopicAlways ?? false) || (_aiTopic?.isNotEmpty ?? false);
+    final showTopSplitPreview =
+        _formatMode == EditorFormatMode.markdown &&
+        !_isCompactPreviewWidth &&
+        !_isSideBySidePreviewWidth;
+    final showSidePreview =
+        _formatMode == EditorFormatMode.markdown &&
+        _editing &&
+        _livePreview &&
+        !_aiPanelActive &&
+        !_aiTopicInputOpen &&
+        _isSideBySidePreviewWidth;
 
     return ClipRect(
       child: Stack(
@@ -3963,7 +4182,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
                       ],
                     ),
                   ),
-                if (_formatMode == EditorFormatMode.markdown)
+                if (showTopSplitPreview)
                   AnimatedSize(
                     duration: const Duration(milliseconds: 190),
                     alignment: Alignment.topCenter,
@@ -4028,8 +4247,12 @@ class _NoteEditorPageState extends State<NoteEditorPage>
                     ),
                   ),
                 Expanded(
-                  child: Stack(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      Expanded(
+                        child: Stack(
+                          children: [
                       LayoutBuilder(
                         builder: (ctx, box) {
                           final minH = box.maxHeight.clamp(90.0, double.infinity);
@@ -4213,11 +4436,13 @@ class _NoteEditorPageState extends State<NoteEditorPage>
                                           ),
                                           EditorFormatMode.checklist => SmartisanChecklistEditor(
                                             key: ValueKey('checklist_${note.id}'),
+                                            controller: _checklistCtrl,
                                             markdown: _mdCtrl?.text ?? note.content,
                                             palette: p,
                                             fontScale: widget.controller.fontScale,
                                             readOnly: note.deletedAt != null || _aiPanelActive,
                                             onChanged: _onStructuredModeChanged,
+                                            onFocusChanged: _onStructuredFocusChanged,
                                             onEditingStarted: () {
                                               if (!_editing) {
                                                 setState(() => _editing = true);
@@ -4227,11 +4452,13 @@ class _NoteEditorPageState extends State<NoteEditorPage>
                                           ),
                                           EditorFormatMode.outline => SmartisanOutlineEditor(
                                             key: ValueKey('outline_${note.id}'),
+                                            controller: _outlineCtrl,
                                             markdown: _mdCtrl?.text ?? note.content,
                                             palette: p,
                                             fontScale: widget.controller.fontScale,
                                             readOnly: note.deletedAt != null || _aiPanelActive,
                                             onChanged: _onStructuredModeChanged,
+                                            onFocusChanged: _onStructuredFocusChanged,
                                             onEditingStarted: () {
                                               if (!_editing) {
                                                 setState(() => _editing = true);
@@ -4296,6 +4523,21 @@ class _NoteEditorPageState extends State<NoteEditorPage>
                     ],
                   ),
                 ),
+                if (showSidePreview)
+                  Expanded(
+                    child: LiveMarkdownPane(
+                      key: ObjectKey(_mdCtrl),
+                      controller: _mdCtrl!,
+                      palette: p,
+                      scale: widget.controller.fontScale,
+                      attachment: _core.cachedAttachmentPath,
+                      onTapWikiLink: _openOrCreateWikiLink,
+                      sideBySide: true,
+                    ),
+                  ),
+              ],
+            ),
+          ),
               ],
             ),
           ),
@@ -4923,76 +5165,98 @@ class _NoteEditorPageState extends State<NoteEditorPage>
   Widget _buildMarkdownOrPlainEditor(SmartisanPalette p, NoteDetailModel note, double lineH) {
     final ctrl = _mdCtrl!;
     final isPlain = _formatMode == EditorFormatMode.plain;
-    if (_readingMarkdown) {
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(33, 7, 17, 6),
-        child: NoteMarkdownPreview(
-          key: ValueKey(note.id),
-          source: ctrl.text,
-          palette: p,
-          scale: widget.controller.fontScale,
-          attachment: _core.cachedAttachmentPath,
-          onEdit: _canEditBody ? _editMarkdown : null,
-          onTapWikiLink: _openOrCreateWikiLink,
-        ),
-      );
-    }
+    final showPreview = _readingMarkdown || _isCompactMarkdownPreview;
     final bodySize = SmartisanMetrics.detailBodySize * widget.controller.fontScale;
     final lineRatio = lineH / bodySize;
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        2 + SmartisanMetrics.detailPaddingLeft,
-        0,
-        2 + SmartisanMetrics.detailPaddingRight,
-        0,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          TextField(
-            controller: ctrl,
-            contextMenuBuilder: (_, state) => _selectionToolbar(state),
-            focusNode: _mdFocusNode,
-            readOnly: note.deletedAt != null || _aiPanelActive,
-            maxLines: null,
-            keyboardType: TextInputType.multiline,
-            cursorColor: p.cursorColor,
-            cursorWidth: 2.0,
-            cursorHeight: bodySize * 1.28,
-            onTap: note.deletedAt != null || _aiPanelActive
-                ? null
-                : () {
-                    if (!_editing) {
-                      setState(() => _editing = true);
-                      _syncHandleBarState();
+    final Widget child = showPreview
+        ? Padding(
+            key: ValueKey('md_preview_${note.id}'),
+            padding: const EdgeInsets.fromLTRB(33, 7, 17, 6),
+            child: NoteMarkdownPreview(
+              source: ctrl.text,
+              palette: p,
+              scale: widget.controller.fontScale,
+              attachment: _core.cachedAttachmentPath,
+              onEdit: _canEditBody
+                  ? (offset) {
+                      if (_livePreview) setState(() => _livePreview = false);
+                      _editMarkdown(offset);
                     }
-                  },
-            strutStyle: StrutStyle(fontSize: bodySize, height: lineRatio, forceStrutHeight: true),
-            style: isPlain
-                ? TextStyle(color: p.bodyText, fontSize: bodySize, height: lineRatio)
-                : null,
-            onChanged: _onMdContentChanged,
-            decoration: const InputDecoration(
-              border: InputBorder.none,
-              isCollapsed: true,
-              contentPadding: EdgeInsets.zero,
+                  : null,
+              onTapWikiLink: _openOrCreateWikiLink,
             ),
-          ),
-          if (note.attachmentHashes.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            for (final hash in note.attachmentHashes)
-              _SmartisanSimpleImageCard(
-                path: _core.cachedAttachmentPath(hash),
-                imageSize: _imageSizes[_core.cachedAttachmentPath(hash)],
-                isDark: p.isDark,
-                onDelete: note.deletedAt != null || _aiPanelActive
-                    ? null
-                    : () => _removeAttachmentFromMd(hash),
-              ),
-          ],
-        ],
+          )
+        : Padding(
+            key: ValueKey('md_source_${note.id}'),
+            padding: const EdgeInsets.fromLTRB(
+              2 + SmartisanMetrics.detailPaddingLeft,
+              0,
+              2 + SmartisanMetrics.detailPaddingRight,
+              0,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  controller: ctrl,
+                  contextMenuBuilder: (_, state) => _selectionToolbar(state),
+                  focusNode: _mdFocusNode,
+                  readOnly: note.deletedAt != null || _aiPanelActive,
+                  maxLines: null,
+                  keyboardType: TextInputType.multiline,
+                  cursorColor: p.cursorColor,
+                  cursorWidth: 2.0,
+                  cursorHeight: bodySize * 1.28,
+                  onTap: note.deletedAt != null || _aiPanelActive
+                      ? null
+                      : () {
+                          if (!_editing) {
+                            setState(() => _editing = true);
+                            _syncHandleBarState();
+                          }
+                        },
+                  strutStyle: StrutStyle(
+                    fontSize: bodySize,
+                    height: lineRatio,
+                    forceStrutHeight: true,
+                  ),
+                  style: isPlain
+                      ? TextStyle(color: p.bodyText, fontSize: bodySize, height: lineRatio)
+                      : null,
+                  onChanged: _onMdContentChanged,
+                  decoration: const InputDecoration(
+                    border: InputBorder.none,
+                    isCollapsed: true,
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                ),
+                if (note.attachmentHashes.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  for (final hash in note.attachmentHashes)
+                    _SmartisanSimpleImageCard(
+                      path: _core.cachedAttachmentPath(hash),
+                      imageSize: _imageSizes[_core.cachedAttachmentPath(hash)],
+                      isDark: p.isDark,
+                      onDelete: note.deletedAt != null || _aiPanelActive
+                          ? null
+                          : () => _removeAttachmentFromMd(hash),
+                    ),
+                ],
+              ],
+            ),
+          );
+
+    if (isPlain) return child;
+    return AnimatedSwitcher(
+      duration: SmartisanMotion.navTransit,
+      switchInCurve: SmartisanMotion.decelerateQuint,
+      switchOutCurve: Curves.easeInCubic,
+      layoutBuilder: (currentChild, previousChildren) => Stack(
+        alignment: Alignment.topLeft,
+        children: [...previousChildren, ?currentChild],
       ),
+      child: child,
     );
   }
 

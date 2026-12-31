@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../../l10n/strings.dart';
 import '../../theme/smartisan_theme.dart';
+import 'editor_surfaces.dart';
 
 class OutlineNode {
   OutlineNode({
@@ -76,6 +77,39 @@ String serializeMarkdownOutline(String title, List<OutlineNode> nodes) {
   return lines.join('\n');
 }
 
+class OutlineEditorController extends ChangeNotifier {
+  _SmartisanOutlineEditorState? _state;
+
+  bool get hasFocus => _state?._anyFocus ?? false;
+  bool get hasFocusedNode => _state?._focusedIdx != null;
+  bool get canIndent => _state?._canIndentFocused ?? false;
+  bool get canOutdent => _state?._canOutdentFocused ?? false;
+  bool get canCollapse => _state?._canCollapseFocused ?? false;
+  bool get isCollapsed => _state?._isFocusedCollapsed ?? false;
+  bool get isZoomed => _state?._zoomedNodeId != null;
+  bool get canZoom => (_state?._focusedIdx != null) || isZoomed;
+  bool get canDelete => (_state?._focusedIdx != null) && (_state?._nodes.length ?? 0) > 1;
+
+  void addNode() => _state?._addAfterFocused();
+  void indent() => _state?._indentFocused(1);
+  void outdent() => _state?._indentFocused(-1);
+  void toggleCollapse() => _state?._toggleCollapseFocused();
+  void toggleZoom() => _state?._toggleZoomFocused();
+  void deleteNode() => _state?._deleteFocused();
+  void focusOrAddAtEnd() => _state?._focusOrAddAtEnd();
+  void unfocus() => _state?._unfocusAll();
+
+  void _attach(_SmartisanOutlineEditorState state) {
+    _state = state;
+  }
+
+  void _detach(_SmartisanOutlineEditorState state) {
+    if (_state == state) _state = null;
+  }
+
+  void _notify() => notifyListeners();
+}
+
 class SmartisanOutlineEditor extends StatefulWidget {
   const SmartisanOutlineEditor({
     super.key,
@@ -84,7 +118,9 @@ class SmartisanOutlineEditor extends StatefulWidget {
     required this.fontScale,
     required this.readOnly,
     required this.onChanged,
+    this.controller,
     this.onEditingStarted,
+    this.onFocusChanged,
   });
 
   final String markdown;
@@ -92,7 +128,9 @@ class SmartisanOutlineEditor extends StatefulWidget {
   final double fontScale;
   final bool readOnly;
   final ValueChanged<String> onChanged;
+  final OutlineEditorController? controller;
   final VoidCallback? onEditingStarted;
+  final ValueChanged<bool>? onFocusChanged;
 
   @override
   State<SmartisanOutlineEditor> createState() => _SmartisanOutlineEditorState();
@@ -106,29 +144,85 @@ class _SmartisanOutlineEditorState extends State<SmartisanOutlineEditor> {
   final Map<String, FocusNode> _focuses = {};
   String? _zoomedNodeId;
   String? _focusedId;
+  bool _lastHasFocus = false;
   String _lastEmitted = '';
   int _seq = 100;
+
+  bool get _anyFocus =>
+      _titleFocus.hasFocus || _focuses.values.any((f) => f.hasFocus);
+
+  int? get _focusedIdx {
+    final id = _focusedId;
+    if (id == null) return null;
+    final idx = _nodes.indexWhere((n) => n.id == id);
+    return idx >= 0 ? idx : null;
+  }
+
+  bool get _canIndentFocused {
+    final idx = _focusedIdx;
+    if (idx == null || idx == 0) return false;
+    final maxIndent = (_nodes[idx - 1].indent + 1).clamp(0, 6);
+    return _nodes[idx].indent < maxIndent;
+  }
+
+  bool get _canOutdentFocused {
+    final idx = _focusedIdx;
+    if (idx == null) return false;
+    final zoomedIdx = _zoomedNodeId == null
+        ? -1
+        : _nodes.indexWhere((n) => n.id == _zoomedNodeId);
+    final minIndent = zoomedIdx >= 0 && idx > zoomedIdx ? _nodes[zoomedIdx].indent + 1 : 0;
+    return _nodes[idx].indent > minIndent;
+  }
+
+  bool get _canCollapseFocused {
+    final idx = _focusedIdx;
+    if (idx == null) return false;
+    if (_nodes[idx].id == _zoomedNodeId) return false;
+    return _hasChildren(idx);
+  }
+
+  bool get _isFocusedCollapsed {
+    final idx = _focusedIdx;
+    return idx != null && _nodes[idx].collapsed;
+  }
 
   @override
   void initState() {
     super.initState();
     _titleCtrl = TextEditingController();
-    _titleFocus = FocusNode()
-      ..addListener(() {
-        if (_titleFocus.hasFocus) {
-          setState(() => _focusedId = null);
-          widget.onEditingStarted?.call();
-        }
-      });
+    _titleFocus = FocusNode()..addListener(_onTitleFocus);
+    widget.controller?._attach(this);
     _load(widget.markdown);
   }
 
   @override
   void didUpdateWidget(covariant SmartisanOutlineEditor oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller?._detach(this);
+      widget.controller?._attach(this);
+    }
     if (widget.markdown != oldWidget.markdown && widget.markdown != _lastEmitted) {
       _load(widget.markdown);
     }
+  }
+
+  void _syncFocusState() {
+    final focused = _anyFocus;
+    if (focused != _lastHasFocus) {
+      _lastHasFocus = focused;
+      widget.onFocusChanged?.call(focused);
+    }
+    widget.controller?._notify();
+  }
+
+  void _onTitleFocus() {
+    if (_titleFocus.hasFocus) {
+      if (_focusedId != null && mounted) setState(() => _focusedId = null);
+      widget.onEditingStarted?.call();
+    }
+    _syncFocusState();
   }
 
   void _load(String md) {
@@ -142,7 +236,11 @@ class _SmartisanOutlineEditorState extends State<SmartisanOutlineEditor> {
       _ensureNode(n);
     }
     _zoomedNodeId = null;
+    _focusedId = null;
     _lastEmitted = md;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.controller?._notify();
+    });
   }
 
   void _ensureNode(OutlineNode n) {
@@ -152,9 +250,10 @@ class _SmartisanOutlineEditorState extends State<SmartisanOutlineEditor> {
       () => FocusNode()
         ..addListener(() {
           if (_focuses[n.id]?.hasFocus == true) {
-            if (_focusedId != n.id) setState(() => _focusedId = n.id);
+            if (_focusedId != n.id && mounted) setState(() => _focusedId = n.id);
             widget.onEditingStarted?.call();
           }
+          _syncFocusState();
         }),
     );
   }
@@ -172,6 +271,7 @@ class _SmartisanOutlineEditorState extends State<SmartisanOutlineEditor> {
 
   @override
   void dispose() {
+    widget.controller?._detach(this);
     _titleCtrl.dispose();
     _titleFocus.dispose();
     _disposeNodes();
@@ -182,6 +282,25 @@ class _SmartisanOutlineEditorState extends State<SmartisanOutlineEditor> {
     final md = serializeMarkdownOutline(_titleCtrl.text, _nodes);
     _lastEmitted = md;
     widget.onChanged(md);
+    widget.controller?._notify();
+  }
+
+  void _unfocusAll() {
+    _titleFocus.unfocus();
+    for (final f in _focuses.values) {
+      f.unfocus();
+    }
+  }
+
+  void _focusNode(String id, {bool atEnd = true}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _focuses[id]?.requestFocus();
+      final c = _ctrls[id];
+      if (c != null) {
+        c.selection = TextSelection.collapsed(offset: atEnd ? c.text.length : 0);
+      }
+    });
   }
 
   bool _hasChildren(int idx) =>
@@ -196,6 +315,28 @@ class _SmartisanOutlineEditorState extends State<SmartisanOutlineEditor> {
     return end;
   }
 
+  List<int> _visibleIndices() {
+    final zoomedIdx = _zoomedNodeId == null
+        ? -1
+        : _nodes.indexWhere((n) => n.id == _zoomedNodeId);
+    final rangeStart = zoomedIdx >= 0 ? zoomedIdx : 0;
+    final rangeEnd = zoomedIdx >= 0 ? _subtreeEnd(zoomedIdx) : _nodes.length;
+    final visible = <int>[];
+    int? hiddenAboveIndent;
+    for (var i = rangeStart; i < rangeEnd; i++) {
+      final node = _nodes[i];
+      if (hiddenAboveIndent != null) {
+        if (node.indent > hiddenAboveIndent) continue;
+        hiddenAboveIndent = null;
+      }
+      visible.add(i);
+      if (node.collapsed && i != zoomedIdx) {
+        hiddenAboveIndent = node.indent;
+      }
+    }
+    return visible;
+  }
+
   List<OutlineNode> _breadcrumbs(int zoomedIdx) {
     final chain = <OutlineNode>[_nodes[zoomedIdx]];
     var curIndent = _nodes[zoomedIdx].indent;
@@ -208,46 +349,79 @@ class _SmartisanOutlineEditorState extends State<SmartisanOutlineEditor> {
     return chain.reversed.toList();
   }
 
-  void _insertAfter(int idx) {
+  void _focusOrAddAtEnd() {
     if (widget.readOnly) return;
+    final visible = _visibleIndices();
+    if (visible.isNotEmpty) {
+      final last = _nodes[visible.last];
+      if (last.text.trim().isEmpty) {
+        _focusedId = last.id;
+        _focusNode(last.id);
+        return;
+      }
+      _insertAfter(visible.last);
+      return;
+    }
+    if (_nodes.isNotEmpty) _insertAfter(0);
+  }
+
+  void _addAfterFocused() {
+    if (widget.readOnly) return;
+    final idx = _focusedIdx;
+    if (idx != null) {
+      _insertAfter(idx);
+      return;
+    }
+    final visible = _visibleIndices();
+    _insertAfter(visible.isEmpty ? 0 : visible.last);
+  }
+
+  void _insertAfter(int idx, {String initialText = ''}) {
+    if (widget.readOnly) return;
+    HapticFeedback.selectionClick();
     final current = _nodes[idx];
-    final nextIndent = current.collapsed ? current.indent : current.indent;
-    final insertPos = current.collapsed ? _subtreeEnd(idx) : idx + 1;
-    final fresh = OutlineNode(id: 'o_${_seq++}', text: '', indent: nextIndent);
+    final isZoomRoot = current.id == _zoomedNodeId;
+    final nextIndent = isZoomRoot ? (current.indent + 1).clamp(0, 6) : current.indent;
+    final insertPos = current.collapsed && !isZoomRoot ? _subtreeEnd(idx) : idx + 1;
+    final fresh = OutlineNode(id: 'o_${_seq++}', text: initialText, indent: nextIndent);
     _ensureNode(fresh);
-    setState(() => _nodes.insert(insertPos, fresh));
-    _emit();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _focuses[fresh.id]?.requestFocus();
+    setState(() {
+      _nodes.insert(insertPos, fresh);
+      _focusedId = fresh.id;
     });
+    _emit();
+    _focusNode(fresh.id, atEnd: initialText.isEmpty);
   }
 
   void _removeNode(int idx) {
     if (widget.readOnly || _nodes.length <= 1) return;
     final node = _nodes[idx];
     if (_zoomedNodeId == node.id) _zoomedNodeId = null;
-    final prevId = idx > 0 ? _nodes[idx - 1].id : null;
+    final prevId = idx > 0 ? _nodes[idx - 1].id : (_nodes.length > 1 ? _nodes[1].id : null);
     setState(() {
       _nodes.removeAt(idx);
       _ctrls.remove(node.id)?.dispose();
       _focuses.remove(node.id)?.dispose();
+      if (_focusedId == node.id) _focusedId = prevId;
     });
     _emit();
-    if (prevId != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        _focuses[prevId]?.requestFocus();
-        final c = _ctrls[prevId];
-        if (c != null) c.selection = TextSelection.collapsed(offset: c.text.length);
-      });
-    }
+    if (prevId != null) _focusNode(prevId);
+  }
+
+  void _deleteFocused() {
+    final idx = _focusedIdx;
+    if (idx != null) _removeNode(idx);
   }
 
   void _indentNode(int idx, int delta) {
     if (widget.readOnly) return;
     final node = _nodes[idx];
+    final zoomedIdx = _zoomedNodeId == null
+        ? -1
+        : _nodes.indexWhere((n) => n.id == _zoomedNodeId);
+    final minIndent = zoomedIdx >= 0 && idx > zoomedIdx ? _nodes[zoomedIdx].indent + 1 : 0;
     final maxIndent = idx == 0 ? 0 : (_nodes[idx - 1].indent + 1).clamp(0, 6);
-    final next = (node.indent + delta).clamp(0, maxIndent);
+    final next = (node.indent + delta).clamp(minIndent, maxIndent);
     if (next == node.indent) return;
     HapticFeedback.selectionClick();
     final diff = next - node.indent;
@@ -260,142 +434,190 @@ class _SmartisanOutlineEditorState extends State<SmartisanOutlineEditor> {
     _emit();
   }
 
+  void _indentFocused(int delta) {
+    final idx = _focusedIdx;
+    if (idx != null) _indentNode(idx, delta);
+  }
+
+  void _toggleCollapseFocused() {
+    final idx = _focusedIdx;
+    if (idx == null || !_canCollapseFocused) return;
+    HapticFeedback.selectionClick();
+    setState(() => _nodes[idx].collapsed = !_nodes[idx].collapsed);
+    widget.controller?._notify();
+  }
+
+  void _toggleZoomFocused() {
+    final idx = _focusedIdx;
+    HapticFeedback.selectionClick();
+    setState(() {
+      if (idx == null) {
+        _zoomedNodeId = null;
+      } else if (_nodes[idx].id == _zoomedNodeId) {
+        _zoomedNodeId = null;
+      } else {
+        _zoomedNodeId = _nodes[idx].id;
+        _nodes[idx].collapsed = false;
+      }
+    });
+    widget.controller?._notify();
+  }
+
+  void _handleTitleChanged(String raw) {
+    if (raw.contains('\n')) {
+      final clean = raw.replaceAll('\n', '');
+      _titleCtrl.value = TextEditingValue(
+        text: clean,
+        selection: TextSelection.collapsed(offset: clean.length),
+      );
+      _emit();
+      if (_nodes.isNotEmpty) _focusNode(_nodes.first.id, atEnd: false);
+      return;
+    }
+    _emit();
+  }
+
+  void _handleNodeChanged(int idx, OutlineNode node, String raw) {
+    if (raw.contains('\n')) {
+      final parts = raw.split('\n');
+      final first = parts.first;
+      final rest = parts.sublist(1).join(' ');
+      final ctrl = _ctrls[node.id]!;
+      node.text = first;
+      ctrl.value = TextEditingValue(
+        text: first,
+        selection: TextSelection.collapsed(offset: first.length),
+      );
+      _insertAfter(idx, initialText: rest);
+      return;
+    }
+    node.text = raw;
+    _emit();
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = widget.palette;
     final scale = widget.fontScale;
+    final lineH = editorLineHeight(scale);
+    final titleSize = 18.0 * scale;
+    final titleRatio = lineH / titleSize;
     final accent = p.isDark ? const Color(0xFFD1AF85) : p.titleBarColor;
+
     final zoomedIdx = _zoomedNodeId == null
         ? -1
         : _nodes.indexWhere((n) => n.id == _zoomedNodeId);
     final baseIndent = zoomedIdx >= 0 ? _nodes[zoomedIdx].indent : 0;
-    final rangeStart = zoomedIdx >= 0 ? zoomedIdx : 0;
-    final rangeEnd = zoomedIdx >= 0 ? _subtreeEnd(zoomedIdx) : _nodes.length;
+    final visibleIndices = _visibleIndices();
 
-    // Filter out nodes hidden under collapsed ancestors.
-    final visibleIndices = <int>[];
-    int? hiddenAboveIndent;
-    for (var i = rangeStart; i < rangeEnd; i++) {
-      final node = _nodes[i];
-      if (hiddenAboveIndent != null) {
-        if (node.indent > hiddenAboveIndent) {
-          continue;
-        }
-        hiddenAboveIndent = null;
-      }
-      visibleIndices.add(i);
-      if (node.collapsed && i != zoomedIdx) {
-        hiddenAboveIndent = node.indent;
-      }
-    }
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 6, 14, 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (zoomedIdx >= 0)
-            Container(
-              margin: const EdgeInsets.only(bottom: 8),
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(
-                color: Color.alphaBlend(
-                  p.bodyText.withValues(alpha: p.isDark ? .06 : .035),
-                  p.paperBg,
-                ),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: p.dividerDark, width: .6),
-              ),
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    GestureDetector(
-                      onTap: () => setState(() => _zoomedNodeId = null),
-                      child: Text(
-                        context.tr('全部大纲'),
-                        style: TextStyle(
-                          color: accent,
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                    for (final crumb in _breadcrumbs(zoomedIdx)) ...[
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 4),
-                        child: Icon(Icons.chevron_right_rounded, size: 15, color: p.timeText),
-                      ),
-                      GestureDetector(
-                        onTap: () => setState(() => _zoomedNodeId = crumb.id),
-                        child: Text(
-                          crumb.text.isEmpty ? context.tr('未命名节点') : crumb.text,
-                          style: TextStyle(
-                            color: crumb.id == _zoomedNodeId ? p.listTitle : accent,
-                            fontSize: 12.5,
-                            fontWeight: crumb.id == _zoomedNodeId
-                                ? FontWeight.w600
-                                : FontWeight.w500,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            2 + SmartisanMetrics.detailPaddingLeft,
+            0,
+            2 + SmartisanMetrics.detailPaddingRight,
+            0,
+          ),
+          child: zoomedIdx >= 0
+              ? SizedBox(
+                  height: lineH,
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            setState(() => _zoomedNodeId = null);
+                            widget.controller?._notify();
+                          },
+                          child: Text(
+                            context.tr('全部大纲'),
+                            style: TextStyle(
+                              color: accent,
+                              fontSize: 13 * scale,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                         ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            )
-          else
-            TextField(
-              controller: _titleCtrl,
-              focusNode: _titleFocus,
-              readOnly: widget.readOnly,
-              maxLines: null,
-              style: TextStyle(
-                color: p.listTitle,
-                fontSize: 18 * scale,
-                fontWeight: FontWeight.w700,
-                height: 1.45,
-              ),
-              cursorColor: p.cursorColor,
-              decoration: InputDecoration(
-                border: InputBorder.none,
-                isDense: true,
-                contentPadding: const EdgeInsets.symmetric(vertical: 4),
-                hintText: context.tr('大纲主题'),
-                hintStyle: TextStyle(color: p.timeText.withValues(alpha: .65)),
-              ),
-              onChanged: (_) => _emit(),
-            ),
-          const SizedBox(height: 6),
-          for (final idx in visibleIndices)
-            _buildOutlineRow(
-              idx,
-              (_nodes[idx].indent - baseIndent).clamp(0, 6),
-              p,
-              scale,
-              accent,
-              isZoomRoot: idx == zoomedIdx,
-            ),
-          if (!widget.readOnly)
-            InkWell(
-              borderRadius: BorderRadius.circular(8),
-              onTap: () => _insertAfter(visibleIndices.isEmpty ? 0 : visibleIndices.last),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
-                child: Row(
-                  children: [
-                    Icon(Icons.add_circle_outline_rounded, size: 17, color: accent),
-                    const SizedBox(width: 8),
-                    Text(
-                      context.tr('添加大纲节点'),
-                      style: TextStyle(color: p.quoteText, fontSize: 13.5 * scale),
+                        for (final crumb in _breadcrumbs(zoomedIdx)) ...[
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            child: Icon(Icons.chevron_right_rounded, size: 15, color: p.timeText),
+                          ),
+                          GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              setState(() => _zoomedNodeId = crumb.id);
+                              widget.controller?._notify();
+                            },
+                            child: Text(
+                              crumb.text.isEmpty ? context.tr('未命名节点') : crumb.text,
+                              style: TextStyle(
+                                color: crumb.id == _zoomedNodeId ? p.listTitle : accent,
+                                fontSize: 13 * scale,
+                                fontWeight: crumb.id == _zoomedNodeId
+                                    ? FontWeight.w600
+                                    : FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
-                  ],
+                  ),
+                )
+              : TextField(
+                  controller: _titleCtrl,
+                  focusNode: _titleFocus,
+                  readOnly: widget.readOnly,
+                  maxLines: null,
+                  keyboardType: TextInputType.multiline,
+                  style: TextStyle(
+                    color: p.listTitle,
+                    fontSize: titleSize,
+                    fontWeight: FontWeight.w700,
+                    height: titleRatio,
+                  ),
+                  strutStyle: StrutStyle(
+                    fontSize: titleSize,
+                    height: titleRatio,
+                    forceStrutHeight: true,
+                  ),
+                  cursorColor: p.cursorColor,
+                  cursorWidth: 2.0,
+                  cursorHeight: titleSize * 1.28,
+                  decoration: InputDecoration(
+                    border: InputBorder.none,
+                    isCollapsed: true,
+                    contentPadding: EdgeInsets.zero,
+                    hintText: context.tr('大纲主题'),
+                    hintStyle: TextStyle(
+                      color: p.timeText.withValues(alpha: .55),
+                      fontSize: titleSize,
+                      fontWeight: FontWeight.w600,
+                      height: titleRatio,
+                    ),
+                  ),
+                  onChanged: _handleTitleChanged,
                 ),
-              ),
-            ),
-        ],
-      ),
+        ),
+        for (final idx in visibleIndices)
+          _buildOutlineRow(
+            idx,
+            (_nodes[idx].indent - baseIndent).clamp(0, 6),
+            p,
+            scale,
+            lineH,
+            accent,
+            isZoomRoot: idx == zoomedIdx,
+            showHint: visibleIndices.length == 1 && _nodes[idx].text.isEmpty,
+          ),
+      ],
     );
   }
 
@@ -404,167 +626,180 @@ class _SmartisanOutlineEditorState extends State<SmartisanOutlineEditor> {
     int relIndent,
     SmartisanPalette p,
     double scale,
+    double lineH,
     Color accent, {
     required bool isZoomRoot,
+    required bool showHint,
   }) {
     final node = _nodes[idx];
     final hasKids = _hasChildren(idx);
     final hiddenKids = node.collapsed ? (_subtreeEnd(idx) - idx - 1) : 0;
     final ctrl = _ctrls[node.id]!;
     final focus = _focuses[node.id]!;
-    final focused = _focusedId == node.id;
+    final fontSize = (isZoomRoot ? 17.0 : SmartisanMetrics.detailBodySize) * scale;
+    final lineRatio = lineH / fontSize;
 
     return Padding(
       key: ValueKey('outline_node_${node.id}'),
-      padding: EdgeInsets.only(left: relIndent * 20.0),
-      child: IntrinsicHeight(
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (relIndent > 0)
-              Container(
-                width: 1,
-                margin: const EdgeInsets.only(right: 6, top: 2, bottom: 2),
-                color: p.dividerDark.withValues(alpha: .8),
-              ),
-            SizedBox(
-              width: 18,
-              height: 30,
-              child: hasKids && !isZoomRoot
-                  ? GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () {
-                        HapticFeedback.selectionClick();
-                        setState(() => node.collapsed = !node.collapsed);
-                      },
-                      child: Icon(
-                        node.collapsed
-                            ? Icons.arrow_right_rounded
-                            : Icons.arrow_drop_down_rounded,
-                        size: 18,
-                        color: p.quoteText,
-                      ),
-                    )
-                  : const SizedBox.shrink(),
+      padding: EdgeInsets.fromLTRB(
+        2 + SmartisanMetrics.detailPaddingLeft + relIndent * 20.0,
+        0,
+        2 + SmartisanMetrics.detailPaddingRight,
+        0,
+      ),
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          if (relIndent > 0)
+            Positioned(
+              left: -8,
+              top: 0,
+              bottom: 0,
+              width: 1,
+              child: ColoredBox(color: p.dividerDark.withValues(alpha: .65)),
             ),
-            Tooltip(
-              message: context.tr('点击聚焦此分支'),
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () {
-                  HapticFeedback.selectionClick();
-                  setState(() {
-                    _zoomedNodeId = isZoomRoot ? null : node.id;
-                    node.collapsed = false;
-                  });
-                },
-                child: SizedBox(
-                  width: 18,
-                  height: 30,
-                  child: Center(
-                    child: Container(
-                      width: hasKids ? 8 : 6,
-                      height: hasKids ? 8 : 6,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: isZoomRoot || node.collapsed ? accent : p.quoteText,
-                        boxShadow: node.collapsed
-                            ? [
-                                BoxShadow(
-                                  color: accent.withValues(alpha: .35),
-                                  spreadRadius: 2.5,
-                                ),
-                              ]
-                            : null,
+          Padding(
+            padding: EdgeInsets.only(left: 27, right: hiddenKids > 0 ? 30 : 0),
+            child: Focus(
+              onKeyEvent: (_, event) {
+                if (event is! KeyDownEvent || widget.readOnly) return KeyEventResult.ignored;
+                if (event.logicalKey == LogicalKeyboardKey.tab) {
+                  final shift = HardwareKeyboard.instance.isShiftPressed;
+                  _indentNode(idx, shift ? -1 : 1);
+                  return KeyEventResult.handled;
+                }
+                if (event.logicalKey == LogicalKeyboardKey.backspace && ctrl.text.isEmpty) {
+                  if (node.indent > 0) {
+                    _indentNode(idx, -1);
+                  } else if (_nodes.length > 1) {
+                    _removeNode(idx);
+                  }
+                  return KeyEventResult.handled;
+                }
+                return KeyEventResult.ignored;
+              },
+              child: TextField(
+                controller: ctrl,
+                focusNode: focus,
+                readOnly: widget.readOnly,
+                maxLines: null,
+                keyboardType: TextInputType.multiline,
+                onChanged: (v) => _handleNodeChanged(idx, node, v),
+                cursorColor: p.cursorColor,
+                cursorWidth: 2.0,
+                cursorHeight: fontSize * 1.28,
+                style: TextStyle(
+                  color: isZoomRoot ? p.listTitle : p.bodyText,
+                  fontSize: fontSize,
+                  fontWeight: isZoomRoot ? FontWeight.w700 : FontWeight.w400,
+                  height: lineRatio,
+                ),
+                strutStyle: StrutStyle(
+                  fontSize: fontSize,
+                  height: lineRatio,
+                  forceStrutHeight: true,
+                ),
+                decoration: InputDecoration(
+                  border: InputBorder.none,
+                  isCollapsed: true,
+                  contentPadding: EdgeInsets.zero,
+                  hintText: showHint ? context.tr('输入节点内容') : null,
+                  hintStyle: TextStyle(
+                    color: p.timeText.withValues(alpha: .45),
+                    fontSize: fontSize,
+                    height: lineRatio,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          SizedBox(
+            width: 27,
+            height: lineH,
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 13,
+                  height: lineH,
+                  child: hasKids && !isZoomRoot
+                      ? GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            setState(() => node.collapsed = !node.collapsed);
+                            widget.controller?._notify();
+                          },
+                          child: Center(
+                            child: Icon(
+                              node.collapsed
+                                  ? Icons.arrow_right_rounded
+                                  : Icons.arrow_drop_down_rounded,
+                              size: 16,
+                              color: p.timeText,
+                            ),
+                          ),
+                        )
+                      : null,
+                ),
+                Tooltip(
+                  message: context.tr('点击聚焦此分支'),
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      setState(() {
+                        _zoomedNodeId = isZoomRoot ? null : node.id;
+                        node.collapsed = false;
+                      });
+                      widget.controller?._notify();
+                    },
+                    child: SizedBox(
+                      width: 14,
+                      height: lineH,
+                      child: Center(
+                        child: Container(
+                          width: hasKids ? 6.5 : 4.5,
+                          height: hasKids ? 6.5 : 4.5,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: isZoomRoot || node.collapsed
+                                ? accent
+                                : (p.isDark ? p.quoteText : const Color(0xFF7D634A)),
+                            boxShadow: node.collapsed
+                                ? [
+                                    BoxShadow(
+                                      color: accent.withValues(alpha: .32),
+                                      spreadRadius: 2.2,
+                                    ),
+                                  ]
+                                : null,
+                          ),
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
+              ],
             ),
-            const SizedBox(width: 4),
-            Expanded(
-              child: Focus(
-                onKeyEvent: (_, event) {
-                  if (event is! KeyDownEvent || widget.readOnly) return KeyEventResult.ignored;
-                  if (event.logicalKey == LogicalKeyboardKey.tab) {
-                    final shift = HardwareKeyboard.instance.isShiftPressed;
-                    _indentNode(idx, shift ? -1 : 1);
-                    return KeyEventResult.handled;
-                  }
-                  if (event.logicalKey == LogicalKeyboardKey.backspace && ctrl.text.isEmpty) {
-                    if (node.indent > 0) {
-                      _indentNode(idx, -1);
-                    } else if (_nodes.length > 1) {
-                      _removeNode(idx);
-                    }
-                    return KeyEventResult.handled;
-                  }
-                  return KeyEventResult.ignored;
-                },
-                child: TextField(
-                  controller: ctrl,
-                  focusNode: focus,
-                  readOnly: widget.readOnly,
-                  maxLines: 1,
-                  textInputAction: TextInputAction.next,
-                  onSubmitted: (_) => _insertAfter(idx),
-                  onChanged: (v) {
-                    node.text = v;
-                    _emit();
-                  },
-                  cursorColor: p.cursorColor,
+          ),
+          if (hiddenKids > 0)
+            Positioned(
+              right: 2,
+              top: 0,
+              height: lineH,
+              child: Center(
+                child: Text(
+                  '+$hiddenKids',
                   style: TextStyle(
-                    color: isZoomRoot ? p.listTitle : p.bodyText,
-                    fontSize: (isZoomRoot ? 17.5 : SmartisanMetrics.detailBodySize) * scale,
-                    fontWeight: isZoomRoot ? FontWeight.w700 : FontWeight.w400,
-                    height: 1.5,
-                  ),
-                  decoration: InputDecoration(
-                    border: InputBorder.none,
-                    isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(vertical: 5),
-                    hintText: context.tr('输入节点内容'),
-                    hintStyle: TextStyle(color: p.timeText.withValues(alpha: .45)),
+                    fontSize: 11.5 * scale,
+                    color: p.timeText,
+                    fontWeight: FontWeight.w500,
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
               ),
             ),
-            if (hiddenKids > 0)
-              Padding(
-                padding: const EdgeInsets.only(top: 6, left: 4),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                  decoration: BoxDecoration(
-                    color: accent.withValues(alpha: .16),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    '+$hiddenKids',
-                    style: TextStyle(fontSize: 10.5, color: accent, fontWeight: FontWeight.w600),
-                  ),
-                ),
-              ),
-            if (focused && !widget.readOnly) ...[
-              IconButton(
-                tooltip: context.tr('减少缩进'),
-                icon: Icon(Icons.format_indent_decrease_rounded, size: 16, color: p.quoteText),
-                visualDensity: VisualDensity.compact,
-                constraints: const BoxConstraints.tightFor(width: 26, height: 30),
-                padding: EdgeInsets.zero,
-                onPressed: node.indent > 0 ? () => _indentNode(idx, -1) : null,
-              ),
-              IconButton(
-                tooltip: context.tr('增加缩进'),
-                icon: Icon(Icons.format_indent_increase_rounded, size: 16, color: p.quoteText),
-                visualDensity: VisualDensity.compact,
-                constraints: const BoxConstraints.tightFor(width: 26, height: 30),
-                padding: EdgeInsets.zero,
-                onPressed: () => _indentNode(idx, 1),
-              ),
-            ],
-          ],
-        ),
+        ],
       ),
     );
   }

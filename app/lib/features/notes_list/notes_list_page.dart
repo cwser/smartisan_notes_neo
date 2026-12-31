@@ -73,11 +73,14 @@ class _NotesListViewState extends State<NotesListView> with TickerProviderStateM
 
   final _pullExtent = ValueNotifier(0.0);
   late final AnimationController _holdHeader;
+  late final Animation<double> _holdCurve;
+  late final AnimationController _doneHoldAnim;
   bool get _canSync =>
       widget.controller.syncConfig.enabled && widget.controller.syncConfig.username.isNotEmpty;
 
   bool _pullArmed = false;
   bool _pullRefreshing = false;
+  String? _pullDoneLabel;
 
   @override
   void initState() {
@@ -92,7 +95,13 @@ class _NotesListViewState extends State<NotesListView> with TickerProviderStateM
       reverseDuration: SmartisanMotion.popupExit,
     );
     _syncAnim = AnimationController(vsync: this, duration: const Duration(milliseconds: 600));
-    _holdHeader = AnimationController(vsync: this, duration: const Duration(milliseconds: 100));
+    _holdHeader = AnimationController(vsync: this, duration: const Duration(milliseconds: 260));
+    _holdCurve = CurvedAnimation(
+      parent: _holdHeader,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeInOutCubic,
+    );
+    _doneHoldAnim = AnimationController(vsync: this, duration: const Duration(milliseconds: 620));
   }
 
   @override
@@ -143,6 +152,7 @@ class _NotesListViewState extends State<NotesListView> with TickerProviderStateM
     _ownedSearchFocus?.dispose();
     _pullExtent.dispose();
     _holdHeader.dispose();
+    _doneHoldAnim.dispose();
     _searchCtrl.dispose();
     _popoverAnim.dispose();
     _syncAnim.dispose();
@@ -253,26 +263,47 @@ class _NotesListViewState extends State<NotesListView> with TickerProviderStateM
 
   Future<void> _runPullSync() async {
     _syncAnim.repeat();
+    _doneHoldAnim.stop();
     _holdHeader.value = 1;
-    setState(() => _pullRefreshing = true);
+    setState(() {
+      _pullRefreshing = true;
+      _pullDoneLabel = null;
+    });
+    var failed = false;
     try {
       await Future.wait<void>([
         if (_canSync) widget.controller.triggerSync() else widget.controller.refreshAll(),
-        Future<void>.delayed(const Duration(milliseconds: 500)),
+        Future<void>.delayed(const Duration(milliseconds: 450)),
       ]);
     } catch (_) {
+      failed = true;
       if (mounted && widget.controller.syncBannerNotifier.value == null) {
         showSmartisanToast(context, _canSync ? '同步失败，请重试' : '刷新失败，请重试');
       }
     } finally {
       if (mounted) {
-        await _holdHeader.reverse();
-        if (mounted) {
+        final banner = widget.controller.syncBannerNotifier.value;
+        final showInlineDone =
+            !failed &&
+            _canSync &&
+            banner != null &&
+            !_isPersistentSyncBanner(banner) &&
+            banner != '正在同步…';
+        if (showInlineDone) {
+          widget.controller.dismissSyncBanner();
           _syncAnim.stop();
-          setState(() => _pullRefreshing = false);
-          final banner = widget.controller.syncBannerNotifier.value;
-          if (banner != null && !_isPersistentSyncBanner(banner) && banner != '正在同步…') {
-            widget.controller.scheduleSyncBannerDismiss(const Duration(milliseconds: 2200));
+          HapticFeedback.lightImpact();
+          setState(() => _pullDoneLabel = banner);
+          await _doneHoldAnim.forward(from: 0);
+        }
+        if (mounted) {
+          await _holdHeader.reverse();
+          if (mounted) {
+            _syncAnim.stop();
+            setState(() {
+              _pullRefreshing = false;
+              _pullDoneLabel = null;
+            });
           }
         }
       }
@@ -285,7 +316,7 @@ class _NotesListViewState extends State<NotesListView> with TickerProviderStateM
   Widget _buildPullArea(BuildContext context, Widget? list) {
     const height = SmartisanMetrics.pullSyncHeaderHeight;
     final over = _pullExtent.value;
-    final held = _holdHeader.value * height;
+    final held = _holdCurve.value * height;
     final offset = (held - over).clamp(0.0, height);
     final extent = over + offset;
     final progress = (extent / height).clamp(0.0, 1.0);
@@ -304,6 +335,7 @@ class _NotesListViewState extends State<NotesListView> with TickerProviderStateM
                 canSync: _canSync,
                 armed: _pullArmed,
                 syncAnim: _syncAnim,
+                doneLabel: _pullDoneLabel,
               ),
             ),
           Transform.translate(offset: Offset(0, offset), child: list),
@@ -367,39 +399,22 @@ class _NotesListViewState extends State<NotesListView> with TickerProviderStateM
           child: ValueListenableBuilder<String?>(
             valueListenable: c.syncBannerNotifier,
             builder: (ctx, banner, _) {
-              final hidden = banner == null || _pullRefreshing;
-              if (hidden) {
+              final persistent = banner != null && !_pullRefreshing && _isPersistentSyncBanner(banner);
+              if (!persistent) {
                 return const SizedBox.shrink();
               }
               final isError = banner.startsWith('同步失败') || banner.startsWith('无法');
-              final isConflict = !isError && banner.contains('冲突');
-              final isLocalHint = banner.startsWith('当前仅保存');
-              final persistent = isError || isConflict;
-              final icon = isError
-                  ? Icons.error_outline_rounded
-                  : isConflict
-                  ? Icons.warning_amber_rounded
-                  : isLocalHint
-                  ? Icons.info_outline_rounded
-                  : Icons.check_circle_outline_rounded;
+              final icon = isError ? Icons.error_outline_rounded : Icons.warning_amber_rounded;
               final accent = isError
                   ? p.warningRed
-                  : isConflict
-                  ? (isDark ? const Color(0xFFE6B566) : const Color(0xFFB56E18))
-                  : isLocalHint
-                  ? p.pullRefreshText
-                  : (isDark ? const Color(0xFF9AC68E) : const Color(0xFF537B46));
+                  : (isDark ? const Color(0xFFE6B566) : const Color(0xFFB56E18));
               final bg = isError
                   ? (isDark ? const Color(0xFF332224) : const Color(0xFFFCECEC))
-                  : isConflict
-                  ? (isDark ? const Color(0xFF322A1E) : const Color(0xFFFDF3E1))
-                  : (isDark ? const Color(0xFF282628) : const Color(0xFFF6ECDA));
+                  : (isDark ? const Color(0xFF322A1E) : const Color(0xFFFDF3E1));
               final borderColor = isError
                   ? p.warningRed.withValues(alpha: isDark ? .45 : .32)
-                  : isConflict
-                  ? accent.withValues(alpha: isDark ? .45 : .35)
-                  : p.dividerDark;
-              final content = Container(
+                  : accent.withValues(alpha: isDark ? .45 : .35);
+              return Container(
                 margin: const EdgeInsets.fromLTRB(12, 6, 12, 2),
                 padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
                 decoration: BoxDecoration(
@@ -408,15 +423,13 @@ class _NotesListViewState extends State<NotesListView> with TickerProviderStateM
                   border: Border.all(color: borderColor, width: 0.7),
                 ),
                 child: Row(
-                  mainAxisSize: persistent ? MainAxisSize.max : MainAxisSize.min,
                   children: [
                     Icon(icon, size: 15, color: accent),
                     const SizedBox(width: 6),
-                    Flexible(
-                      fit: persistent ? FlexFit.tight : FlexFit.loose,
+                    Expanded(
                       child: Text(
                         banner,
-                        maxLines: persistent ? 2 : 1,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 12.5,
@@ -425,37 +438,28 @@ class _NotesListViewState extends State<NotesListView> with TickerProviderStateM
                         ),
                       ),
                     ),
-                    if (persistent) ...[
-                      const SizedBox(width: 6),
-                      GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: c.dismissSyncBanner,
-                        child: Padding(
-                          padding: const EdgeInsets.all(2),
-                          child: Icon(Icons.close_rounded, size: 14, color: p.timeText),
-                        ),
+                    const SizedBox(width: 6),
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: c.dismissSyncBanner,
+                      child: Padding(
+                        padding: const EdgeInsets.all(2),
+                        child: Icon(Icons.close_rounded, size: 14, color: p.timeText),
                       ),
-                    ],
+                    ),
                   ],
                 ),
               );
-              return persistent
-                  ? content
-                  : Center(
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: c.dismissSyncBanner,
-                        child: content,
-                      ),
-                    );
             },
           ),
         ),
         Expanded(
-          child: ListenableBuilder(
-            listenable: Listenable.merge([_pullExtent, _holdHeader]),
-            builder: _buildPullArea,
-            child: NotificationListener<ScrollNotification>(
+          child: Stack(
+            children: [
+              ListenableBuilder(
+                listenable: Listenable.merge([_pullExtent, _holdHeader]),
+                builder: _buildPullArea,
+                child: NotificationListener<ScrollNotification>(
               onNotification: _onScrollNotification,
               child: ListenableBuilder(
                 listenable: Listenable.merge([
@@ -534,6 +538,94 @@ class _NotesListViewState extends State<NotesListView> with TickerProviderStateM
                 },
               ),
             ),
+          ),
+              Positioned(
+                bottom: 22 + MediaQuery.paddingOf(context).bottom,
+                left: 16,
+                right: 16,
+                child: ValueListenableBuilder<String?>(
+                  valueListenable: c.syncBannerNotifier,
+                  builder: (ctx, banner, _) {
+                    final showTransient =
+                        banner != null && !_pullRefreshing && !_isPersistentSyncBanner(banner);
+                    final isLocalHint = banner != null && banner.startsWith('当前仅保存');
+                    final isWorking = banner == '正在同步…';
+                    final accent = isLocalHint || isWorking
+                        ? p.pullRefreshText
+                        : (isDark ? const Color(0xFF9AC68E) : const Color(0xFF537B46));
+                    return AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 220),
+                      reverseDuration: const Duration(milliseconds: 160),
+                      switchInCurve: SmartisanMotion.decelerateQuint,
+                      switchOutCurve: Curves.easeInCubic,
+                      transitionBuilder: (child, anim) => FadeTransition(
+                        opacity: anim,
+                        child: SlideTransition(
+                          position: Tween<Offset>(
+                            begin: const Offset(0, 0.22),
+                            end: Offset.zero,
+                          ).animate(anim),
+                          child: child,
+                        ),
+                      ),
+                      child: !showTransient
+                          ? const SizedBox.shrink(key: ValueKey('sync_pill_none'))
+                          : Center(
+                              key: ValueKey('sync_pill_$banner'),
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: c.dismissSyncBanner,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
+                                  decoration: BoxDecoration(
+                                    color: isDark
+                                        ? const Color(0xF22B292B)
+                                        : const Color(0xF7FBF4E6),
+                                    borderRadius: BorderRadius.circular(18),
+                                    border: Border.all(color: p.dividerDark, width: 0.7),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: Colors.black.withValues(alpha: isDark ? 0.34 : 0.10),
+                                        blurRadius: 10,
+                                        offset: const Offset(0, 3),
+                                      ),
+                                    ],
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        isWorking
+                                            ? Icons.sync_rounded
+                                            : isLocalHint
+                                            ? Icons.info_outline_rounded
+                                            : Icons.check_circle_outline_rounded,
+                                        size: 14.5,
+                                        color: accent,
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Flexible(
+                                        child: Text(
+                                          banner,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 12.5,
+                                            height: 1.25,
+                                            color: p.pullRefreshText,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                    );
+                  },
+                ),
+              ),
+            ],
           ),
         ),
       ],
@@ -1167,6 +1259,7 @@ class _SmartisanPullSyncHeader extends StatelessWidget {
     required this.syncAnim,
     required this.canSync,
     required this.armed,
+    this.doneLabel,
   });
 
   final SmartisanPalette palette;
@@ -1175,6 +1268,7 @@ class _SmartisanPullSyncHeader extends StatelessWidget {
   final bool canSync;
   final bool armed;
   final Animation<double> syncAnim;
+  final String? doneLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -1182,29 +1276,67 @@ class _SmartisanPullSyncHeader extends StatelessWidget {
     final label = refreshing
         ? (canSync ? '正在同步便签…' : '正在刷新…')
         : (armed ? '松开即可$action' : '下拉即可$action');
+    final checkColor = palette.isDark ? const Color(0xFF9AC68E) : const Color(0xFF537B46);
     return SizedBox(
       height: SmartisanMetrics.pullSyncHeaderHeight,
       child: Opacity(
         opacity: progress,
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            RotationTransition(
-              turns: refreshing ? syncAnim : const AlwaysStoppedAnimation(0.0),
-              child: CustomPaint(
-                size: const Size(30, 60),
-                painter: _RefreshArrows(refreshing ? 1 : progress, palette.pullRefreshText),
-              ),
+        child: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 180),
+          switchInCurve: SmartisanMotion.decelerateQuint,
+          switchOutCurve: Curves.easeInCubic,
+          transitionBuilder: (child, anim) => FadeTransition(
+            opacity: anim,
+            child: ScaleTransition(
+              scale: Tween<double>(begin: 0.94, end: 1.0).animate(anim),
+              child: child,
             ),
-            const SizedBox(width: 10),
-            SizedBox(
-              width: context.english ? 145 : 112,
-              child: Text(
-                context.tr(label),
-                style: TextStyle(fontSize: 15, color: palette.pullRefreshText),
-              ),
-            ),
-          ],
+          ),
+          child: doneLabel != null
+              ? Padding(
+                  key: ValueKey('pull_done_$doneLabel'),
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(Icons.check_circle_outline_rounded, size: 17, color: checkColor),
+                      const SizedBox(width: 7),
+                      Flexible(
+                        child: Text(
+                          doneLabel!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 14.5, color: palette.pullRefreshText),
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              : Row(
+                  key: const ValueKey('pull_active'),
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    RotationTransition(
+                      turns: refreshing ? syncAnim : const AlwaysStoppedAnimation(0.0),
+                      child: CustomPaint(
+                        size: const Size(30, 60),
+                        painter: _RefreshArrows(
+                          refreshing ? 1 : progress,
+                          palette.pullRefreshText,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    SizedBox(
+                      width: context.english ? 145 : 112,
+                      child: Text(
+                        context.tr(label),
+                        style: TextStyle(fontSize: 15, color: palette.pullRefreshText),
+                      ),
+                    ),
+                  ],
+                ),
         ),
       ),
     );

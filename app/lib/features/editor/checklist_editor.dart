@@ -2,9 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../l10n/strings.dart';
-import '../../theme/smartisan_assets.dart';
 import '../../theme/smartisan_theme.dart';
 import '../../widgets/smartisan_resize.dart';
+import 'editor_surfaces.dart';
 
 class ChecklistEntry {
   ChecklistEntry({
@@ -132,6 +132,37 @@ String serializeMarkdownChecklist(String header, List<ChecklistEntry> items) {
   return out.join('\n');
 }
 
+class ChecklistEditorController extends ChangeNotifier {
+  _SmartisanChecklistEditorState? _state;
+
+  bool get hasFocus => _state?._anyFocus ?? false;
+  bool get hasFocusedItem => _state?._focusedItem != null;
+  bool get canIndent => (_state?._focusedItem?.indent ?? 3) < 3;
+  bool get canOutdent => (_state?._focusedItem?.indent ?? 0) > 0;
+  bool get canMoveUp => _state?._canMoveFocused(-1) ?? false;
+  bool get canMoveDown => _state?._canMoveFocused(1) ?? false;
+  int get doneCount => _state?._doneCount ?? 0;
+
+  void addItem() => _state?._addAfterFocused();
+  void indent() => _state?._indentFocused(1);
+  void outdent() => _state?._indentFocused(-1);
+  void moveUp() => _state?._moveFocused(-1);
+  void moveDown() => _state?._moveFocused(1);
+  void clearCompleted() => _state?._clearCompleted();
+  void focusOrAddAtEnd() => _state?._focusOrAddAtEnd();
+  void unfocus() => _state?._unfocusAll();
+
+  void _attach(_SmartisanChecklistEditorState state) {
+    _state = state;
+  }
+
+  void _detach(_SmartisanChecklistEditorState state) {
+    if (_state == state) _state = null;
+  }
+
+  void _notify() => notifyListeners();
+}
+
 class SmartisanChecklistEditor extends StatefulWidget {
   const SmartisanChecklistEditor({
     super.key,
@@ -140,7 +171,9 @@ class SmartisanChecklistEditor extends StatefulWidget {
     required this.fontScale,
     required this.readOnly,
     required this.onChanged,
+    this.controller,
     this.onEditingStarted,
+    this.onFocusChanged,
   });
 
   final String markdown;
@@ -148,7 +181,9 @@ class SmartisanChecklistEditor extends StatefulWidget {
   final double fontScale;
   final bool readOnly;
   final ValueChanged<String> onChanged;
+  final ChecklistEditorController? controller;
   final VoidCallback? onEditingStarted;
+  final ValueChanged<bool>? onFocusChanged;
 
   @override
   State<SmartisanChecklistEditor> createState() => _SmartisanChecklistEditorState();
@@ -162,30 +197,60 @@ class _SmartisanChecklistEditorState extends State<SmartisanChecklistEditor> {
   final Map<String, FocusNode> _focuses = {};
   String? _focusedId;
   bool _showCompleted = true;
+  bool _lastHasFocus = false;
   String _lastEmitted = '';
   int _seq = 100;
+
+  bool get _anyFocus =>
+      _headerFocus.hasFocus || _focuses.values.any((f) => f.hasFocus);
+
+  int get _doneCount => _items.where((e) => e.checked).length;
+
+  ChecklistEntry? get _focusedItem {
+    final id = _focusedId;
+    if (id == null) return null;
+    for (final item in _items) {
+      if (item.id == id) return item;
+    }
+    return null;
+  }
 
   @override
   void initState() {
     super.initState();
     _headerCtrl = TextEditingController();
     _headerFocus = FocusNode()..addListener(_onHeaderFocus);
+    widget.controller?._attach(this);
     _loadFromMarkdown(widget.markdown);
   }
 
   @override
   void didUpdateWidget(covariant SmartisanChecklistEditor oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller?._detach(this);
+      widget.controller?._attach(this);
+    }
     if (widget.markdown != oldWidget.markdown && widget.markdown != _lastEmitted) {
       _loadFromMarkdown(widget.markdown);
     }
   }
 
+  void _syncFocusState() {
+    final focused = _anyFocus;
+    if (focused != _lastHasFocus) {
+      _lastHasFocus = focused;
+      widget.onFocusChanged?.call(focused);
+    }
+    widget.controller?._notify();
+  }
+
   void _onHeaderFocus() {
     if (_headerFocus.hasFocus) {
-      setState(() => _focusedId = null);
+      if (_focusedId != null && mounted) setState(() => _focusedId = null);
       widget.onEditingStarted?.call();
     }
+    _syncFocusState();
   }
 
   void _loadFromMarkdown(String md) {
@@ -198,7 +263,11 @@ class _SmartisanChecklistEditorState extends State<SmartisanChecklistEditor> {
     for (final item in _items) {
       _ensureItemControllers(item);
     }
+    _focusedId = null;
     _lastEmitted = md;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.controller?._notify();
+    });
   }
 
   void _ensureItemControllers(ChecklistEntry item) {
@@ -208,9 +277,10 @@ class _SmartisanChecklistEditorState extends State<SmartisanChecklistEditor> {
       () => FocusNode()
         ..addListener(() {
           if (_focuses[item.id]?.hasFocus == true) {
-            if (_focusedId != item.id) setState(() => _focusedId = item.id);
+            if (_focusedId != item.id && mounted) setState(() => _focusedId = item.id);
             widget.onEditingStarted?.call();
           }
+          _syncFocusState();
         }),
     );
   }
@@ -228,6 +298,7 @@ class _SmartisanChecklistEditorState extends State<SmartisanChecklistEditor> {
 
   @override
   void dispose() {
+    widget.controller?._detach(this);
     _headerCtrl.dispose();
     _headerFocus.dispose();
     _disposeItemControllers();
@@ -238,17 +309,71 @@ class _SmartisanChecklistEditorState extends State<SmartisanChecklistEditor> {
     final serialized = serializeMarkdownChecklist(_headerCtrl.text, _items);
     _lastEmitted = serialized;
     widget.onChanged(serialized);
+    widget.controller?._notify();
   }
 
-  void _addItem({int? afterIndex, int indent = 0, bool focus = true}) {
+  void _unfocusAll() {
+    _headerFocus.unfocus();
+    for (final f in _focuses.values) {
+      f.unfocus();
+    }
+  }
+
+  void _focusItem(String id, {bool atEnd = true}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _focuses[id]?.requestFocus();
+      final c = _ctrls[id];
+      if (c != null) {
+        c.selection = TextSelection.collapsed(offset: atEnd ? c.text.length : 0);
+      }
+    });
+  }
+
+  void _focusOrAddAtEnd() {
     if (widget.readOnly) return;
-    final entry = ChecklistEntry(id: 'c_${_seq++}', text: '', indent: indent.clamp(0, 3));
+    final active = _items.where((e) => !e.checked).toList();
+    if (active.isNotEmpty && active.last.text.trim().isEmpty) {
+      _focusedId = active.last.id;
+      _focusItem(active.last.id);
+      return;
+    }
+    _addItem(indent: active.isNotEmpty ? active.last.indent : 0);
+  }
+
+  void _addAfterFocused() {
+    if (widget.readOnly) return;
+    final item = _focusedItem;
+    if (item != null) {
+      final idx = _items.indexOf(item);
+      if (idx >= 0) {
+        _addItem(afterIndex: idx, indent: item.indent, checked: item.checked);
+        return;
+      }
+    }
+    _addItem();
+  }
+
+  void _addItem({
+    int? afterIndex,
+    int indent = 0,
+    bool checked = false,
+    String initialText = '',
+    bool focus = true,
+  }) {
+    if (widget.readOnly) return;
+    HapticFeedback.selectionClick();
+    final entry = ChecklistEntry(
+      id: 'c_${_seq++}',
+      text: initialText,
+      checked: checked,
+      indent: indent.clamp(0, 3),
+    );
     _ensureItemControllers(entry);
     setState(() {
       if (afterIndex != null && afterIndex >= 0 && afterIndex < _items.length) {
         _items.insert(afterIndex + 1, entry);
       } else {
-        // Insert before completed items when appending at the bottom.
         final firstDone = _items.indexWhere((e) => e.checked);
         if (firstDone >= 0) {
           _items.insert(firstDone, entry);
@@ -256,33 +381,33 @@ class _SmartisanChecklistEditorState extends State<SmartisanChecklistEditor> {
           _items.add(entry);
         }
       }
+      _focusedId = entry.id;
     });
     _emit();
-    if (focus) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _focuses[entry.id]?.requestFocus();
-      });
-    }
+    if (focus) _focusItem(entry.id, atEnd: initialText.isEmpty);
   }
 
   void _removeItem(ChecklistEntry item) {
     if (widget.readOnly || _items.length <= 1) return;
+    final section = _items.where((e) => e.checked == item.checked).toList();
+    final secIdx = section.indexOf(item);
+    final prevId = secIdx > 0
+        ? section[secIdx - 1].id
+        : (secIdx + 1 < section.length ? section[secIdx + 1].id : null);
     final idx = _items.indexOf(item);
-    final prevId = idx > 0 ? _items[idx - 1].id : null;
+    if (idx < 0) return;
     setState(() {
       _items.removeAt(idx);
       _ctrls.remove(item.id)?.dispose();
       _focuses.remove(item.id)?.dispose();
+      if (_focusedId == item.id) _focusedId = prevId;
     });
     _emit();
     if (prevId != null) {
+      _focusItem(prevId);
+    } else {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        _focuses[prevId]?.requestFocus();
-        final c = _ctrls[prevId];
-        if (c != null) {
-          c.selection = TextSelection.collapsed(offset: c.text.length);
-        }
+        if (mounted) _headerFocus.requestFocus();
       });
     }
   }
@@ -297,11 +422,12 @@ class _SmartisanChecklistEditorState extends State<SmartisanChecklistEditor> {
   }
 
   void _clearCompleted() {
-    if (widget.readOnly) return;
+    if (widget.readOnly || _doneCount == 0) return;
     HapticFeedback.lightImpact();
     setState(() {
       final done = _items.where((e) => e.checked).toList();
       for (final d in done) {
+        if (_focusedId == d.id) _focusedId = null;
         _items.remove(d);
         _ctrls.remove(d.id)?.dispose();
         _focuses.remove(d.id)?.dispose();
@@ -324,16 +450,79 @@ class _SmartisanChecklistEditorState extends State<SmartisanChecklistEditor> {
     _emit();
   }
 
-  void _moveItem(ChecklistEntry item, int delta) {
-    if (widget.readOnly) return;
-    final idx = _items.indexOf(item);
-    final target = idx + delta;
-    if (idx < 0 || target < 0 || target >= _items.length) return;
+  void _indentFocused(int delta) {
+    final item = _focusedItem;
+    if (item != null) _changeIndent(item, delta);
+  }
+
+  bool _canMoveFocused(int delta) {
+    final item = _focusedItem;
+    if (item == null) return false;
+    final section = _items.where((e) => e.checked == item.checked).toList();
+    final secIdx = section.indexOf(item);
+    final target = secIdx + delta;
+    return secIdx >= 0 && target >= 0 && target < section.length;
+  }
+
+  void _moveFocused(int delta) {
+    final item = _focusedItem;
+    if (item == null || widget.readOnly) return;
+    final section = _items.where((e) => e.checked == item.checked).toList();
+    final secIdx = section.indexOf(item);
+    final targetSecIdx = secIdx + delta;
+    if (secIdx < 0 || targetSecIdx < 0 || targetSecIdx >= section.length) return;
+    final swapPartner = section[targetSecIdx];
+    final a = _items.indexOf(item);
+    final b = _items.indexOf(swapPartner);
+    if (a < 0 || b < 0) return;
     HapticFeedback.selectionClick();
     setState(() {
-      final moved = _items.removeAt(idx);
-      _items.insert(target, moved);
+      _items[a] = swapPartner;
+      _items[b] = item;
     });
+    _emit();
+  }
+
+  void _handleHeaderChanged(String raw) {
+    if (raw.contains('\n')) {
+      final clean = raw.replaceAll('\n', '');
+      _headerCtrl.value = TextEditingValue(
+        text: clean,
+        selection: TextSelection.collapsed(offset: clean.length),
+      );
+      _emit();
+      final active = _items.where((e) => !e.checked).toList();
+      if (active.isNotEmpty) {
+        _focusItem(active.first.id, atEnd: false);
+      } else {
+        _addItem();
+      }
+      return;
+    }
+    _emit();
+  }
+
+  void _handleItemChanged(ChecklistEntry item, String raw) {
+    if (raw.contains('\n')) {
+      final parts = raw.split('\n');
+      final first = parts.first;
+      final rest = parts.sublist(1).join(' ');
+      final ctrl = _ctrls[item.id]!;
+      item.text = first;
+      ctrl.value = TextEditingValue(
+        text: first,
+        selection: TextSelection.collapsed(offset: first.length),
+      );
+      final idx = _items.indexOf(item);
+      _addItem(
+        afterIndex: idx,
+        indent: item.indent,
+        checked: item.checked,
+        initialText: rest,
+      );
+      return;
+    }
+    item.text = raw;
     _emit();
   }
 
@@ -341,192 +530,178 @@ class _SmartisanChecklistEditorState extends State<SmartisanChecklistEditor> {
   Widget build(BuildContext context) {
     final p = widget.palette;
     final scale = widget.fontScale;
-    final accent = p.isDark ? const Color(0xFFD1AF85) : p.titleBarColor;
+    final lineH = editorLineHeight(scale);
+    final titleSize = 18.0 * scale;
+    final titleRatio = lineH / titleSize;
+
     final activeItems = _items.where((e) => !e.checked).toList();
     final doneItems = _items.where((e) => e.checked).toList();
     final total = _items.where((e) => e.text.trim().isNotEmpty || e.checked).length;
     final doneCount = doneItems.length;
-    final ratio = total == 0 ? 0.0 : (doneCount / total).clamp(0.0, 1.0);
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(26, 6, 16, 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          TextField(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            2 + SmartisanMetrics.detailPaddingLeft,
+            0,
+            2 + SmartisanMetrics.detailPaddingRight,
+            0,
+          ),
+          child: TextField(
             controller: _headerCtrl,
             focusNode: _headerFocus,
             readOnly: widget.readOnly,
             maxLines: null,
+            keyboardType: TextInputType.multiline,
             style: TextStyle(
               color: p.listTitle,
-              fontSize: 18 * scale,
+              fontSize: titleSize,
               fontWeight: FontWeight.w700,
-              height: 1.45,
+              height: titleRatio,
+            ),
+            strutStyle: StrutStyle(
+              fontSize: titleSize,
+              height: titleRatio,
+              forceStrutHeight: true,
             ),
             cursorColor: p.cursorColor,
+            cursorWidth: 2.0,
+            cursorHeight: titleSize * 1.28,
             decoration: InputDecoration(
               border: InputBorder.none,
-              isDense: true,
-              contentPadding: const EdgeInsets.symmetric(vertical: 4),
+              isCollapsed: true,
+              contentPadding: EdgeInsets.zero,
               hintText: context.tr('清单标题'),
-              hintStyle: TextStyle(color: p.timeText.withValues(alpha: .65)),
-            ),
-            onChanged: (_) => _emit(),
-          ),
-          const SizedBox(height: 6),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-            decoration: BoxDecoration(
-              color: Color.alphaBlend(
-                p.bodyText.withValues(alpha: p.isDark ? .06 : .035),
-                p.paperBg,
+              hintStyle: TextStyle(
+                color: p.timeText.withValues(alpha: .55),
+                fontSize: titleSize,
+                fontWeight: FontWeight.w600,
+                height: titleRatio,
               ),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: p.dividerDark, width: .6),
             ),
-            child: Row(
-              children: [
-                Icon(Icons.checklist_rounded, size: 16, color: accent),
-                const SizedBox(width: 7),
-                Text(
-                  context.english
-                      ? '$doneCount / $total done'
-                      : '已完成 $doneCount / $total',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: p.quoteText,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(3),
-                    child: LinearProgressIndicator(
-                      value: ratio,
-                      minHeight: 5,
-                      backgroundColor: p.dividerDark.withValues(alpha: .6),
-                      valueColor: AlwaysStoppedAnimation(accent),
-                    ),
-                  ),
-                ),
-                if (doneCount > 0 && !widget.readOnly) ...[
-                  const SizedBox(width: 8),
+            onChanged: _handleHeaderChanged,
+          ),
+        ),
+        for (var i = 0; i < activeItems.length; i++)
+          _buildRow(
+            activeItems[i],
+            p,
+            scale,
+            lineH,
+            showHint: activeItems.length == 1 && activeItems[i].text.isEmpty,
+          ),
+        if (doneItems.isNotEmpty) ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              2 + SmartisanMetrics.detailPaddingLeft,
+              0,
+              2 + SmartisanMetrics.detailPaddingRight,
+              0,
+            ),
+            child: SizedBox(
+              height: lineH,
+              child: Row(
+                children: [
                   GestureDetector(
                     behavior: HitTestBehavior.opaque,
-                    onTap: _clearCompleted,
-                    child: Text(
-                      context.tr('清理已完成'),
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: p.warningRed.withValues(alpha: .85),
-                        fontWeight: FontWeight.w500,
-                      ),
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      setState(() => _showCompleted = !_showCompleted);
+                    },
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        SizedBox(
+                          width: 27,
+                          height: lineH,
+                          child: Center(
+                            child: Icon(
+                              _showCompleted
+                                  ? Icons.keyboard_arrow_down_rounded
+                                  : Icons.keyboard_arrow_right_rounded,
+                              size: 16,
+                              color: p.timeText,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          context.english
+                              ? 'Completed $doneCount / $total'
+                              : '已完成 $doneCount / $total',
+                          style: TextStyle(
+                            color: p.timeText,
+                            fontSize: 12.5 * scale,
+                            fontWeight: FontWeight.w500,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                ],
-              ],
-            ),
-          ),
-          const SizedBox(height: 10),
-          for (final item in activeItems) _buildRow(item, p, scale, accent),
-          if (!widget.readOnly)
-            InkWell(
-              borderRadius: BorderRadius.circular(8),
-              onTap: () => _addItem(),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
-                child: Row(
-                  children: [
-                    Icon(Icons.add_circle_outline_rounded, size: 18, color: accent),
-                    const SizedBox(width: 8),
-                    Text(
-                      context.tr('添加待办事项'),
-                      style: TextStyle(color: p.quoteText, fontSize: 14 * scale),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          if (doneItems.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            InkWell(
-              borderRadius: BorderRadius.circular(6),
-              onTap: () => setState(() => _showCompleted = !_showCompleted),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
-                child: Row(
-                  children: [
-                    Icon(
-                      _showCompleted
-                          ? Icons.keyboard_arrow_down_rounded
-                          : Icons.keyboard_arrow_right_rounded,
-                      size: 18,
-                      color: p.timeText,
-                    ),
-                    const SizedBox(width: 4),
-                    Text(
-                      context.english ? 'Completed ($doneCount)' : '已完成 ($doneCount)',
-                      style: TextStyle(
-                        color: p.timeText,
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
+                  const Spacer(),
+                  if (!widget.readOnly)
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: _clearCompleted,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                        child: Text(
+                          context.tr('清理已完成'),
+                          style: TextStyle(
+                            color: p.timeText,
+                            fontSize: 12 * scale,
+                          ),
+                        ),
                       ),
                     ),
-                  ],
-                ),
+                ],
               ),
             ),
-            SmartisanResize(
-              child: _showCompleted
-                  ? Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        for (final item in doneItems) _buildRow(item, p, scale, accent),
-                      ],
-                    )
-                  : const SizedBox.shrink(),
-            ),
-          ],
+          ),
+          SmartisanResize(
+            child: _showCompleted
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final item in doneItems)
+                        _buildRow(item, p, scale, lineH, showHint: false),
+                    ],
+                  )
+                : const SizedBox.shrink(),
+          ),
         ],
-      ),
+      ],
     );
   }
 
-  Widget _buildRow(ChecklistEntry item, SmartisanPalette p, double scale, Color accent) {
+  Widget _buildRow(
+    ChecklistEntry item,
+    SmartisanPalette p,
+    double scale,
+    double lineH, {
+    required bool showHint,
+  }) {
     final ctrl = _ctrls[item.id]!;
     final focus = _focuses[item.id]!;
-    final focused = _focusedId == item.id;
-    final idx = _items.indexOf(item);
+    final bodySize = SmartisanMetrics.detailBodySize * scale;
+    final lineRatio = lineH / bodySize;
+
     return Padding(
       key: ValueKey('checklist_row_${item.id}'),
-      padding: EdgeInsets.only(left: item.indent * 22.0, top: 2, bottom: 2),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      padding: EdgeInsets.fromLTRB(
+        2 + SmartisanMetrics.detailPaddingLeft + item.indent * 20.0,
+        0,
+        2 + SmartisanMetrics.detailPaddingRight,
+        0,
+      ),
+      child: Stack(
         children: [
           Padding(
-            padding: const EdgeInsets.only(top: 3),
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => _toggleChecked(item),
-              child: Image(
-                image: SmartisanAssets.imageProvider(
-                  item.checked ? 'todo_checked' : 'todo_unchecked',
-                  isDark: false,
-                  scale: 3.0,
-                ),
-                width: 24,
-                height: 24,
-                color: !item.checked && p.isDark ? const Color(0xFF7B7670) : null,
-              ),
-            ),
-          ),
-          const SizedBox(width: 6),
-          Expanded(
+            padding: const EdgeInsets.only(left: 27),
             child: Focus(
-              onKeyEvent: (node, event) {
+              onKeyEvent: (_, event) {
                 if (event is! KeyDownEvent || widget.readOnly) return KeyEventResult.ignored;
                 if (event.logicalKey == LogicalKeyboardKey.tab) {
                   final shift = HardwareKeyboard.instance.isShiftPressed;
@@ -547,65 +722,65 @@ class _SmartisanChecklistEditorState extends State<SmartisanChecklistEditor> {
                 controller: ctrl,
                 focusNode: focus,
                 readOnly: widget.readOnly,
-                maxLines: 1,
-                textInputAction: TextInputAction.next,
-                onSubmitted: (_) => _addItem(afterIndex: idx, indent: item.indent),
-                onChanged: (v) {
-                  item.text = v;
-                  _emit();
-                },
+                maxLines: null,
+                keyboardType: TextInputType.multiline,
+                onChanged: (v) => _handleItemChanged(item, v),
                 cursorColor: p.cursorColor,
+                cursorWidth: 2.0,
+                cursorHeight: bodySize * 1.28,
                 style: TextStyle(
                   color: item.checked ? p.timeText : p.bodyText,
-                  fontSize: SmartisanMetrics.detailBodySize * scale,
-                  height: 1.5,
+                  fontSize: bodySize,
+                  height: lineRatio,
                   decoration: item.checked ? TextDecoration.lineThrough : null,
                   decorationColor: p.timeText,
                 ),
+                strutStyle: StrutStyle(
+                  fontSize: bodySize,
+                  height: lineRatio,
+                  forceStrutHeight: true,
+                ),
                 decoration: InputDecoration(
                   border: InputBorder.none,
-                  isDense: true,
-                  contentPadding: const EdgeInsets.symmetric(vertical: 5),
-                  hintText: context.tr('待办内容'),
-                  hintStyle: TextStyle(color: p.timeText.withValues(alpha: .45)),
+                  isCollapsed: true,
+                  contentPadding: EdgeInsets.zero,
+                  hintText: showHint ? context.tr('待办内容') : null,
+                  hintStyle: TextStyle(
+                    color: p.timeText.withValues(alpha: .45),
+                    fontSize: bodySize,
+                    height: lineRatio,
+                  ),
                 ),
               ),
             ),
           ),
-          if (focused && !widget.readOnly) ...[
-            IconButton(
-              tooltip: context.tr('减少缩进'),
-              icon: Icon(Icons.format_indent_decrease_rounded, size: 16, color: p.quoteText),
-              visualDensity: VisualDensity.compact,
-              constraints: const BoxConstraints.tightFor(width: 28, height: 30),
-              padding: EdgeInsets.zero,
-              onPressed: item.indent > 0 ? () => _changeIndent(item, -1) : null,
+          SizedBox(
+            width: 27,
+            height: lineH,
+            child: Semantics(
+              checked: item.checked,
+              label: '完成待办事项',
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: widget.readOnly ? null : () => _toggleChecked(item),
+                child: Center(
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 180),
+                    switchInCurve: Curves.easeOutBack,
+                    transitionBuilder: (child, animation) =>
+                        ScaleTransition(scale: animation, child: child),
+                    child: Image(
+                      key: ValueKey(item.checked),
+                      image: editorImage(item.checked ? 'todo_checked' : 'todo_notCheck', false),
+                      width: 15,
+                      height: 15,
+                      color: (!item.checked && p.isDark) ? const Color(0xFF9A9188) : null,
+                    ),
+                  ),
+                ),
+              ),
             ),
-            IconButton(
-              tooltip: context.tr('增加缩进'),
-              icon: Icon(Icons.format_indent_increase_rounded, size: 16, color: p.quoteText),
-              visualDensity: VisualDensity.compact,
-              constraints: const BoxConstraints.tightFor(width: 28, height: 30),
-              padding: EdgeInsets.zero,
-              onPressed: item.indent < 3 ? () => _changeIndent(item, 1) : null,
-            ),
-            IconButton(
-              tooltip: context.tr('上移'),
-              icon: Icon(Icons.arrow_upward_rounded, size: 15, color: p.quoteText),
-              visualDensity: VisualDensity.compact,
-              constraints: const BoxConstraints.tightFor(width: 26, height: 30),
-              padding: EdgeInsets.zero,
-              onPressed: idx > 0 ? () => _moveItem(item, -1) : null,
-            ),
-            IconButton(
-              tooltip: context.tr('下移'),
-              icon: Icon(Icons.arrow_downward_rounded, size: 15, color: p.quoteText),
-              visualDensity: VisualDensity.compact,
-              constraints: const BoxConstraints.tightFor(width: 26, height: 30),
-              padding: EdgeInsets.zero,
-              onPressed: idx < _items.length - 1 ? () => _moveItem(item, 1) : null,
-            ),
-          ],
+          ),
         ],
       ),
     );

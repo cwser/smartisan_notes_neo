@@ -7,7 +7,9 @@ import 'package:smartisan_notes_neo/bridge/rust_bridge.dart';
 import 'package:smartisan_notes_neo/features/ai_assistant/ai_dialogue.dart';
 import 'package:smartisan_notes_neo/features/editor/checklist_editor.dart';
 import 'package:smartisan_notes_neo/features/editor/editor_overlays.dart';
+import 'package:smartisan_notes_neo/features/editor/editor_surfaces.dart';
 import 'package:smartisan_notes_neo/features/editor/markdown_preview.dart';
+import 'package:smartisan_notes_neo/features/editor/note_editor_page.dart';
 import 'package:smartisan_notes_neo/features/editor/outline_editor.dart';
 import 'package:smartisan_notes_neo/features/editor/rich_block_document.dart';
 import 'package:smartisan_notes_neo/features/settings/settings_page.dart';
@@ -102,6 +104,32 @@ class _RichFakeCore extends Fake implements RustCore {
 
   @override
   Future<NoteDetailModel?> getNote(String id) async => notes[id];
+
+  @override
+  Future<NoteDetailModel> updateNote(
+    String id, {
+    String? content,
+    String? folderId,
+    bool updateFolder = false,
+    PaperStyle? paperStyle,
+    bool? isPinned,
+    bool? isStarred,
+  }) async {
+    final prev = notes[id]!;
+    final next = prev.copyWith(
+      content: content ?? prev.content,
+      isStarred: isStarred ?? prev.isStarred,
+      isPinned: isPinned ?? prev.isPinned,
+    );
+    notes[id] = next;
+    return next;
+  }
+
+  @override
+  Future<List<NoteSummaryModel>> getBacklinks(String query) async => [];
+
+  @override
+  String? cachedAttachmentPath(String hash) => null;
 
   @override
   Future<NoteDetailModel> createNote({
@@ -245,17 +273,20 @@ void main() {
       expect(rebuilt, contains('- [x] 面包'));
     });
 
-    testWidgets('SmartisanChecklistEditor 展示进度条、支持勾选与清理已完成（浅/深色无溢出）', (
+    testWidgets('SmartisanChecklistEditor 对齐信纸行高、支持控制器操作与清理已完成（浅/深色无溢出）', (
       tester,
     ) async {
       for (final isDark in [false, true]) {
         String latest = '# 今日清单\n- [ ] 写测试\n- [x] 做重构';
+        final ctrl = ChecklistEditorController();
+        addTearDown(ctrl.dispose);
         await tester.pumpWidget(
           MaterialApp(
             home: Scaffold(
               body: SingleChildScrollView(
                 child: SmartisanChecklistEditor(
                   key: ValueKey('checklist_$isDark'),
+                  controller: ctrl,
                   markdown: latest,
                   palette: SmartisanPalette.resolve(isDark: isDark),
                   fontScale: 1.0,
@@ -267,11 +298,15 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.textContaining('1 / 2'), findsOneWidget);
+        expect(find.textContaining('已完成 1 / 2'), findsOneWidget);
         expect(find.text('清理已完成'), findsOneWidget);
+        ctrl.addItem();
+        await tester.pumpAndSettle();
+        expect(ctrl.doneCount, 1);
         await tester.tap(find.text('清理已完成'));
         await tester.pumpAndSettle();
         expect(latest, isNot(contains('做重构')));
+        expect(ctrl.doneCount, 0);
         expect(tester.takeException(), isNull);
       }
     });
@@ -740,7 +775,7 @@ void main() => print('hi');
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('ShareStudioPage 五种版式模板与字号/边距切换在窄屏 320px 零溢出', (tester) async {
+    testWidgets('ShareStudioPage 保持简洁经典信纸且支持深浅切换与代码/公式渲染（窄屏 320px 零溢出）', (tester) async {
       await tester.binding.setSurfaceSize(const Size(320, 720));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       final core = _RichFakeCore();
@@ -749,7 +784,8 @@ void main() => print('hi');
       final note = NoteDetailModel.fromJson({
         'id': 's1',
         'title': '读书摘录',
-        'content': '# 读书摘录\n> 设计不是看起来像什么，而是它如何运作。\n- 简洁克制\n- 细节考究',
+        'content':
+            '# 读书摘录\n> 设计不是看起来像什么，而是它如何运作。\n- [ ] 简洁克制\n- [x] 细节考究\n\n```dart\nfinal a = 1;\n```\n\n\$\$\nE = mc^2\n\$\$',
       });
 
       await tester.pumpWidget(
@@ -758,15 +794,102 @@ void main() => print('hi');
         ),
       );
       await tester.pumpAndSettle();
-      for (final label in ['极简白卡', '黑金夜读', '杂志排版', '清新青瓷', '经典信纸']) {
-        await tester.ensureVisible(find.text(label));
-        await tester.tap(find.text(label));
-        await tester.pumpAndSettle();
-      }
-      await tester.tap(find.text('大'));
+      // Classic stationery only — no bloated bottom template studio bar.
+      expect(find.text('极简白卡'), findsNothing);
+      expect(find.text('黑金夜读'), findsNothing);
+      expect(find.text('DART'), findsOneWidget);
+      await tester.tap(find.byTooltip('分享与导出'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('舒展'));
+      await tester.tap(find.text('切换为深色信纸'));
       await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('手机小屏 Markdown 预览全屏切换、宽屏左右分栏，清单与大纲统一底部工具栏', (tester) async {
+      final core = _RichFakeCore();
+      final mdNote = await core.createNote(content: '# 手机预览\n\n这是 **Markdown** 正文。');
+      core.settings['editor.format.${mdNote.id}'] = EditorFormatMode.markdown.name;
+      final listNote = await core.createNote(content: '# 采购\n\n- [ ] 牛奶\n- [x] 面包');
+      core.settings['editor.format.${listNote.id}'] = EditorFormatMode.checklist.name;
+      final outNote = await core.createNote(content: '# 提纲\n\n- 章节一\n  - 小节 A\n- 章节二');
+      core.settings['editor.format.${outNote.id}'] = EditorFormatMode.outline.name;
+
+      final controller = AppController(core: core);
+      addTearDown(controller.dispose);
+
+      // 1. Compact phone viewport: Markdown preview switches to full-screen preview (no cramped LiveMarkdownPane split).
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: NoteEditorPage(
+            controller: controller,
+            noteId: mdNote.id,
+            onOpenLinkedNote: (_) {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('编辑 Markdown'));
+      await tester.pumpAndSettle();
+      expect(find.byType(FormatToolbar), findsOneWidget);
+      await tester.tap(find.byTooltip('实时预览'));
+      await tester.pumpAndSettle();
+      expect(find.byType(LiveMarkdownPane), findsNothing);
+      expect(find.byType(NoteMarkdownPreview), findsOneWidget);
+      expect(find.byTooltip('关闭实时预览'), findsOneWidget);
+      await tester.tap(find.byTooltip('关闭实时预览'));
+      await tester.pumpAndSettle();
+      expect(find.byType(TextField), findsOneWidget);
+
+      // 2. Wide desktop viewport: Markdown preview opens side-by-side LiveMarkdownPane.
+      await tester.binding.setSurfaceSize(const Size(1000, 720));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('实时预览'));
+      await tester.pumpAndSettle();
+      expect(find.byType(LiveMarkdownPane), findsOneWidget);
+
+      // 3. Checklist mode uses the exact unified bottom FormatToolbar (rtfInputBarHeight).
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: NoteEditorPage(
+            controller: controller,
+            noteId: listNote.id,
+            onOpenLinkedNote: (_) {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('牛奶'));
+      await tester.pumpAndSettle();
+      expect(find.byType(FormatToolbar), findsOneWidget);
+      expect(find.text('新增'), findsOneWidget);
+      expect(find.text('缩进'), findsOneWidget);
+      expect(find.text('清已完成'), findsOneWidget);
+      await tester.tap(find.text('清已完成'));
+      await tester.pumpAndSettle();
+      expect(find.text('面包'), findsNothing);
+
+      // 4. Outline mode uses the exact unified bottom FormatToolbar (新增/缩进/反缩进/折叠/聚焦/删除).
+      await tester.pumpWidget(
+        MaterialApp(
+          home: NoteEditorPage(
+            controller: controller,
+            noteId: outNote.id,
+            onOpenLinkedNote: (_) {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('章节一'));
+      await tester.pumpAndSettle();
+      expect(find.byType(FormatToolbar), findsOneWidget);
+      expect(find.text('折叠'), findsOneWidget);
+      expect(find.text('聚焦'), findsOneWidget);
+      await tester.tap(find.text('聚焦'));
+      await tester.pumpAndSettle();
+      expect(find.text('全部大纲'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

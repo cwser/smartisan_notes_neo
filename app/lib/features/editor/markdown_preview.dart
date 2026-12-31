@@ -583,12 +583,14 @@ class LiveMarkdownPane extends StatefulWidget {
     required this.scale,
     required this.attachment,
     this.onTapWikiLink,
+    this.sideBySide = false,
   });
   final TextEditingController controller;
   final SmartisanPalette palette;
   final double scale;
   final String? Function(String) attachment;
   final ValueChanged<String>? onTapWikiLink;
+  final bool sideBySide;
   @override
   State<LiveMarkdownPane> createState() => _LiveMarkdownPaneState();
 }
@@ -650,8 +652,10 @@ class _LiveMarkdownPaneState extends State<LiveMarkdownPane> {
   Widget build(BuildContext context) => TextFieldTapRegion(
     child: DecoratedBox(
       decoration: BoxDecoration(
-        color: widget.palette.cardBg,
-        border: Border(bottom: BorderSide(color: widget.palette.dividerDark)),
+        color: widget.sideBySide ? widget.palette.paperBg : widget.palette.cardBg,
+        border: widget.sideBySide
+            ? Border(left: BorderSide(color: widget.palette.dividerDark, width: 0.7))
+            : Border(bottom: BorderSide(color: widget.palette.dividerDark)),
       ),
       child: SingleChildScrollView(
         controller: _scroll,

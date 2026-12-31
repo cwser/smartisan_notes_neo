@@ -828,7 +828,7 @@ class AppController {
       if (silent && report.conflicts == 0) {
         dismissSyncBanner();
       } else if (report.conflicts == 0) {
-        setSyncBanner(report.summary, autoDismiss: const Duration(milliseconds: 2400));
+        setSyncBanner(report.summary, autoDismiss: const Duration(milliseconds: 1600));
       } else {
         setSyncBanner(report.summary);
       }
