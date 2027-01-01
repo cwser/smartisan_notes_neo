@@ -206,7 +206,15 @@ class _BootErrorView extends StatelessWidget {
                 style: TextStyle(color: palette.timeText),
               ),
               const SizedBox(height: 16),
-              FilledButton(onPressed: onRetry, child: Text(context.tr('重试'))),
+              SizedBox(
+                width: 160,
+                child: SmartisanLongButton(
+                  isDark: palette.isDark,
+                  primary: true,
+                  label: '重试',
+                  onTap: onRetry,
+                ),
+              ),
             ],
           ),
         ),

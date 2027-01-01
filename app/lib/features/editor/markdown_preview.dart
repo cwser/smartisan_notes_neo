@@ -92,6 +92,10 @@ class _WikiLinkSyntax extends md.InlineSyntax {
   }
 }
 
+final _kMathFracRe = RegExp(r'\\frac\{([^{}]+)\}\{([^{}]+)\}');
+final _kMathSupRe = RegExp(r'\^([0-9n+-])');
+final _kMathSubRe = RegExp(r'_([0-9inx])');
+
 String _prettifyLatexMath(String raw) {
   var s = raw;
   const replacements = <String, String>{
@@ -137,17 +141,14 @@ String _prettifyLatexMath(String raw) {
     r'\exists': '∃',
     r'\partial': '∂',
   };
-  s = s.replaceAllMapped(
-    RegExp(r'\\frac\{([^{}]+)\}\{([^{}]+)\}'),
-    (m) => '(${m.group(1)}) / (${m.group(2)})',
-  );
+  s = s.replaceAllMapped(_kMathFracRe, (m) => '(${m.group(1)}) / (${m.group(2)})');
   for (final e in replacements.entries) {
     s = s.replaceAll(e.key, e.value);
   }
   const sup = {'0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴', '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹', 'n': 'ⁿ', '+': '⁺', '-': '⁻'};
   const sub = {'0': '₀', '1': '₁', '2': '₂', '3': '₃', '4': '₄', '5': '₅', '6': '₆', '7': '₇', '8': '₈', '9': '₉', 'i': 'ᵢ', 'n': 'ₙ', 'x': 'ₓ'};
-  s = s.replaceAllMapped(RegExp(r'\^([0-9n+-])'), (m) => sup[m.group(1)!] ?? m.group(0)!);
-  s = s.replaceAllMapped(RegExp(r'_([0-9inx])'), (m) => sub[m.group(1)!] ?? m.group(0)!);
+  s = s.replaceAllMapped(_kMathSupRe, (m) => sup[m.group(1)!] ?? m.group(0)!);
+  s = s.replaceAllMapped(_kMathSubRe, (m) => sub[m.group(1)!] ?? m.group(0)!);
   return s;
 }
 
@@ -306,7 +307,7 @@ class _CodeBlockBuilder extends MarkdownElementBuilder {
         fontStyle = FontStyle.italic;
       } else if (tok.startsWith('"') || tok.startsWith("'")) {
         color = strColor;
-      } else if (RegExp(r'^\d').hasMatch(tok)) {
+      } else if (tok.isNotEmpty && tok.codeUnitAt(0) >= 0x30 && tok.codeUnitAt(0) <= 0x39) {
         color = numColor;
       } else {
         color = kwColor;

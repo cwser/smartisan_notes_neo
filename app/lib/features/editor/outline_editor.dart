@@ -99,6 +99,7 @@ String serializeMarkdownOutline(
 
 class OutlineEditorController extends ChangeNotifier {
   _SmartisanOutlineEditorState? _state;
+  Object? _lastSig;
 
   bool get hasFocus => _state?._anyFocus ?? false;
   bool get hasFocusedNode => _state?._focusedIdx != null;
@@ -121,13 +122,32 @@ class OutlineEditorController extends ChangeNotifier {
 
   void _attach(_SmartisanOutlineEditorState state) {
     _state = state;
+    _lastSig = null;
   }
 
   void _detach(_SmartisanOutlineEditorState state) {
-    if (_state == state) _state = null;
+    if (_state == state) {
+      _state = null;
+      _lastSig = null;
+    }
   }
 
-  void _notify() => notifyListeners();
+  void _notify() {
+    final sig = (
+      hasFocus,
+      hasFocusedNode,
+      canIndent,
+      canOutdent,
+      canCollapse,
+      isCollapsed,
+      isZoomed,
+      canZoom,
+      canDelete,
+    );
+    if (sig == _lastSig) return;
+    _lastSig = sig;
+    notifyListeners();
+  }
 }
 
 class SmartisanOutlineEditor extends StatefulWidget {
@@ -138,6 +158,7 @@ class SmartisanOutlineEditor extends StatefulWidget {
     required this.fontScale,
     required this.readOnly,
     required this.onChanged,
+    this.onStructuralChanged,
     this.controller,
     this.onEditingStarted,
     this.onFocusChanged,
@@ -148,6 +169,7 @@ class SmartisanOutlineEditor extends StatefulWidget {
   final double fontScale;
   final bool readOnly;
   final ValueChanged<String> onChanged;
+  final ValueChanged<String>? onStructuralChanged;
   final OutlineEditorController? controller;
   final VoidCallback? onEditingStarted;
   final ValueChanged<bool>? onFocusChanged;
@@ -224,7 +246,7 @@ class _SmartisanOutlineEditorState extends State<SmartisanOutlineEditor> {
       oldWidget.controller?._detach(this);
       widget.controller?._attach(this);
     }
-    if (widget.markdown != oldWidget.markdown && widget.markdown != _lastEmitted) {
+    if (widget.markdown != _lastEmitted) {
       _load(widget.markdown);
     }
   }
@@ -302,14 +324,18 @@ class _SmartisanOutlineEditorState extends State<SmartisanOutlineEditor> {
     super.dispose();
   }
 
-  void _emit() {
+  void _emit({bool structural = false}) {
     final md = serializeMarkdownOutline(
       _titleCtrl.text,
       _nodes,
       attachments: _attachments,
     );
     _lastEmitted = md;
-    widget.onChanged(md);
+    if (structural && widget.onStructuralChanged != null) {
+      widget.onStructuralChanged!(md);
+    } else {
+      widget.onChanged(md);
+    }
     widget.controller?._notify();
   }
 
@@ -417,12 +443,13 @@ class _SmartisanOutlineEditorState extends State<SmartisanOutlineEditor> {
       _nodes.insert(insertPos, fresh);
       _focusedId = fresh.id;
     });
-    _emit();
+    _emit(structural: true);
     _focusNode(fresh.id, atEnd: initialText.isEmpty);
   }
 
   void _removeNode(int idx) {
     if (widget.readOnly || _nodes.length <= 1) return;
+    HapticFeedback.selectionClick();
     final node = _nodes[idx];
     if (_zoomedNodeId == node.id) _zoomedNodeId = null;
     final prevId = idx > 0 ? _nodes[idx - 1].id : (_nodes.length > 1 ? _nodes[1].id : null);
@@ -432,7 +459,7 @@ class _SmartisanOutlineEditorState extends State<SmartisanOutlineEditor> {
       _focuses.remove(node.id)?.dispose();
       if (_focusedId == node.id) _focusedId = prevId;
     });
-    _emit();
+    _emit(structural: true);
     if (prevId != null) _focusNode(prevId);
   }
 
@@ -459,7 +486,7 @@ class _SmartisanOutlineEditorState extends State<SmartisanOutlineEditor> {
         _nodes[i].indent = (_nodes[i].indent + diff).clamp(0, 6);
       }
     });
-    _emit();
+    _emit(structural: true);
   }
 
   void _indentFocused(int delta) {

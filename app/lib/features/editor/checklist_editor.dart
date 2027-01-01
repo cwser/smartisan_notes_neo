@@ -156,6 +156,7 @@ String serializeMarkdownChecklist(
 
 class ChecklistEditorController extends ChangeNotifier {
   _SmartisanChecklistEditorState? _state;
+  Object? _lastSig;
 
   bool get hasFocus => _state?._anyFocus ?? false;
   bool get hasFocusedItem => _state?._focusedItem != null;
@@ -163,6 +164,7 @@ class ChecklistEditorController extends ChangeNotifier {
   bool get canOutdent => (_state?._focusedItem?.indent ?? 0) > 0;
   bool get canMoveUp => _state?._canMoveFocused(-1) ?? false;
   bool get canMoveDown => _state?._canMoveFocused(1) ?? false;
+  bool get canDelete => (_state?._focusedItem != null) && (_state?._items.length ?? 0) > 1;
   int get doneCount => _state?._doneCount ?? 0;
 
   void addItem() => _state?._addAfterFocused();
@@ -170,19 +172,38 @@ class ChecklistEditorController extends ChangeNotifier {
   void outdent() => _state?._indentFocused(-1);
   void moveUp() => _state?._moveFocused(-1);
   void moveDown() => _state?._moveFocused(1);
+  void deleteItem() => _state?._deleteFocused();
   void clearCompleted() => _state?._clearCompleted();
   void focusOrAddAtEnd() => _state?._focusOrAddAtEnd();
   void unfocus() => _state?._unfocusAll();
 
   void _attach(_SmartisanChecklistEditorState state) {
     _state = state;
+    _lastSig = null;
   }
 
   void _detach(_SmartisanChecklistEditorState state) {
-    if (_state == state) _state = null;
+    if (_state == state) {
+      _state = null;
+      _lastSig = null;
+    }
   }
 
-  void _notify() => notifyListeners();
+  void _notify() {
+    final sig = (
+      hasFocus,
+      hasFocusedItem,
+      canIndent,
+      canOutdent,
+      canMoveUp,
+      canMoveDown,
+      canDelete,
+      doneCount,
+    );
+    if (sig == _lastSig) return;
+    _lastSig = sig;
+    notifyListeners();
+  }
 }
 
 class SmartisanChecklistEditor extends StatefulWidget {
@@ -193,6 +214,7 @@ class SmartisanChecklistEditor extends StatefulWidget {
     required this.fontScale,
     required this.readOnly,
     required this.onChanged,
+    this.onStructuralChanged,
     this.controller,
     this.onEditingStarted,
     this.onFocusChanged,
@@ -203,6 +225,7 @@ class SmartisanChecklistEditor extends StatefulWidget {
   final double fontScale;
   final bool readOnly;
   final ValueChanged<String> onChanged;
+  final ValueChanged<String>? onStructuralChanged;
   final ChecklistEditorController? controller;
   final VoidCallback? onEditingStarted;
   final ValueChanged<bool>? onFocusChanged;
@@ -254,7 +277,7 @@ class _SmartisanChecklistEditorState extends State<SmartisanChecklistEditor> {
       oldWidget.controller?._detach(this);
       widget.controller?._attach(this);
     }
-    if (widget.markdown != oldWidget.markdown && widget.markdown != _lastEmitted) {
+    if (widget.markdown != _lastEmitted) {
       _loadFromMarkdown(widget.markdown);
     }
   }
@@ -331,14 +354,18 @@ class _SmartisanChecklistEditorState extends State<SmartisanChecklistEditor> {
     super.dispose();
   }
 
-  void _emit() {
+  void _emit({bool structural = false}) {
     final serialized = serializeMarkdownChecklist(
       _headerCtrl.text,
       _items,
       attachments: _attachments,
     );
     _lastEmitted = serialized;
-    widget.onChanged(serialized);
+    if (structural && widget.onStructuralChanged != null) {
+      widget.onStructuralChanged!(serialized);
+    } else {
+      widget.onChanged(serialized);
+    }
     widget.controller?._notify();
   }
 
@@ -413,12 +440,18 @@ class _SmartisanChecklistEditorState extends State<SmartisanChecklistEditor> {
       }
       _focusedId = entry.id;
     });
-    _emit();
+    _emit(structural: true);
     if (focus) _focusItem(entry.id, atEnd: initialText.isEmpty);
+  }
+
+  void _deleteFocused() {
+    final item = _focusedItem;
+    if (item != null) _removeItem(item);
   }
 
   void _removeItem(ChecklistEntry item) {
     if (widget.readOnly || _items.length <= 1) return;
+    HapticFeedback.selectionClick();
     final section = _items.where((e) => e.checked == item.checked).toList();
     final secIdx = section.indexOf(item);
     final prevId = secIdx > 0
@@ -432,7 +465,7 @@ class _SmartisanChecklistEditorState extends State<SmartisanChecklistEditor> {
       _focuses.remove(item.id)?.dispose();
       if (_focusedId == item.id) _focusedId = prevId;
     });
-    _emit();
+    _emit(structural: true);
     if (prevId != null) {
       _focusItem(prevId);
     } else {
@@ -448,7 +481,7 @@ class _SmartisanChecklistEditorState extends State<SmartisanChecklistEditor> {
     setState(() {
       item.checked = !item.checked;
     });
-    _emit();
+    _emit(structural: true);
   }
 
   void _clearCompleted() {
@@ -468,7 +501,7 @@ class _SmartisanChecklistEditorState extends State<SmartisanChecklistEditor> {
         _items.add(fresh);
       }
     });
-    _emit();
+    _emit(structural: true);
   }
 
   void _changeIndent(ChecklistEntry item, int delta) {
@@ -477,7 +510,7 @@ class _SmartisanChecklistEditorState extends State<SmartisanChecklistEditor> {
     if (next == item.indent) return;
     HapticFeedback.selectionClick();
     setState(() => item.indent = next);
-    _emit();
+    _emit(structural: true);
   }
 
   void _indentFocused(int delta) {
@@ -510,7 +543,7 @@ class _SmartisanChecklistEditorState extends State<SmartisanChecklistEditor> {
       _items[a] = swapPartner;
       _items[b] = item;
     });
-    _emit();
+    _emit(structural: true);
   }
 
   void _handleHeaderChanged(String raw) {

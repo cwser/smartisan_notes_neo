@@ -56,10 +56,10 @@ class _BackupSnapshotsPageState extends State<BackupSnapshotsPage> {
       final dirPath = await widget.controller.core.getBackupsDir();
       final dir = Directory(dirPath);
       final list = <_SnapshotEntry>[];
-      if (dir.existsSync()) {
-        for (final entity in dir.listSync()) {
+      if (await dir.exists()) {
+        await for (final entity in dir.list()) {
           if (entity is File && entity.path.toLowerCase().endsWith('.zip')) {
-            final stat = entity.statSync();
+            final stat = await entity.stat();
             final name = entity.path.split(Platform.pathSeparator).last;
             list.add(
               _SnapshotEntry(

@@ -769,6 +769,13 @@ void main() => print('hi');
       addTearDown(controller.dispose);
 
       await tester.pumpWidget(MaterialApp(home: BackupSnapshotsPage(controller: controller)));
+      for (var i = 0; i < 10; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await tester.pump();
+        if (find.textContaining('smartisan_snapshot_20261230_120000.zip').evaluate().isNotEmpty) {
+          break;
+        }
+      }
       await tester.pumpAndSettle();
       expect(find.text('本机快照备份'), findsOneWidget);
       expect(find.textContaining('smartisan_snapshot_20261230_120000.zip'), findsOneWidget);
@@ -849,7 +856,7 @@ void main() => print('hi');
       await tester.pumpAndSettle();
       expect(find.byType(LiveMarkdownPane), findsOneWidget);
 
-      // 3. Checklist mode uses the exact unified bottom FormatToolbar (rtfInputBarHeight).
+      // 3. Checklist mode uses the exact unified bottom FormatToolbar (including 删除 for Android IME) and Undo restores cleanly.
       await tester.binding.setSurfaceSize(const Size(390, 844));
       await tester.pumpWidget(
         MaterialApp(
@@ -866,8 +873,16 @@ void main() => print('hi');
       expect(find.byType(FormatToolbar), findsOneWidget);
       expect(find.text('新增'), findsOneWidget);
       expect(find.text('缩进'), findsOneWidget);
-      expect(find.text('清已完成'), findsOneWidget);
-      await tester.tap(find.text('清已完成'));
+      expect(find.text('删除'), findsOneWidget);
+      // Delete focused item via bottom toolbar, then Undo must restore it immediately!
+      await tester.tap(find.text('删除'));
+      await tester.pumpAndSettle();
+      expect(find.text('牛奶'), findsNothing);
+      await tester.tap(find.byTooltip('撤销'));
+      await tester.pumpAndSettle();
+      expect(find.text('牛奶'), findsOneWidget);
+      // Inline 清理已完成 on ruled line also works cleanly.
+      await tester.tap(find.text('清理已完成'));
       await tester.pumpAndSettle();
       expect(find.text('面包'), findsNothing);
 

@@ -244,8 +244,6 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     _deleteAnimCtrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 660));
     _formatMode = widget.controller.defaultFormatMode;
     _mdFocusNode.addListener(_onMdFocusChanged);
-    _checklistCtrl.addListener(_onStructuredToolbarChanged);
-    _outlineCtrl.addListener(_onStructuredToolbarChanged);
     widget.handle?._editor = this;
     widget.controller.syncingNotifier.addListener(_onSyncChanged);
     _loadNote(initial: true);
@@ -523,8 +521,6 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     _countDebounce?.cancel();
     _wordCountNotifier.dispose();
     _mdFocusNode.removeListener(_onMdFocusChanged);
-    _checklistCtrl.removeListener(_onStructuredToolbarChanged);
-    _outlineCtrl.removeListener(_onStructuredToolbarChanged);
     _checklistCtrl.dispose();
     _outlineCtrl.dispose();
     _mdCtrl?.removeListener(_syncMdBarState);
@@ -534,13 +530,6 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     _replaceCtrl.dispose();
     _disposeBlocks();
     super.dispose();
-  }
-
-  void _onStructuredToolbarChanged() {
-    if (!mounted) return;
-    if (_formatMode == EditorFormatMode.checklist || _formatMode == EditorFormatMode.outline) {
-      setState(() {});
-    }
   }
 
   void _onStructuredFocusChanged(bool hasFocus) {
@@ -805,7 +794,11 @@ class _NoteEditorPageState extends State<NoteEditorPage>
 
   void _syncMdBarState() {
     final ctrl = _mdCtrl;
-    if (ctrl == null || !mounted || _formatMode == EditorFormatMode.richText) return;
+    if (ctrl == null ||
+        !mounted ||
+        (_formatMode != EditorFormatMode.markdown && _formatMode != EditorFormatMode.plain)) {
+      return;
+    }
     final text = ctrl.text;
     final pos = ctrl.selection.isValid ? ctrl.selection.start.clamp(0, text.length) : text.length;
     final lineStart = pos == 0 ? 0 : (text.lastIndexOf('\n', pos - 1) + 1);
@@ -1615,12 +1608,12 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     _markDirtyAndSnapshot(forceSnapshot: value.endsWith('\n'));
   }
 
-  void _onStructuredModeChanged(String value) {
+  void _onStructuredModeChanged(String value, {bool forceSnapshot = false}) {
     if (_mdCtrl != null && _mdCtrl!.text != value) {
       _mdCtrl!.text = value;
     }
     _prevMdText = value;
-    _markDirtyAndSnapshot(forceSnapshot: false);
+    _markDirtyAndSnapshot(forceSnapshot: forceSnapshot);
   }
 
   Future<void> _loadBacklinks(String title, int generation) async {
@@ -3642,9 +3635,9 @@ class _NoteEditorPageState extends State<NoteEditorPage>
           onPressed: c.canMoveDown ? c.moveDown : null,
         ),
         StructuredToolbarItem(
-          icon: Icons.cleaning_services_outlined,
-          title: '清已完成',
-          onPressed: c.doneCount > 0 ? c.clearCompleted : null,
+          icon: Icons.delete_outline_rounded,
+          title: '删除',
+          onPressed: c.canDelete ? c.deleteItem : null,
         ),
       ];
     }
@@ -3943,44 +3936,47 @@ class _NoteEditorPageState extends State<NoteEditorPage>
               : !showQuickBar
               ? null
               : TextFieldTapRegion(
-                  child: FormatToolbar(
-                    onTogglePreview: _formatMode == EditorFormatMode.markdown
-                        ? _toggleMarkdownLivePreview
-                        : null,
-                    previewVisible: _livePreview,
-                    compactPreview: compactPreview,
-                    structuredItems: _buildStructuredToolbarItems(),
-                    isDark: isDark,
-                    mode: _formatMode,
-                    enabled:
-                        !compactPreview &&
-                        !_blocks.any((b) => b.captionFocusNode?.hasFocus ?? false),
-                    active: {
-                      if (_barHeading) 'header',
-                      if (_barCenter) 'center',
-                      if (_barBullet) 'list',
-                      if (_barBold) 'bold',
-                      if (_barQuote) 'quote',
-                      if (_barTodo) 'gtask',
-                    },
-                    onHeading: _formatMode == EditorFormatMode.richText
-                        ? () => _toggleRichBlockKind(RichBlockKind.heading)
-                        : () => _toggleMdLinePrefix('# '),
-                    onCenter: _formatMode == EditorFormatMode.richText
-                        ? _toggleRichCenter
-                        : () => _toggleMdLinePrefix('[居中] '),
-                    onBullet: _formatMode == EditorFormatMode.richText
-                        ? () => _toggleRichBlockKind(RichBlockKind.bullet)
-                        : () => _toggleMdLinePrefix('- '),
-                    onBold: _formatMode == EditorFormatMode.richText
-                        ? _toggleRichBold
-                        : () => _insertMdFormatting('**', '**'),
-                    onQuote: _formatMode == EditorFormatMode.richText
-                        ? () => _toggleRichBlockKind(RichBlockKind.quote)
-                        : () => _toggleMdLinePrefix('> '),
-                    onTodo: _formatMode == EditorFormatMode.richText
-                        ? () => _toggleRichBlockKind(RichBlockKind.todo)
-                        : _toggleMdTodo,
+                  child: ListenableBuilder(
+                    listenable: Listenable.merge([_checklistCtrl, _outlineCtrl]),
+                    builder: (_, _) => FormatToolbar(
+                      onTogglePreview: _formatMode == EditorFormatMode.markdown
+                          ? _toggleMarkdownLivePreview
+                          : null,
+                      previewVisible: _livePreview,
+                      compactPreview: compactPreview,
+                      structuredItems: _buildStructuredToolbarItems(),
+                      isDark: isDark,
+                      mode: _formatMode,
+                      enabled:
+                          !compactPreview &&
+                          !_blocks.any((b) => b.captionFocusNode?.hasFocus ?? false),
+                      active: {
+                        if (_barHeading) 'header',
+                        if (_barCenter) 'center',
+                        if (_barBullet) 'list',
+                        if (_barBold) 'bold',
+                        if (_barQuote) 'quote',
+                        if (_barTodo) 'gtask',
+                      },
+                      onHeading: _formatMode == EditorFormatMode.richText
+                          ? () => _toggleRichBlockKind(RichBlockKind.heading)
+                          : () => _toggleMdLinePrefix('# '),
+                      onCenter: _formatMode == EditorFormatMode.richText
+                          ? _toggleRichCenter
+                          : () => _toggleMdLinePrefix('[居中] '),
+                      onBullet: _formatMode == EditorFormatMode.richText
+                          ? () => _toggleRichBlockKind(RichBlockKind.bullet)
+                          : () => _toggleMdLinePrefix('- '),
+                      onBold: _formatMode == EditorFormatMode.richText
+                          ? _toggleRichBold
+                          : () => _insertMdFormatting('**', '**'),
+                      onQuote: _formatMode == EditorFormatMode.richText
+                          ? () => _toggleRichBlockKind(RichBlockKind.quote)
+                          : () => _toggleMdLinePrefix('> '),
+                      onTodo: _formatMode == EditorFormatMode.richText
+                          ? () => _toggleRichBlockKind(RichBlockKind.todo)
+                          : _toggleMdTodo,
+                    ),
                   ),
                 ),
         ),
@@ -4452,6 +4448,8 @@ class _NoteEditorPageState extends State<NoteEditorPage>
                                                 fontScale: widget.controller.fontScale,
                                                 readOnly: note.deletedAt != null || _aiPanelActive,
                                                 onChanged: _onStructuredModeChanged,
+                                                onStructuralChanged: (v) =>
+                                                    _onStructuredModeChanged(v, forceSnapshot: true),
                                                 onFocusChanged: _onStructuredFocusChanged,
                                                 onEditingStarted: () {
                                                   if (!_editing) {
@@ -4496,6 +4494,8 @@ class _NoteEditorPageState extends State<NoteEditorPage>
                                                 fontScale: widget.controller.fontScale,
                                                 readOnly: note.deletedAt != null || _aiPanelActive,
                                                 onChanged: _onStructuredModeChanged,
+                                                onStructuralChanged: (v) =>
+                                                    _onStructuredModeChanged(v, forceSnapshot: true),
                                                 onFocusChanged: _onStructuredFocusChanged,
                                                 onEditingStarted: () {
                                                   if (!_editing) {
