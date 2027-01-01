@@ -296,6 +296,8 @@ class SlashCommandBar extends StatelessWidget {
                             Expanded(
                               child: Text(
                                 context.tr(item.title),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   fontSize: 13.5,
                                   color: p.listTitle,
@@ -303,9 +305,15 @@ class SlashCommandBar extends StatelessWidget {
                                 ),
                               ),
                             ),
-                            Text(
-                              context.tr(item.subtitle),
-                              style: TextStyle(fontSize: 11.5, color: p.timeText),
+                            const SizedBox(width: 8),
+                            Flexible(
+                              child: Text(
+                                context.tr(item.subtitle),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.end,
+                                style: TextStyle(fontSize: 11.5, color: p.timeText),
+                              ),
                             ),
                           ],
                         ),
@@ -1558,112 +1566,140 @@ class _VoiceMemoSheetBodyState extends State<_VoiceMemoSheetBody> {
     final mins = (_seconds ~/ 60).toString().padLeft(2, '0');
     final secs = (_seconds % 60).toString().padLeft(2, '0');
 
+    final isDark = p.isDark;
+    final titleColor = isDark ? const Color(0xFFA8A8A8) : const Color(0xFF666666);
+
     return SafeArea(
       top: false,
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          18,
-          14,
-          18,
-          16 + MediaQuery.viewInsetsOf(context).bottom,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            height: 48,
+            decoration: BoxDecoration(
+              image: DecorationImage(
+                image: AssetImage(SmartisanAssets.path('dialog_title_bg', isDark: isDark)),
+                fit: BoxFit.fill,
+              ),
+            ),
+            child: Stack(
+              alignment: Alignment.center,
               children: [
-                Icon(Icons.mic_rounded, size: 20, color: accent),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    context.tr('语音速记与 AI 转文字'),
-                    style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w600, color: p.listTitle),
+                Text(
+                  context.tr('语音速记与 AI 转文字'),
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: titleColor,
                   ),
                 ),
-                IconButton(
-                  icon: Icon(Icons.close_rounded, color: p.timeText),
-                  onPressed: () => Navigator.pop(context),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: IconButton(
+                    tooltip: context.tr('关闭'),
+                    icon: Image.asset(
+                      'assets/ios/icon_navbar_close.png',
+                      width: 28,
+                      height: 28,
+                      color: isDark ? Colors.white54 : const Color(0xFF858585),
+                    ),
+                    onPressed: () => Navigator.pop(context),
+                  ),
                 ),
               ],
             ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: _modelCtrl,
-              style: TextStyle(color: p.bodyText, fontSize: 13.5),
-              decoration: InputDecoration(
-                isDense: true,
-                labelText: context.tr('语音转写模型（可选，留空自动选用 whisper-1 / SenseVoice）'),
-                labelStyle: TextStyle(color: p.quoteText, fontSize: 12),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-              ),
+          ),
+          Divider(height: 1, color: p.dividerDark),
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              18,
+              14,
+              18,
+              16 + MediaQuery.viewInsetsOf(context).bottom,
             ),
-            const SizedBox(height: 14),
-            Row(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (_canNativeRecord) ...[
-                  Expanded(
-                    child: SmartisanLongButton(
-                      isDark: p.isDark,
-                      primary: true,
-                      enabled: !_busy,
-                      label: _recording
-                          ? '${context.tr("停止录音")} ($mins:$secs)'
-                          : '开始录音',
-                      onTap: _toggleRecord,
+                TextField(
+                  controller: _modelCtrl,
+                  style: TextStyle(color: p.bodyText, fontSize: 13.5),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    labelText: context.tr('语音转写模型（可选，留空自动选用 whisper-1 / SenseVoice）'),
+                    labelStyle: TextStyle(color: p.quoteText, fontSize: 12),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    if (_canNativeRecord) ...[
+                      Expanded(
+                        child: SmartisanLongButton(
+                          isDark: p.isDark,
+                          primary: true,
+                          enabled: !_busy,
+                          label: _recording
+                              ? '${context.tr("停止录音")} ($mins:$secs)'
+                              : '开始录音',
+                          onTap: _toggleRecord,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                    ],
+                    Expanded(
+                      child: SmartisanLongButton(
+                        isDark: p.isDark,
+                        primary: false,
+                        enabled: !_busy && !_recording,
+                        label: '导入音频转写',
+                        onTap: _pickAudioFile,
+                      ),
+                    ),
+                  ],
+                ),
+                if (_busy) ...[
+                  const SizedBox(height: 12),
+                  LinearProgressIndicator(minHeight: 2, color: accent),
+                ],
+                if (_status != null) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    context.tr(_status!),
+                    style: TextStyle(color: p.quoteText, fontSize: 13),
+                  ),
+                ],
+                if (_transcript != null && _transcript!.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    constraints: const BoxConstraints(maxHeight: 180),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: p.bodyText.withValues(alpha: p.isDark ? .06 : .04),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: p.dividerDark, width: .6),
+                    ),
+                    child: SingleChildScrollView(
+                      child: SelectableText(
+                        _transcript!,
+                        style: TextStyle(color: p.bodyText, fontSize: 14.5, height: 1.55),
+                      ),
                     ),
                   ),
-                  const SizedBox(width: 10),
-                ],
-                Expanded(
-                  child: SmartisanLongButton(
+                  const SizedBox(height: 12),
+                  SmartisanLongButton(
                     isDark: p.isDark,
-                    primary: false,
-                    enabled: !_busy && !_recording,
-                    label: '导入音频转写',
-                    onTap: _pickAudioFile,
+                    primary: true,
+                    label: '插入到当前便签',
+                    onTap: () => Navigator.pop(context, _transcript!),
                   ),
-                ),
+                ],
               ],
             ),
-            if (_busy) ...[
-              const SizedBox(height: 12),
-              LinearProgressIndicator(minHeight: 2, color: accent),
-            ],
-            if (_status != null) ...[
-              const SizedBox(height: 10),
-              Text(
-                context.tr(_status!),
-                style: TextStyle(color: p.quoteText, fontSize: 13),
-              ),
-            ],
-            if (_transcript != null && _transcript!.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              Container(
-                constraints: const BoxConstraints(maxHeight: 180),
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: p.bodyText.withValues(alpha: p.isDark ? .06 : .04),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: p.dividerDark, width: .6),
-                ),
-                child: SingleChildScrollView(
-                  child: SelectableText(
-                    _transcript!,
-                    style: TextStyle(color: p.bodyText, fontSize: 14.5, height: 1.55),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              SmartisanLongButton(
-                isDark: p.isDark,
-                primary: true,
-                label: '插入到当前便签',
-                onTap: () => Navigator.pop(context, _transcript!),
-              ),
-            ],
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

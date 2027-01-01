@@ -286,6 +286,12 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     if (oldWidget.noteId != widget.noteId) {
       unawaited(_flushSave());
       _closing = null;
+      _livePreview = false;
+      _findOpen = false;
+      _findMatches = const [];
+      _activeFindIndex = 0;
+      _slashQuery = null;
+      _wikiQuery = null;
       _clearInlineAi();
       _loadNote(initial: true);
     }
@@ -2154,14 +2160,17 @@ class _NoteEditorPageState extends State<NoteEditorPage>
         return;
       }
       final p = _resolvePalette(context);
-      final action = await showDialog<String>(
+      final action = await showSmartisanPopup<String>(
         context: context,
-        builder: (dCtx) => AlertDialog(
-          backgroundColor: p.isDark ? const Color(0xFF262426) : const Color(0xFFFFFCF6),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-          title: Text(dCtx.tr('图片文字识别结果'), style: TextStyle(color: p.listTitle, fontSize: 16)),
-          content: ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 280, maxWidth: 420),
+        builder: (dCtx) => SmartisanDialogFrame(
+          isDark: p.isDark,
+          title: '图片文字识别结果',
+          cancelText: '复制',
+          confirmText: '插入图片下方',
+          onCancel: () => Navigator.pop(dCtx, 'copy'),
+          onConfirm: () => Navigator.pop(dCtx, 'insert'),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 280),
             child: SingleChildScrollView(
               child: SelectableText(
                 clean,
@@ -2169,16 +2178,6 @@ class _NoteEditorPageState extends State<NoteEditorPage>
               ),
             ),
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dCtx, 'copy'),
-              child: Text(dCtx.tr('复制')),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(dCtx, 'insert'),
-              child: Text(dCtx.tr('插入图片下方')),
-            ),
-          ],
         ),
       );
       if (!mounted || action == null) return;
@@ -2810,6 +2809,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     );
     _prevMdText = next;
     _markDirtyAndSnapshot(forceSnapshot: true);
+    if (mounted) setState(() {});
   }
 
   void _removeImageBlock(RichBlockNode block) {
@@ -3339,6 +3339,13 @@ class _NoteEditorPageState extends State<NoteEditorPage>
           context: context,
           isScrollControlled: true,
           backgroundColor: Colors.transparent,
+          barrierColor: Colors.black.withValues(alpha: p.isDark ? 0.56 : 0.34),
+          sheetAnimationStyle: const AnimationStyle(
+            duration: SmartisanMotion.bottomSheet,
+            reverseDuration: SmartisanMotion.bottomSheet,
+            curve: SmartisanMotion.decelerateExpo,
+            reverseCurve: SmartisanMotion.decelerateQuint,
+          ),
           builder: (_) => VersionHistorySheet(
             noteId: note.id,
             currentContent: _currentMarkdown(),
@@ -4434,37 +4441,93 @@ class _NoteEditorPageState extends State<NoteEditorPage>
                                             note.deletedAt != null || _aiPanelActive,
                                             lineH,
                                           ),
-                                          EditorFormatMode.checklist => SmartisanChecklistEditor(
-                                            key: ValueKey('checklist_${note.id}'),
-                                            controller: _checklistCtrl,
-                                            markdown: _mdCtrl?.text ?? note.content,
-                                            palette: p,
-                                            fontScale: widget.controller.fontScale,
-                                            readOnly: note.deletedAt != null || _aiPanelActive,
-                                            onChanged: _onStructuredModeChanged,
-                                            onFocusChanged: _onStructuredFocusChanged,
-                                            onEditingStarted: () {
-                                              if (!_editing) {
-                                                setState(() => _editing = true);
-                                                _syncHandleBarState();
-                                              }
-                                            },
+                                          EditorFormatMode.checklist => Column(
+                                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                                            children: [
+                                              SmartisanChecklistEditor(
+                                                key: ValueKey('checklist_${note.id}'),
+                                                controller: _checklistCtrl,
+                                                markdown: _mdCtrl?.text ?? note.content,
+                                                palette: p,
+                                                fontScale: widget.controller.fontScale,
+                                                readOnly: note.deletedAt != null || _aiPanelActive,
+                                                onChanged: _onStructuredModeChanged,
+                                                onFocusChanged: _onStructuredFocusChanged,
+                                                onEditingStarted: () {
+                                                  if (!_editing) {
+                                                    setState(() => _editing = true);
+                                                    _syncHandleBarState();
+                                                  }
+                                                },
+                                              ),
+                                              if (note.attachmentHashes.isNotEmpty)
+                                                Padding(
+                                                  padding: const EdgeInsets.fromLTRB(
+                                                    2 + SmartisanMetrics.detailPaddingLeft,
+                                                    14,
+                                                    2 + SmartisanMetrics.detailPaddingRight,
+                                                    0,
+                                                  ),
+                                                  child: Column(
+                                                    children: [
+                                                      for (final hash in note.attachmentHashes)
+                                                        _SmartisanSimpleImageCard(
+                                                          path: _core.cachedAttachmentPath(hash),
+                                                          imageSize:
+                                                              _imageSizes[_core.cachedAttachmentPath(hash)],
+                                                          isDark: p.isDark,
+                                                          onDelete: note.deletedAt != null || _aiPanelActive
+                                                              ? null
+                                                              : () => _removeAttachmentFromMd(hash),
+                                                        ),
+                                                    ],
+                                                  ),
+                                                ),
+                                            ],
                                           ),
-                                          EditorFormatMode.outline => SmartisanOutlineEditor(
-                                            key: ValueKey('outline_${note.id}'),
-                                            controller: _outlineCtrl,
-                                            markdown: _mdCtrl?.text ?? note.content,
-                                            palette: p,
-                                            fontScale: widget.controller.fontScale,
-                                            readOnly: note.deletedAt != null || _aiPanelActive,
-                                            onChanged: _onStructuredModeChanged,
-                                            onFocusChanged: _onStructuredFocusChanged,
-                                            onEditingStarted: () {
-                                              if (!_editing) {
-                                                setState(() => _editing = true);
-                                                _syncHandleBarState();
-                                              }
-                                            },
+                                          EditorFormatMode.outline => Column(
+                                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                                            children: [
+                                              SmartisanOutlineEditor(
+                                                key: ValueKey('outline_${note.id}'),
+                                                controller: _outlineCtrl,
+                                                markdown: _mdCtrl?.text ?? note.content,
+                                                palette: p,
+                                                fontScale: widget.controller.fontScale,
+                                                readOnly: note.deletedAt != null || _aiPanelActive,
+                                                onChanged: _onStructuredModeChanged,
+                                                onFocusChanged: _onStructuredFocusChanged,
+                                                onEditingStarted: () {
+                                                  if (!_editing) {
+                                                    setState(() => _editing = true);
+                                                    _syncHandleBarState();
+                                                  }
+                                                },
+                                              ),
+                                              if (note.attachmentHashes.isNotEmpty)
+                                                Padding(
+                                                  padding: const EdgeInsets.fromLTRB(
+                                                    2 + SmartisanMetrics.detailPaddingLeft,
+                                                    14,
+                                                    2 + SmartisanMetrics.detailPaddingRight,
+                                                    0,
+                                                  ),
+                                                  child: Column(
+                                                    children: [
+                                                      for (final hash in note.attachmentHashes)
+                                                        _SmartisanSimpleImageCard(
+                                                          path: _core.cachedAttachmentPath(hash),
+                                                          imageSize:
+                                                              _imageSizes[_core.cachedAttachmentPath(hash)],
+                                                          isDark: p.isDark,
+                                                          onDelete: note.deletedAt != null || _aiPanelActive
+                                                              ? null
+                                                              : () => _removeAttachmentFromMd(hash),
+                                                        ),
+                                                    ],
+                                                  ),
+                                                ),
+                                            ],
                                           ),
                                           _ => _buildMarkdownOrPlainEditor(p, note, lineH),
                                         },
@@ -4651,6 +4714,12 @@ class _NoteEditorPageState extends State<NoteEditorPage>
 
   static final _whitespace = RegExp(r'\s+');
 
+  static final _structuredPrefixRe = RegExp(
+    r'^(?:\s*(?:- \[[ xX]\] |- |\* |\+ )|#{1,6}\s+)',
+    multiLine: true,
+  );
+  static final _attachmentTokenRe = RegExp(r'!\[[^\]]*\]\(attachment://[a-fA-F0-9]{64}\)');
+
   int _computeWordCount() {
     if (_formatMode == EditorFormatMode.richText) {
       var total = 0;
@@ -4661,7 +4730,11 @@ class _NoteEditorPageState extends State<NoteEditorPage>
       }
       return total;
     }
-    return (_mdCtrl?.text ?? '').replaceAll(_whitespace, '').characters.length;
+    var raw = _mdCtrl?.text ?? '';
+    if (_formatMode == EditorFormatMode.checklist || _formatMode == EditorFormatMode.outline) {
+      raw = raw.replaceAll(_attachmentTokenRe, '').replaceAll(_structuredPrefixRe, '');
+    }
+    return raw.replaceAll(_whitespace, '').characters.length;
   }
 
   void _startImageDrag(RichBlockNode block, Offset pointer) {
@@ -5390,8 +5463,8 @@ class _FormatMenuButtonState extends State<_FormatMenuButton> {
                   height: 17,
                   child: Icon(
                     vectorIcon,
-                    size: 16,
-                    color: widget.dark ? const Color(0xFFD1AF85) : const Color(0xFF7D634A),
+                    size: 15.5,
+                    color: widget.dark ? const Color(0xFFB5A38D) : const Color(0xFF9C846B),
                   ),
                 ),
               Image(

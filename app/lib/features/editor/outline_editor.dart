@@ -20,11 +20,18 @@ class OutlineNode {
 }
 
 class ParsedOutlineDoc {
-  const ParsedOutlineDoc({required this.title, required this.nodes});
+  const ParsedOutlineDoc({
+    required this.title,
+    required this.nodes,
+    this.attachments = const [],
+  });
 
   final String title;
   final List<OutlineNode> nodes;
+  final List<String> attachments;
 }
+
+final RegExp _kOutlineAttachmentRe = RegExp(r'^!\[[^\]]*\]\(attachment://[a-fA-F0-9]{64}\)$');
 
 ParsedOutlineDoc parseMarkdownOutline(String markdown) {
   if (markdown.trim().isEmpty) {
@@ -44,11 +51,16 @@ ParsedOutlineDoc parseMarkdownOutline(String markdown) {
     }
   }
   final nodes = <OutlineNode>[];
+  final attachments = <String>[];
   var seq = 0;
   for (var i = startIdx; i < lines.length; i++) {
     final raw = lines[i];
     if (raw.trim().isEmpty) continue;
     final trimmed = raw.trimLeft();
+    if (_kOutlineAttachmentRe.hasMatch(trimmed.trimRight())) {
+      attachments.add(trimmed.trimRight());
+      continue;
+    }
     final spaces = raw.length - trimmed.length;
     final indent = (spaces ~/ 2).clamp(0, 6);
     var body = trimmed;
@@ -60,10 +72,14 @@ ParsedOutlineDoc parseMarkdownOutline(String markdown) {
   if (nodes.isEmpty) {
     nodes.add(OutlineNode(id: 'o_0', text: ''));
   }
-  return ParsedOutlineDoc(title: title, nodes: nodes);
+  return ParsedOutlineDoc(title: title, nodes: nodes, attachments: attachments);
 }
 
-String serializeMarkdownOutline(String title, List<OutlineNode> nodes) {
+String serializeMarkdownOutline(
+  String title,
+  List<OutlineNode> nodes, {
+  List<String> attachments = const [],
+}) {
   final lines = <String>[];
   final cleanTitle = title.trim();
   if (cleanTitle.isNotEmpty) {
@@ -73,6 +89,10 @@ String serializeMarkdownOutline(String title, List<OutlineNode> nodes) {
   for (final n in nodes) {
     final prefix = '  ' * n.indent.clamp(0, 6);
     lines.add('$prefix- ${n.text}');
+  }
+  if (attachments.isNotEmpty) {
+    if (lines.isNotEmpty) lines.add('');
+    lines.addAll(attachments);
   }
   return lines.join('\n');
 }
@@ -140,6 +160,7 @@ class _SmartisanOutlineEditorState extends State<SmartisanOutlineEditor> {
   late TextEditingController _titleCtrl;
   late FocusNode _titleFocus;
   final List<OutlineNode> _nodes = [];
+  final List<String> _attachments = [];
   final Map<String, TextEditingController> _ctrls = {};
   final Map<String, FocusNode> _focuses = {};
   String? _zoomedNodeId;
@@ -232,6 +253,9 @@ class _SmartisanOutlineEditorState extends State<SmartisanOutlineEditor> {
     _nodes
       ..clear()
       ..addAll(parsed.nodes);
+    _attachments
+      ..clear()
+      ..addAll(parsed.attachments);
     for (final n in _nodes) {
       _ensureNode(n);
     }
@@ -279,7 +303,11 @@ class _SmartisanOutlineEditorState extends State<SmartisanOutlineEditor> {
   }
 
   void _emit() {
-    final md = serializeMarkdownOutline(_titleCtrl.text, _nodes);
+    final md = serializeMarkdownOutline(
+      _titleCtrl.text,
+      _nodes,
+      attachments: _attachments,
+    );
     _lastEmitted = md;
     widget.onChanged(md);
     widget.controller?._notify();
@@ -483,6 +511,15 @@ class _SmartisanOutlineEditorState extends State<SmartisanOutlineEditor> {
       final first = parts.first;
       final rest = parts.sublist(1).join(' ');
       final ctrl = _ctrls[node.id]!;
+      // Pressing Enter on an empty indented node outdents one level (standard outliner behavior).
+      if (first.isEmpty && rest.isEmpty && _canOutdentFocused) {
+        ctrl.value = const TextEditingValue(
+          text: '',
+          selection: TextSelection.collapsed(offset: 0),
+        );
+        _indentNode(idx, -1);
+        return;
+      }
       node.text = first;
       ctrl.value = TextEditingValue(
         text: first,

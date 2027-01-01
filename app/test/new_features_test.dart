@@ -892,5 +892,65 @@ void main() => print('hi');
       expect(find.text('全部大纲'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
+    test('清单与大纲模式无损保留图片附件，不把图片解析为假待办或假节点', () {
+      final img = '![封面](attachment://${'a' * 64})';
+      final listDoc = parseMarkdownChecklist('# 清单\n- [ ] 买菜\n\n$img');
+      expect(listDoc.items.length, 1);
+      expect(listDoc.attachments, [img]);
+      final listOut = serializeMarkdownChecklist(
+        listDoc.header,
+        listDoc.items,
+        attachments: listDoc.attachments,
+      );
+      expect(listOut, contains(img));
+      expect(listOut, isNot(contains('- [ ] ![')));
+
+      final outDoc = parseMarkdownOutline('# 大纲\n- 节点一\n\n$img');
+      expect(outDoc.nodes.length, 1);
+      expect(outDoc.attachments, [img]);
+      final outOut = serializeMarkdownOutline(
+        outDoc.title,
+        outDoc.nodes,
+        attachments: outDoc.attachments,
+      );
+      expect(outOut, contains(img));
+      expect(outOut, isNot(contains('- ![')));
+    });
+
+    testWidgets('CalendarViewPage 横屏矮屏 640x360 与 TodosHubPage 窄屏 320px 零溢出', (tester) async {
+      final core = _RichFakeCore()
+        ..todos = [
+          TodoItemModel(
+            noteId: 'n1',
+            noteTitle: '本周计划',
+            lineIndex: 1,
+            text: '超长窄屏待办测试条目验证不溢出',
+            checked: false,
+            indent: 0,
+            updatedAt: DateTime.now(),
+          ),
+        ];
+      final controller = AppController(core: core);
+      addTearDown(controller.dispose);
+
+      await tester.binding.setSurfaceSize(const Size(640, 360));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: CalendarViewPage(controller: controller, onOpenNote: (_) {}),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      await tester.binding.setSurfaceSize(const Size(320, 680));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TodosHubPage(controller: controller, onOpenNote: (_) {}),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
   });
 }

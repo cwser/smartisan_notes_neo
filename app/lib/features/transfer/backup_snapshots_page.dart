@@ -382,16 +382,22 @@ class _BackupSnapshotsPageState extends State<BackupSnapshotsPage> {
                                   IconButton(
                                     tooltip: context.tr('恢复快照'),
                                     icon: Icon(Icons.restore_rounded, size: 19, color: p.actionBlue),
+                                    constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+                                    padding: EdgeInsets.zero,
                                     onPressed: _busy ? null : () => _restoreSnapshot(_entries[i]),
                                   ),
                                   IconButton(
                                     tooltip: context.tr('导出快照'),
                                     icon: Icon(Icons.ios_share_rounded, size: 18, color: hintColor),
+                                    constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+                                    padding: EdgeInsets.zero,
                                     onPressed: _busy ? null : () => _exportSnapshot(_entries[i]),
                                   ),
                                   IconButton(
                                     tooltip: context.tr('删除快照'),
                                     icon: Icon(Icons.delete_outline_rounded, size: 19, color: p.warningRed),
+                                    constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+                                    padding: EdgeInsets.zero,
                                     onPressed: _busy ? null : () => _deleteSnapshot(_entries[i]),
                                   ),
                                 ],

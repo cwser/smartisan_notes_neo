@@ -679,6 +679,18 @@ class _NotesListViewState extends State<NotesListView> with TickerProviderStateM
     widget.onOpenNote(note);
   }
 
+  void _exitMultiSelect() {
+    if (widget.controller.batchSelectNotifier.value) {
+      widget.controller.batchSelectNotifier.value = false;
+    }
+    if (mounted) {
+      setState(() {
+        _multiSelect = false;
+        _selectedIds.clear();
+      });
+    }
+  }
+
   Future<void> _runBatchMove(AppController c, SmartisanPalette p) async {
     if (_selectedIds.isEmpty) return;
     await showGeneralDialog<void>(
@@ -696,14 +708,21 @@ class _NotesListViewState extends State<NotesListView> with TickerProviderStateM
           final ids = _selectedIds.toList();
           await c.batchUpdateNotes(ids, folderId: targetFolderId, updateFolder: true);
           if (mounted) {
-            setState(() {
-              _multiSelect = false;
-              _selectedIds.clear();
-            });
+            _exitMultiSelect();
             showSmartisanToast(context, '已移动 ${ids.length} 篇便签');
           }
         },
       ),
+      transitionBuilder: (ctx, anim, _, child) {
+        final curved = CurvedAnimation(parent: anim, curve: SmartisanMotion.decelerateQuint);
+        return FadeTransition(
+          opacity: curved,
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
+            child: child,
+          ),
+        );
+      },
     );
   }
 
@@ -752,10 +771,7 @@ class _NotesListViewState extends State<NotesListView> with TickerProviderStateM
                   minimumSize: const Size(0, 32),
                   padding: const EdgeInsets.symmetric(horizontal: 8),
                 ),
-                onPressed: () => setState(() {
-                  _multiSelect = false;
-                  _selectedIds.clear();
-                }),
+                onPressed: _exitMultiSelect,
                 child: Text(context.tr('完成')),
               ),
             ],
@@ -860,10 +876,7 @@ class _NotesListViewState extends State<NotesListView> with TickerProviderStateM
                   final ids = _selectedIds.toList();
                   await c.batchUpdateNotes(ids, isPinned: true);
                   if (mounted) {
-                    setState(() {
-                      _multiSelect = false;
-                      _selectedIds.clear();
-                    });
+                    _exitMultiSelect();
                     showSmartisanToast(context, '已批量置顶 ${ids.length} 篇便签');
                   }
                 },
@@ -877,10 +890,7 @@ class _NotesListViewState extends State<NotesListView> with TickerProviderStateM
                   final ids = _selectedIds.toList();
                   await c.batchUpdateNotes(ids, isStarred: true);
                   if (mounted) {
-                    setState(() {
-                      _multiSelect = false;
-                      _selectedIds.clear();
-                    });
+                    _exitMultiSelect();
                     showSmartisanToast(context, '已批量标星 ${ids.length} 篇便签');
                   }
                 },
@@ -894,10 +904,7 @@ class _NotesListViewState extends State<NotesListView> with TickerProviderStateM
                   try {
                     final merged = await c.mergeSelectedNotes(_selectedIds.toList());
                     if (mounted) {
-                      setState(() {
-                        _multiSelect = false;
-                        _selectedIds.clear();
-                      });
+                      _exitMultiSelect();
                       showSmartisanToast(context, '已合并为新便签');
                       widget.onOpenNote(
                         c.notes.where((n) => n.id == merged.id).firstOrNull ??
@@ -924,10 +931,7 @@ class _NotesListViewState extends State<NotesListView> with TickerProviderStateM
                   final ids = _selectedIds.toList();
                   await c.batchUpdateNotes(ids, softDelete: true);
                   if (mounted) {
-                    setState(() {
-                      _multiSelect = false;
-                      _selectedIds.clear();
-                    });
+                    _exitMultiSelect();
                     showSmartisanToast(context, '已将 ${ids.length} 篇便签移入回收站');
                   }
                 },

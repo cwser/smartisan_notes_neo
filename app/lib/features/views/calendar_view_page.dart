@@ -141,249 +141,125 @@ class _CalendarViewPageState extends State<CalendarViewPage> {
               child: Center(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 680),
-                  child: Column(
-                    children: [
-                      Container(
-                        margin: const EdgeInsets.fromLTRB(12, 12, 12, 8),
-                        padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
-                        decoration: BoxDecoration(
-                          color: isDark ? const Color(0xFF222022) : const Color(0xFFFFFCF6),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: p.dividerDark, width: .7),
-                        ),
-                        child: Column(
-                          children: [
-                            Row(
-                              children: [
-                                IconButton(
-                                  icon: Icon(Icons.chevron_left_rounded, color: p.listTitle),
-                                  onPressed: () => _shiftMonth(-1),
-                                ),
-                                Expanded(
-                                  child: Text(
-                                    context.english
-                                        ? DateFormat('MMMM yyyy', 'en').format(_month)
-                                        : '${_month.year} 年 ${_month.month} 月',
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(
-                                      fontSize: 16,
-                                      fontWeight: FontWeight.w600,
-                                      color: p.listTitle,
-                                    ),
+                  child: CustomScrollView(
+                    physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+                    slivers: [
+                      SliverToBoxAdapter(
+                        child: Container(
+                          margin: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+                          padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+                          decoration: BoxDecoration(
+                            color: isDark ? const Color(0xFF222022) : const Color(0xFFFFFCF6),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: p.dividerDark, width: .7),
+                          ),
+                          child: Column(
+                            children: [
+                              Row(
+                                children: [
+                                  IconButton(
+                                    icon: Icon(Icons.chevron_left_rounded, color: p.listTitle),
+                                    onPressed: () => _shiftMonth(-1),
                                   ),
-                                ),
-                                IconButton(
-                                  icon: Icon(Icons.chevron_right_rounded, color: p.listTitle),
-                                  onPressed: () => _shiftMonth(1),
-                                ),
-                              ],
-                            ),
-                            if (_loadingMonth)
-                              LinearProgressIndicator(minHeight: 1.5, color: accent)
-                            else
-                              const SizedBox(height: 1.5),
-                            const SizedBox(height: 8),
-                            Row(
-                              children: [
-                                for (final w in weekdays)
                                   Expanded(
                                     child: Text(
-                                      w,
+                                      context.english
+                                          ? DateFormat('MMMM yyyy', 'en').format(_month)
+                                          : '${_month.year} 年 ${_month.month} 月',
                                       textAlign: TextAlign.center,
                                       style: TextStyle(
-                                        fontSize: 11.5,
-                                        color: p.timeText,
+                                        fontSize: 16,
                                         fontWeight: FontWeight.w600,
+                                        color: p.listTitle,
                                       ),
                                     ),
                                   ),
-                              ],
-                            ),
-                            const SizedBox(height: 6),
-                            GridView.builder(
-                              shrinkWrap: true,
-                              physics: const NeverScrollableScrollPhysics(),
-                              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                                crossAxisCount: 7,
-                                mainAxisExtent: 42,
-                              ),
-                              itemCount: leadingBlanks + daysInMonth,
-                              itemBuilder: (_, idx) {
-                                if (idx < leadingBlanks) return const SizedBox.shrink();
-                                final dayNum = idx - leadingBlanks + 1;
-                                final date = DateTime(_month.year, _month.month, dayNum);
-                                final key = _ymd(date);
-                                final count = _dayCounts[key] ?? 0;
-                                final isSelected = key == selectedYmd;
-                                final isToday = key == todayYmd;
-                                return GestureDetector(
-                                  behavior: HitTestBehavior.opaque,
-                                  onTap: () => _loadDay(date),
-                                  child: Center(
-                                    child: AnimatedContainer(
-                                      duration: SmartisanMotion.listAdjust,
-                                      curve: SmartisanMotion.decelerateQuint,
-                                      width: 36,
-                                      height: 36,
-                                      decoration: BoxDecoration(
-                                        color: isSelected
-                                            ? accent
-                                            : isToday
-                                            ? accent.withValues(alpha: .15)
-                                            : Colors.transparent,
-                                        borderRadius: BorderRadius.circular(10),
-                                      ),
-                                      child: Column(
-                                        mainAxisAlignment: MainAxisAlignment.center,
-                                        children: [
-                                          Text(
-                                            '$dayNum',
-                                            style: TextStyle(
-                                              fontSize: 13.5,
-                                              fontWeight: isSelected || isToday
-                                                  ? FontWeight.w700
-                                                  : FontWeight.w400,
-                                              color: isSelected
-                                                  ? p.paperBg
-                                                  : (isToday ? accent : p.bodyText),
-                                            ),
-                                          ),
-                                          const SizedBox(height: 1.5),
-                                          Container(
-                                            width: 4,
-                                            height: 4,
-                                            decoration: BoxDecoration(
-                                              shape: BoxShape.circle,
-                                              color: count > 0
-                                                  ? (isSelected ? p.paperBg : accent)
-                                                  : Colors.transparent,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
+                                  IconButton(
+                                    icon: Icon(Icons.chevron_right_rounded, color: p.listTitle),
+                                    onPressed: () => _shiftMonth(1),
                                   ),
-                                );
-                              },
-                            ),
-                          ],
-                        ),
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 4, 14, 6),
-                        child: Row(
-                          children: [
-                            Text(
-                              selectedYmd,
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w600,
-                                color: p.listTitle,
+                                ],
                               ),
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              context.english
-                                  ? '${_dayNotes.length} notes'
-                                  : '${_dayNotes.length} 篇便签',
-                              style: TextStyle(fontSize: 12.5, color: p.timeText),
-                            ),
-                            const Spacer(),
-                            TextButton.icon(
-                              onPressed: _openDailyForSelected,
-                              icon: Icon(Icons.edit_calendar_rounded, size: 16, color: accent),
-                              label: Text(
-                                context.tr('写当日日记'),
-                                style: TextStyle(color: accent, fontSize: 13),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Expanded(
-                        child: _loadingDay
-                            ? Center(
-                                child: CircularProgressIndicator.adaptive(
-                                  valueColor: AlwaysStoppedAnimation(accent),
-                                ),
-                              )
-                            : _dayNotes.isEmpty
-                            ? Center(
-                                child: Text(
-                                  context.tr('这一天还没有记录便签'),
-                                  style: TextStyle(color: p.timeText, fontSize: 14),
-                                ),
-                              )
-                            : ListView.separated(
-                                padding: const EdgeInsets.fromLTRB(12, 2, 12, 20),
-                                itemCount: _dayNotes.length,
-                                separatorBuilder: (_, _) => const SizedBox(height: 8),
-                                itemBuilder: (_, i) {
-                                  final note = _dayNotes[i];
-                                  final hm = DateFormat('HH:mm').format(note.updatedAt.toLocal());
-                                  return Material(
-                                    color: isDark
-                                        ? const Color(0xFF222022)
-                                        : const Color(0xFFFFFCF6),
-                                    borderRadius: BorderRadius.circular(10),
-                                    child: InkWell(
-                                      borderRadius: BorderRadius.circular(10),
-                                      onTap: () {
-                                        Navigator.pop(context);
-                                        widget.onOpenNote(note.id);
-                                      },
-                                      child: Container(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 14,
-                                          vertical: 11,
+                              if (_loadingMonth)
+                                LinearProgressIndicator(minHeight: 1.5, color: accent)
+                              else
+                                const SizedBox(height: 1.5),
+                              const SizedBox(height: 8),
+                              Row(
+                                children: [
+                                  for (final w in weekdays)
+                                    Expanded(
+                                      child: Text(
+                                        w,
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          color: p.timeText,
+                                          fontWeight: FontWeight.w600,
                                         ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                              const SizedBox(height: 6),
+                              GridView.builder(
+                                shrinkWrap: true,
+                                physics: const NeverScrollableScrollPhysics(),
+                                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                                  crossAxisCount: 7,
+                                  mainAxisExtent: 42,
+                                ),
+                                itemCount: leadingBlanks + daysInMonth,
+                                itemBuilder: (_, idx) {
+                                  if (idx < leadingBlanks) return const SizedBox.shrink();
+                                  final dayNum = idx - leadingBlanks + 1;
+                                  final date = DateTime(_month.year, _month.month, dayNum);
+                                  final key = _ymd(date);
+                                  final count = _dayCounts[key] ?? 0;
+                                  final isSelected = key == selectedYmd;
+                                  final isToday = key == todayYmd;
+                                  return GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
+                                    onTap: () => _loadDay(date),
+                                    child: Center(
+                                      child: AnimatedContainer(
+                                        duration: SmartisanMotion.listAdjust,
+                                        curve: SmartisanMotion.decelerateQuint,
+                                        width: 36,
+                                        height: 36,
                                         decoration: BoxDecoration(
+                                          color: isSelected
+                                              ? accent
+                                              : isToday
+                                              ? accent.withValues(alpha: .15)
+                                              : Colors.transparent,
                                           borderRadius: BorderRadius.circular(10),
-                                          border: Border.all(color: p.dividerDark, width: .6),
                                         ),
-                                        child: Row(
+                                        child: Column(
+                                          mainAxisAlignment: MainAxisAlignment.center,
                                           children: [
                                             Text(
-                                              hm,
+                                              '$dayNum',
                                               style: TextStyle(
-                                                fontSize: 12,
-                                                color: accent,
-                                                fontWeight: FontWeight.w600,
-                                                fontFeatures: const [FontFeature.tabularFigures()],
+                                                fontSize: 13.5,
+                                                fontWeight: isSelected || isToday
+                                                    ? FontWeight.w700
+                                                    : FontWeight.w400,
+                                                color: isSelected
+                                                    ? p.paperBg
+                                                    : (isToday ? accent : p.bodyText),
                                               ),
                                             ),
-                                            const SizedBox(width: 12),
-                                            Expanded(
-                                              child: Column(
-                                                crossAxisAlignment: CrossAxisAlignment.start,
-                                                children: [
-                                                  Text(
-                                                    note.title,
-                                                    maxLines: 1,
-                                                    overflow: TextOverflow.ellipsis,
-                                                    style: TextStyle(
-                                                      fontSize: 14.5,
-                                                      fontWeight: FontWeight.w600,
-                                                      color: p.listTitle,
-                                                    ),
-                                                  ),
-                                                  if (note.excerpt.isNotEmpty)
-                                                    Text(
-                                                      note.excerpt,
-                                                      maxLines: 1,
-                                                      overflow: TextOverflow.ellipsis,
-                                                      style: TextStyle(
-                                                        fontSize: 12.5,
-                                                        color: p.timeText,
-                                                      ),
-                                                    ),
-                                                ],
+                                            const SizedBox(height: 1.5),
+                                            Container(
+                                              width: 4,
+                                              height: 4,
+                                              decoration: BoxDecoration(
+                                                shape: BoxShape.circle,
+                                                color: count > 0
+                                                    ? (isSelected ? p.paperBg : accent)
+                                                    : Colors.transparent,
                                               ),
-                                            ),
-                                            Icon(
-                                              Icons.chevron_right_rounded,
-                                              size: 17,
-                                              color: p.timeText,
                                             ),
                                           ],
                                         ),
@@ -392,7 +268,147 @@ class _CalendarViewPageState extends State<CalendarViewPage> {
                                   );
                                 },
                               ),
+                            ],
+                          ),
+                        ),
                       ),
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 4, 14, 6),
+                          child: Row(
+                            children: [
+                              Text(
+                                selectedYmd,
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                  color: p.listTitle,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                context.english
+                                    ? '${_dayNotes.length} notes'
+                                    : '${_dayNotes.length} 篇便签',
+                                style: TextStyle(fontSize: 12.5, color: p.timeText),
+                              ),
+                              const Spacer(),
+                              TextButton.icon(
+                                onPressed: _openDailyForSelected,
+                                icon: Icon(Icons.edit_calendar_rounded, size: 16, color: accent),
+                                label: Text(
+                                  context.tr('写当日日记'),
+                                  style: TextStyle(color: accent, fontSize: 13),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      if (_loadingDay)
+                        SliverToBoxAdapter(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 36),
+                            child: Center(
+                              child: CircularProgressIndicator.adaptive(
+                                valueColor: AlwaysStoppedAnimation(accent),
+                              ),
+                            ),
+                          ),
+                        )
+                      else if (_dayNotes.isEmpty)
+                        SliverToBoxAdapter(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 36),
+                            child: Center(
+                              child: Text(
+                                context.tr('这一天还没有记录便签'),
+                                style: TextStyle(color: p.timeText, fontSize: 14),
+                              ),
+                            ),
+                          ),
+                        )
+                      else
+                        SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(12, 2, 12, 24),
+                          sliver: SliverList.separated(
+                            itemCount: _dayNotes.length,
+                            separatorBuilder: (_, _) => const SizedBox(height: 8),
+                            itemBuilder: (_, i) {
+                              final note = _dayNotes[i];
+                              final hm = DateFormat('HH:mm').format(note.updatedAt.toLocal());
+                              return Material(
+                                color: isDark
+                                    ? const Color(0xFF222022)
+                                    : const Color(0xFFFFFCF6),
+                                borderRadius: BorderRadius.circular(10),
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(10),
+                                  onTap: () {
+                                    Navigator.pop(context);
+                                    widget.onOpenNote(note.id);
+                                  },
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 14,
+                                      vertical: 11,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(color: p.dividerDark, width: .6),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Text(
+                                          hm,
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            color: accent,
+                                            fontWeight: FontWeight.w600,
+                                            fontFeatures: const [FontFeature.tabularFigures()],
+                                          ),
+                                        ),
+                                        const SizedBox(width: 12),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                note.title,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 14.5,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: p.listTitle,
+                                                ),
+                                              ),
+                                              if (note.excerpt.isNotEmpty)
+                                                Text(
+                                                  note.excerpt,
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    fontSize: 12.5,
+                                                    color: p.timeText,
+                                                  ),
+                                                ),
+                                            ],
+                                          ),
+                                        ),
+                                        Icon(
+                                          Icons.chevron_right_rounded,
+                                          size: 17,
+                                          color: p.timeText,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                        ),
                     ],
                   ),
                 ),

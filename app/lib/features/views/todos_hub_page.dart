@@ -4,10 +4,10 @@ import 'package:flutter/services.dart';
 import '../../l10n/strings.dart';
 import '../../models/models.dart';
 import '../../state/app_controller.dart';
-import '../../theme/smartisan_assets.dart';
-import '../../widgets/settings_controls.dart';
+import '../../theme/smartisan_theme.dart';
 import '../../widgets/smartisan_app_bar.dart';
 import '../../widgets/smartisan_dialogs.dart';
+import '../editor/editor_surfaces.dart';
 
 class TodosHubPage extends StatefulWidget {
   const TodosHubPage({
@@ -80,14 +80,45 @@ class _TodosHubPageState extends State<TodosHubPage> {
     }
 
     Widget filterPill(_TodoFilter value, String label, int count) {
-      return SmartisanOptionPill(
-        label: '${context.tr(label)} ($count)',
-        selected: _filter == value,
-        isDark: isDark,
+      final selected = _filter == value;
+      return GestureDetector(
         onTap: () {
           HapticFeedback.selectionClick();
           setState(() => _filter = value);
         },
+        child: AnimatedContainer(
+          duration: SmartisanMotion.listAdjust,
+          curve: SmartisanMotion.decelerateQuint,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+          decoration: BoxDecoration(
+            color: selected
+                ? accent
+                : (isDark ? const Color(0xFF282628) : const Color(0xFFFFFCF6)),
+            borderRadius: BorderRadius.circular(9),
+            border: Border.all(
+              color: selected ? accent : p.dividerDark,
+              width: 0.7,
+            ),
+            boxShadow: selected
+                ? null
+                : [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: isDark ? .20 : .05),
+                      blurRadius: 3,
+                      offset: const Offset(0, 1),
+                    ),
+                  ],
+          ),
+          child: Text(
+            '${context.tr(label)} ($count)',
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+              color: selected ? p.paperBg : p.listTitle,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ),
       );
     }
 
@@ -106,13 +137,15 @@ class _TodosHubPageState extends State<TodosHubPage> {
                 tooltip: context.tr('返回'),
                 onTap: () => Navigator.pop(context),
               ),
-              trailing: IconButton(
+              trailing: SmartisanTitleBarIconButton(
+                isDark: isDark,
                 tooltip: context.tr('刷新'),
-                icon: Icon(Icons.refresh_rounded, color: p.titleBarText, size: 22),
-                onPressed: _load,
+                icon: Icon(Icons.refresh_rounded, color: p.titleBarText, size: 20),
+                onTap: _load,
               ),
             ),
-            Padding(
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
               child: Row(
                 children: [
@@ -217,18 +250,24 @@ class _TodosHubPageState extends State<TodosHubPage> {
                                         crossAxisAlignment: CrossAxisAlignment.start,
                                         children: [
                                           Padding(
-                                            padding: const EdgeInsets.only(top: 0),
-                                            child: Image(
-                                              image: SmartisanAssets.imageProvider(
-                                                todo.checked ? 'todo_checked' : 'todo_unchecked',
-                                                isDark: false,
-                                                scale: 3.0,
+                                            padding: const EdgeInsets.only(top: 2.5),
+                                            child: AnimatedSwitcher(
+                                              duration: const Duration(milliseconds: 180),
+                                              switchInCurve: Curves.easeOutBack,
+                                              transitionBuilder: (child, anim) =>
+                                                  ScaleTransition(scale: anim, child: child),
+                                              child: Image(
+                                                key: ValueKey(todo.checked),
+                                                image: editorImage(
+                                                  todo.checked ? 'todo_checked' : 'todo_notCheck',
+                                                  false,
+                                                ),
+                                                width: 15,
+                                                height: 15,
+                                                color: !todo.checked && isDark
+                                                    ? const Color(0xFF9A9188)
+                                                    : null,
                                               ),
-                                              width: 22,
-                                              height: 22,
-                                              color: !todo.checked && isDark
-                                                  ? const Color(0xFF7B7670)
-                                                  : null,
                                             ),
                                           ),
                                           const SizedBox(width: 8),

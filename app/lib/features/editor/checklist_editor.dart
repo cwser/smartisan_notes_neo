@@ -21,11 +21,18 @@ class ChecklistEntry {
 }
 
 class ParsedChecklistDoc {
-  const ParsedChecklistDoc({required this.header, required this.items});
+  const ParsedChecklistDoc({
+    required this.header,
+    required this.items,
+    this.attachments = const [],
+  });
 
   final String header;
   final List<ChecklistEntry> items;
+  final List<String> attachments;
 }
+
+final RegExp _kAttachmentLineRe = RegExp(r'^!\[[^\]]*\]\(attachment://[a-fA-F0-9]{64}\)$');
 
 ParsedChecklistDoc parseMarkdownChecklist(String markdown) {
   if (markdown.trim().isEmpty) {
@@ -37,11 +44,16 @@ ParsedChecklistDoc parseMarkdownChecklist(String markdown) {
   final lines = markdown.split('\n');
   final headerLines = <String>[];
   final items = <ChecklistEntry>[];
+  final attachments = <String>[];
   var seenItem = false;
   var seq = 0;
 
   for (final raw in lines) {
     final trimmed = raw.trimLeft();
+    if (_kAttachmentLineRe.hasMatch(trimmed.trimRight())) {
+      attachments.add(trimmed.trimRight());
+      continue;
+    }
     final indentSpaces = raw.length - trimmed.length;
     final indent = (indentSpaces ~/ 2).clamp(0, 3);
     if (trimmed.startsWith('- [x] ') || trimmed.startsWith('- [X] ')) {
@@ -106,6 +118,7 @@ ParsedChecklistDoc parseMarkdownChecklist(String markdown) {
               text: l.trim().replaceFirst(RegExp(r'^[-*+]\s+'), ''),
             ),
         ],
+        attachments: attachments,
       );
     }
   }
@@ -113,10 +126,15 @@ ParsedChecklistDoc parseMarkdownChecklist(String markdown) {
   return ParsedChecklistDoc(
     header: cleanHeader(headerLines),
     items: items.isEmpty ? [ChecklistEntry(id: 'c_0', text: '')] : items,
+    attachments: attachments,
   );
 }
 
-String serializeMarkdownChecklist(String header, List<ChecklistEntry> items) {
+String serializeMarkdownChecklist(
+  String header,
+  List<ChecklistEntry> items, {
+  List<String> attachments = const [],
+}) {
   final out = <String>[];
   final cleanHeader = header.trimRight();
   if (cleanHeader.isNotEmpty) {
@@ -128,6 +146,10 @@ String serializeMarkdownChecklist(String header, List<ChecklistEntry> items) {
     final prefix = '  ' * item.indent.clamp(0, 3);
     final mark = item.checked ? 'x' : ' ';
     out.add('$prefix- [$mark] ${item.text}');
+  }
+  if (attachments.isNotEmpty) {
+    if (out.isNotEmpty) out.add('');
+    out.addAll(attachments);
   }
   return out.join('\n');
 }
@@ -193,6 +215,7 @@ class _SmartisanChecklistEditorState extends State<SmartisanChecklistEditor> {
   late TextEditingController _headerCtrl;
   late FocusNode _headerFocus;
   final List<ChecklistEntry> _items = [];
+  final List<String> _attachments = [];
   final Map<String, TextEditingController> _ctrls = {};
   final Map<String, FocusNode> _focuses = {};
   String? _focusedId;
@@ -260,6 +283,9 @@ class _SmartisanChecklistEditorState extends State<SmartisanChecklistEditor> {
     _items
       ..clear()
       ..addAll(parsed.items);
+    _attachments
+      ..clear()
+      ..addAll(parsed.attachments);
     for (final item in _items) {
       _ensureItemControllers(item);
     }
@@ -306,7 +332,11 @@ class _SmartisanChecklistEditorState extends State<SmartisanChecklistEditor> {
   }
 
   void _emit() {
-    final serialized = serializeMarkdownChecklist(_headerCtrl.text, _items);
+    final serialized = serializeMarkdownChecklist(
+      _headerCtrl.text,
+      _items,
+      attachments: _attachments,
+    );
     _lastEmitted = serialized;
     widget.onChanged(serialized);
     widget.controller?._notify();
