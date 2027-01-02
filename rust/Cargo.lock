@@ -351,6 +351,7 @@ dependencies = [
  "core-domain",
  "hex",
  "jieba-rs",
+ "memchr",
  "pinyin",
  "regex",
  "rusqlite",
