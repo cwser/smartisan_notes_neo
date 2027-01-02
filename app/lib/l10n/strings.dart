@@ -318,7 +318,6 @@ const _english = <String, String>{
   "标题": "Heading",
   "# 标题": "# Heading",
   "居中": "Center",
-  "[居中]": "[Center]",
   "列表": "List",
   "- 列表": "- List",
   "粗体": "Bold",

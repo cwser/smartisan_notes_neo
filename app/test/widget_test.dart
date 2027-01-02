@@ -272,12 +272,13 @@ void main() {
     }
   });
 
-  test('RichBlockDocument parses and roundtrips headings, checklists, quotes, center and bold', () {
+  test('RichBlockDocument parses and roundtrips GFM headings, checklists, quotes, center and bold', () {
     const sample =
-        '# 周末清单\n[居中] **重要提示**\n- [x] 已买 **咖啡豆**\n- [ ] 准备手冲壶\n- 列表条目\n> 引用一段话\n---';
+        '<h1 align="center">周末清单</h1>\n<p align="center">**重要提示**</p>\n- [x] 已买 **咖啡豆**\n- [ ] 准备手冲壶\n- 列表条目\n> 引用一段话\n---';
     final parsed = parseMarkdownToBlocks(sample);
     expect(parsed.length, 7);
     expect(parsed[0].kind, RichBlockKind.heading);
+    expect(parsed[0].centered, isTrue);
     expect(parsed[0].text, '周末清单');
     expect(parsed[1].centered, isTrue);
     expect(parsed[1].text, '重要提示');

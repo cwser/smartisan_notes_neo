@@ -21,14 +21,28 @@ class SmartisanMarkdownController extends TextEditingController {
   static final _inlinePattern = RegExp(
     r'\\[\\*_~`\[\]#]|\*\*\*[^*]+\*\*\*|\*\*[^*]+\*\*|\*[^*]+\*'
     r'|(?<![A-Za-z0-9_])(?:___[^_]+___|__[^_]+__|_[^_]+_)(?![A-Za-z0-9_])'
-    r'|`[^`]+`|~~[^~]+~~|\[\[[^\[\]]+\]\]|!?\[[^\[\]]*\]\([^)]+\)'
+    r'|`[^`]+`|~~[^~]+~~|<mark>[^<\n]+</mark>|\[\[[^\[\]]+\]\]|!?\[[^\[\]]*\]\([^)]+\)'
     r'|(?<!\S)#[\u4e00-\u9fffA-Za-z0-9_/\-]+',
+    caseSensitive: false,
   );
 
   static final _fence = RegExp(r'^ {0,3}(`{3,}|~{3,})(.*)$');
   static final _heading = RegExp(r'^ {0,3}(#{1,6})[ \t]+');
   static final _quote = RegExp(r'^ {0,3}(?:> ?)+');
+  static final _alertTag = RegExp(r'^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*$', caseSensitive: false);
   static final _list = RegExp(r'^(\s*)(?:([-+*]) (\[[ xX]\] )?|(\d{1,9})([.)]) )');
+  static final _centerHeading = RegExp(
+    r'''^(<h([1-6])\s+align\s*=\s*["']center["']\s*>)(.*)(</h\2>)$''',
+    caseSensitive: false,
+  );
+  static final _centerWrapper = RegExp(
+    r'''^(<(?:p|div)\s+align\s*=\s*["']center["']\s*>)(.*)(</(?:p|div)>)$''',
+    caseSensitive: false,
+  );
+  static final _htmlStructuralLine = RegExp(
+    r'^(?:</?(?:div|p|details|summary)(?:\s+[^>]*)?>|<details>\s*<summary>.*</summary>)$',
+    caseSensitive: false,
+  );
 
   static String? _nextFence(String? current, String line) {
     final match = _fence.firstMatch(line);
@@ -182,6 +196,20 @@ class SmartisanMarkdownController extends TextEditingController {
     }
     final quote = _quote.firstMatch(line);
     if (quote != null) {
+      final rest = line.substring(quote.end);
+      final alertMatch = _alertTag.firstMatch(rest.trim());
+      if (alertMatch != null) {
+        return [
+          TextSpan(
+            text: quote[0],
+            style: base.copyWith(color: palette.cursorColor, fontWeight: FontWeight.w700),
+          ),
+          TextSpan(
+            text: rest,
+            style: base.copyWith(color: palette.markdownAccent, fontWeight: FontWeight.w700),
+          ),
+        ];
+      }
       final qStyle = base.copyWith(
         color: palette.quoteText,
         fontSize: SmartisanMetrics.detailQuoteSize * fontScale,
@@ -192,7 +220,7 @@ class SmartisanMarkdownController extends TextEditingController {
           text: quote[0],
           style: base.copyWith(color: palette.cursorColor, fontWeight: FontWeight.w700),
         ),
-        ..._styleInline(line.substring(quote.end), qStyle, syntaxMuted),
+        ..._styleInline(rest, qStyle, syntaxMuted),
       ];
     }
     final list = _list.firstMatch(line);
@@ -216,14 +244,33 @@ class SmartisanMarkdownController extends TextEditingController {
         ..._styleInline(line.substring(list.end), content, syntaxMuted),
       ];
     }
-    if (line.startsWith('[居中] ')) {
+    final tagMuted = syntaxMuted.copyWith(fontSize: 12 * fontScale);
+    final ch = _centerHeading.firstMatch(line);
+    if (ch != null) {
+      final level = (int.tryParse(ch[2]!) ?? 1).clamp(1, 6);
+      final size = const [21.5, 19.0, 17.5, 16.5, 16.0, 15.5][level - 1] * fontScale;
+      final style = base.copyWith(
+        fontSize: size,
+        fontWeight: FontWeight.w700,
+        color: palette.listTitle,
+        height: editorLineHeight(fontScale) / size,
+      );
       return [
-        TextSpan(
-          text: '[居中] ',
-          style: syntaxMuted.copyWith(fontSize: 12 * fontScale),
-        ),
-        ..._styleInline(line.substring(5), base, syntaxMuted),
+        TextSpan(text: ch[1], style: tagMuted),
+        ..._styleInline(ch[3]!, style, syntaxMuted),
+        TextSpan(text: ch[4], style: tagMuted),
       ];
+    }
+    final cw = _centerWrapper.firstMatch(line);
+    if (cw != null) {
+      return [
+        TextSpan(text: cw[1], style: tagMuted),
+        ..._styleInline(cw[2]!, base, syntaxMuted),
+        TextSpan(text: cw[3], style: tagMuted),
+      ];
+    }
+    if (_htmlStructuralLine.hasMatch(line.trim())) {
+      return [TextSpan(text: line, style: tagMuted)];
     }
     return _styleInline(line, base, syntaxMuted);
   }
@@ -278,6 +325,21 @@ class SmartisanMarkdownController extends TextEditingController {
             style: base.copyWith(color: palette.timeText, decoration: TextDecoration.lineThrough),
           ),
         );
+      } else if (token.toLowerCase().startsWith('<mark>') &&
+          token.toLowerCase().endsWith('</mark>') &&
+          token.length > 13) {
+        final inner = token.substring(6, token.length - 7);
+        final tagStyle = muted.copyWith(fontSize: 12 * fontScale);
+        spans.add(TextSpan(text: token.substring(0, 6), style: tagStyle));
+        spans.add(
+          TextSpan(
+            text: inner,
+            style: base.copyWith(
+              backgroundColor: palette.isDark ? const Color(0x55B88B2B) : const Color(0x66F5D76E),
+            ),
+          ),
+        );
+        spans.add(TextSpan(text: token.substring(token.length - 7), style: tagStyle));
       } else if (token.startsWith('[') || token.startsWith('![')) {
         spans.add(
           TextSpan(

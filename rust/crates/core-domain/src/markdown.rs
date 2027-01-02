@@ -44,8 +44,16 @@ fn attachment_regex() -> &'static Regex {
 fn md_strip_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"^#{1,6}\s+|^>\s+|^[-*+]\s+\[[ xX]\]\s+|^[-*+]\s+|^\d+\.\s+|[`*_~]")
+        Regex::new(r"^#{1,6}\s+|^>\s*(?:(?i)\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*)?|^[-*+]\s+\[[ xX]\]\s+|^[-*+]\s+|^\d+\.\s+|[`*_~]")
             .expect("valid strip regex")
+    })
+}
+
+fn gfm_html_tag_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)</?(?:p|div|h[1-6]|mark|details|summary)(?:\s+[^>]*)?>")
+            .expect("valid gfm html tag regex")
     })
 }
 
@@ -97,11 +105,15 @@ pub fn extract_markdown_meta(content: &str) -> ParsedMarkdownMeta {
             }
         }
 
-        // Skip pure image lines for title/excerpt
+        // Skip pure image lines or bare structural HTML wrapper lines for title/excerpt
         if trimmed.is_empty() || trimmed.starts_with("![") {
             continue;
         }
-        let cleaned = md_strip_regex().replace_all(trimmed, "").trim().to_string();
+        let without_html = gfm_html_tag_regex().replace_all(trimmed, "");
+        let cleaned = md_strip_regex()
+            .replace_all(without_html.trim(), "")
+            .trim()
+            .to_string();
         if cleaned.is_empty() {
             continue;
         }
@@ -121,7 +133,8 @@ pub fn extract_markdown_meta(content: &str) -> ParsedMarkdownMeta {
     }
 
     let excerpt = truncate_chars(&excerpt_parts.join(" "), 140);
-    let (word_count, char_count) = count_cjk_and_words(content);
+    let plain_for_count = gfm_html_tag_regex().replace_all(content, " ");
+    let (word_count, char_count) = count_cjk_and_words(&plain_for_count);
 
     ParsedMarkdownMeta {
         title,
@@ -324,5 +337,17 @@ mod tests {
         assert_eq!(restored.content, note.content);
         assert_eq!(restored.tags, note.tags);
         assert_eq!(restored.wiki_links, note.wiki_links);
+    }
+
+    #[test]
+    fn strips_gfm_html_and_alert_markers_from_title_and_excerpt() {
+        let raw = "<h1 align=\"center\">居中主标题</h1>\n\n<p align=\"center\">一段 <mark>重点</mark> 正文</p>\n> [!TIP]\n> 提示内容\n<details>\n<summary>展开详情</summary>\n正文\n</details>";
+        let meta = extract_markdown_meta(raw);
+        assert_eq!(meta.title, "居中主标题");
+        assert!(meta.excerpt.contains("一段 重点 正文"));
+        assert!(!meta.excerpt.contains("<p"));
+        assert!(!meta.excerpt.contains("<mark>"));
+        assert!(!meta.excerpt.contains("[!TIP]"));
+        assert!(meta.excerpt.contains("提示内容"));
     }
 }

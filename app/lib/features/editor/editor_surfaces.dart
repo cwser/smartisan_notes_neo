@@ -163,7 +163,7 @@ class FormatToolbar extends StatelessWidget {
         : MediaQuery.paddingOf(context).bottom;
     final actions = [
       ('header', '标题', '# 标题', onHeading),
-      ('center', '居中', '[居中]', onCenter),
+      ('center', '居中', '居中', onCenter),
       ('list', '列表', '- 列表', onBullet),
       ('bold', '粗体', '**粗体**', onBold),
       ('quote', '引用', '> 引用', onQuote),

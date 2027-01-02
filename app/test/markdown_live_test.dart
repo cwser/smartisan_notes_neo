@@ -98,21 +98,49 @@ void main() {
     expect(ctrl.buildTextSpan(context: context, withComposing: true).text, ctrl.text);
   });
 
-  testWidgets('预览不发起远程图片请求或直接读取本机路径，代码围栏保留居中标记', (tester) async {
+  testWidgets('预览不发起远程图片请求或直接读取本机路径，GFM 居中/折叠块/Alerts 正确渲染且代码围栏保留原文', (tester) async {
     final hash = 'a' * 64;
     final lookups = <String>[];
+    int editCalls = 0;
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: NoteMarkdownPreview(
-            source:
-                '[居中] 正文标题\n\n![外链](https://example.org/image.png)\n\n![路径](file:///tmp/a)\n\n![附件](attachment://$hash)\n\n```\n[居中] 代码原文\n```',
-            palette: palette,
-            scale: 1,
-            attachment: (key) {
-              lookups.add(key);
-              return null;
-            },
+          body: SingleChildScrollView(
+            child: NoteMarkdownPreview(
+              source: '''<div align="center">
+
+# 居中大标题
+
+正文居中段落
+
+</div>
+
+> [!TIP]
+> 这是一条 GFM 建议提示
+
+<details>
+<summary>点击展开详情</summary>
+
+折叠隐藏正文
+</details>
+
+![外链](https://example.org/image.png)
+
+![路径](file:///tmp/a)
+
+![附件](attachment://$hash)
+
+```
+<p align="center">代码原文</p>
+```''',
+              palette: palette,
+              scale: 1,
+              onEdit: (_) => editCalls++,
+              attachment: (key) {
+                lookups.add(key);
+                return null;
+              },
+            ),
           ),
         ),
       ),
@@ -121,8 +149,18 @@ void main() {
     expect(lookups, isNotEmpty);
     expect(lookups.toSet(), {hash});
     expect(find.byType(Image), findsNothing);
-    expect(find.text('正文标题', findRichText: true), findsOneWidget);
-    expect(find.textContaining('[居中] 代码原文', findRichText: true), findsOneWidget);
+    expect(find.text('居中大标题', findRichText: true), findsOneWidget);
+    expect(find.text('正文居中段落', findRichText: true), findsOneWidget);
+    expect(find.text('建议'), findsOneWidget);
+    expect(find.text('这是一条 GFM 建议提示', findRichText: true), findsOneWidget);
+    expect(find.text('点击展开详情'), findsOneWidget);
+    expect(find.text('折叠隐藏正文', findRichText: true), findsNothing);
+    // Tap summary to expand <details> without triggering edit mode!
+    await tester.tap(find.text('点击展开详情'));
+    await tester.pumpAndSettle();
+    expect(editCalls, 0);
+    expect(find.text('折叠隐藏正文', findRichText: true), findsOneWidget);
+    expect(find.textContaining('<p align="center">代码原文</p>', findRichText: true), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

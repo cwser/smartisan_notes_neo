@@ -790,7 +790,16 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     }
   }
 
-  static final _mdHeading = RegExp(r'^ {0,3}#{1,6}[ \t]+');
+  static final _mdHeading = RegExp(r'^ {0,3}(#{1,6})[ \t]+');
+  static final _mdCenteredHeading = RegExp(
+    r'''^\s*<h([1-6])\s+align\s*=\s*["']center["']\s*>(.*)</h\1>\s*$''',
+    caseSensitive: false,
+  );
+  static final _mdCenteredBlock = RegExp(
+    r'''^\s*<(p|div)\s+align\s*=\s*["']center["']\s*>(.*)</\1>\s*$''',
+    caseSensitive: false,
+  );
+  static final _mdBlockPrefixRe = RegExp(r'^\s*(?:[-*+]\s+|>\s+|\d+\.\s+)');
 
   void _syncMdBarState() {
     final ctrl = _mdCtrl;
@@ -805,8 +814,9 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     final endIdx = text.indexOf('\n', lineStart);
     final line = text.substring(lineStart, endIdx == -1 ? text.length : endIdx);
 
-    final h = _mdHeading.hasMatch(line);
-    final c = line.startsWith('[居中] ');
+    final centeredH = _mdCenteredHeading.hasMatch(line);
+    final h = _mdHeading.hasMatch(line) || centeredH;
+    final c = centeredH || _mdCenteredBlock.hasMatch(line);
     final t = line.startsWith('- [ ] ') || line.startsWith('- [x] ') || line.startsWith('- [X] ');
     final b = !t && line.startsWith('- ');
     final q = line.startsWith('> ');
@@ -1827,7 +1837,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
           _markDirtyAndSnapshot(forceSnapshot: true);
           WidgetsBinding.instance.addPostFrameCallback((_) => toggleNode.focusNode?.requestFocus());
         } else {
-          _insertTextAtCursor('<details><summary>折叠标题</summary>\n内容\n</details>');
+          _insertTextAtCursor('<details>\n<summary>折叠标题</summary>\n\n内容\n\n</details>');
         }
         break;
       case SlashCommandKind.divider:
@@ -2585,6 +2595,33 @@ class _NoteEditorPageState extends State<NoteEditorPage>
 
     String nextText;
     int nextCursor;
+    if (prefix == '# ') {
+      final centeredH = _mdCenteredHeading.firstMatch(line);
+      final centeredP = _mdCenteredBlock.firstMatch(line);
+      if (centeredH != null) {
+        final inner = centeredH.group(2)!;
+        final replaced = '<p align="center">$inner</p>';
+        nextText = text.replaceRange(lineStart, lineEnd, replaced);
+        nextCursor = lineStart + replaced.length - 4;
+        ctrl.value = TextEditingValue(
+          text: nextText,
+          selection: TextSelection.collapsed(offset: nextCursor),
+        );
+        _onMdContentChanged(nextText);
+        return;
+      } else if (centeredP != null && centeredP.group(1)!.toLowerCase() == 'p') {
+        final inner = centeredP.group(2)!;
+        final replaced = '<h1 align="center">$inner</h1>';
+        nextText = text.replaceRange(lineStart, lineEnd, replaced);
+        nextCursor = lineStart + replaced.length - 5;
+        ctrl.value = TextEditingValue(
+          text: nextText,
+          selection: TextSelection.collapsed(offset: nextCursor),
+        );
+        _onMdContentChanged(nextText);
+        return;
+      }
+    }
     final existing = prefix == '# '
         ? _mdHeading.stringMatch(line)
         : (line.startsWith(prefix) ? prefix : null);
@@ -2598,6 +2635,56 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     ctrl.value = TextEditingValue(
       text: nextText,
       selection: TextSelection.collapsed(offset: nextCursor),
+    );
+    _onMdContentChanged(nextText);
+  }
+
+  void _toggleMdCenter() {
+    final ctrl = _mdCtrl;
+    if (ctrl == null) return;
+    HapticFeedback.selectionClick();
+    final text = ctrl.text;
+    final pos = ctrl.selection.isValid ? ctrl.selection.start.clamp(0, text.length) : text.length;
+    final lineStart = pos == 0 ? 0 : (text.lastIndexOf('\n', pos - 1) + 1);
+    final lineEndIdx = text.indexOf('\n', lineStart);
+    final lineEnd = lineEndIdx == -1 ? text.length : lineEndIdx;
+    final line = text.substring(lineStart, lineEnd);
+
+    String replacement;
+    int nextCursor;
+    final ch = _mdCenteredHeading.firstMatch(line);
+    final cb = _mdCenteredBlock.firstMatch(line);
+    if (ch != null) {
+      final lvl = (int.tryParse(ch.group(1)!) ?? 1).clamp(1, 6);
+      final inner = ch.group(2)!;
+      replacement = '${'#' * lvl} $inner';
+      nextCursor = lineStart + replacement.length;
+    } else if (cb != null) {
+      replacement = cb.group(2)!;
+      nextCursor = lineStart + replacement.length;
+    } else {
+      final hm = _mdHeading.firstMatch(line);
+      if (hm != null) {
+        final lvl = hm.group(1)!.length.clamp(1, 6);
+        final inner = line.substring(hm.end);
+        final openTag = '<h$lvl align="center">';
+        replacement = '$openTag$inner</h$lvl>';
+        final innerPos = (pos - lineStart - hm.end).clamp(0, inner.length);
+        nextCursor = lineStart + openTag.length + innerPos;
+      } else if (_mdBlockPrefixRe.hasMatch(line)) {
+        const openTag = '<div align="center">';
+        replacement = '$openTag$line</div>';
+        nextCursor = lineStart + openTag.length + (pos - lineStart);
+      } else {
+        const openTag = '<p align="center">';
+        replacement = '$openTag$line</p>';
+        nextCursor = lineStart + openTag.length + (pos - lineStart);
+      }
+    }
+    final nextText = text.replaceRange(lineStart, lineEnd, replacement);
+    ctrl.value = TextEditingValue(
+      text: nextText,
+      selection: TextSelection.collapsed(offset: nextCursor.clamp(0, nextText.length)),
     );
     _onMdContentChanged(nextText);
   }
@@ -4004,7 +4091,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
                           : () => _toggleMdLinePrefix('# '),
                       onCenter: _formatMode == EditorFormatMode.richText
                           ? _toggleRichCenter
-                          : () => _toggleMdLinePrefix('[居中] '),
+                          : _toggleMdCenter,
                       onBullet: _formatMode == EditorFormatMode.richText
                           ? () => _toggleRichBlockKind(RichBlockKind.bullet)
                           : () => _toggleMdLinePrefix('- '),
@@ -4762,6 +4849,10 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     multiLine: true,
   );
   static final _attachmentTokenRe = RegExp(r'!\[[^\]]*\]\(attachment://[a-fA-F0-9]{64}\)');
+  static final _gfmHtmlTagRe = RegExp(
+    r'</?(?:p|div|h[1-6]|mark|details|summary)(?:\s+[^>]*)?>',
+    caseSensitive: false,
+  );
 
   int _computeWordCount() {
     if (_formatMode == EditorFormatMode.richText) {
@@ -4776,6 +4867,8 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     var raw = _mdCtrl?.text ?? '';
     if (_formatMode == EditorFormatMode.checklist || _formatMode == EditorFormatMode.outline) {
       raw = raw.replaceAll(_attachmentTokenRe, '').replaceAll(_structuredPrefixRe, '');
+    } else if (_formatMode == EditorFormatMode.markdown) {
+      raw = raw.replaceAll(_attachmentTokenRe, '').replaceAll(_gfmHtmlTagRe, '');
     }
     return raw.replaceAll(_whitespace, '').characters.length;
   }

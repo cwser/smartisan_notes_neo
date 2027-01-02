@@ -501,7 +501,20 @@ class ParsedRichBlock {
 }
 
 final RegExp _kOrderedRe = RegExp(r'^(\d+)\.\s+(.*)$');
-final RegExp _kDetailsOpenRe = RegExp(r'^<details><summary>(.*)</summary>$');
+final RegExp _kDetailsOpenRe = RegExp(r'^<details>\s*<summary>(.*)</summary>$', caseSensitive: false);
+final RegExp _kSummaryLineRe = RegExp(r'^<summary>(.*)</summary>$', caseSensitive: false);
+final RegExp _kCenterHeadingRe = RegExp(
+  r'''^<h([1-6])\s+align\s*=\s*["']center["']\s*>(.*)</h\1>$''',
+  caseSensitive: false,
+);
+final RegExp _kCenterParagraphRe = RegExp(
+  r'''^<p\s+align\s*=\s*["']center["']\s*>(.*)</p>$''',
+  caseSensitive: false,
+);
+final RegExp _kCenterDivSingleRe = RegExp(
+  r'''^<div\s+align\s*=\s*["']center["']\s*>(.*)</div>$''',
+  caseSensitive: false,
+);
 
 List<ParsedRichBlock> parseMarkdownToBlocks(String markdown) {
   if (markdown.isEmpty) {
@@ -535,11 +548,18 @@ List<ParsedRichBlock> parseMarkdownToBlocks(String markdown) {
     }
 
     final detailsOpen = _kDetailsOpenRe.firstMatch(trimmed);
-    if (detailsOpen != null) {
-      final summary = detailsOpen.group(1) ?? '';
-      final bodyLines = <String>[];
+    if (detailsOpen != null || trimmed.toLowerCase() == '<details>') {
+      var summary = detailsOpen?.group(1) ?? '';
       var j = i + 1;
-      while (j < lines.length && lines[j].trim() != '</details>') {
+      if (detailsOpen == null && j < lines.length) {
+        final sumMatch = _kSummaryLineRe.firstMatch(lines[j].trim());
+        if (sumMatch != null) {
+          summary = sumMatch.group(1) ?? '';
+          j++;
+        }
+      }
+      final bodyLines = <String>[];
+      while (j < lines.length && lines[j].trim().toLowerCase() != '</details>') {
         bodyLines.add(lines[j]);
         j++;
       }
@@ -547,7 +567,7 @@ List<ParsedRichBlock> parseMarkdownToBlocks(String markdown) {
         ParsedRichBlock(
           kind: RichBlockKind.toggle,
           text: summary,
-          toggleBody: bodyLines.join('\n'),
+          toggleBody: bodyLines.join('\n').trim(),
         ),
       );
       i = j;
@@ -571,10 +591,41 @@ List<ParsedRichBlock> parseMarkdownToBlocks(String markdown) {
       continue;
     }
 
+    final centerH = _kCenterHeadingRe.firstMatch(trimmed);
+    if (centerH != null) {
+      final level = (int.tryParse(centerH.group(1)!) ?? 1).clamp(1, 3);
+      final p = parseInlineBold(centerH.group(2)!);
+      blocks.add(
+        ParsedRichBlock(
+          kind: RichBlockKind.heading,
+          headingLevel: level,
+          text: p.clean,
+          boldSpans: p.boldSpans,
+          centered: true,
+        ),
+      );
+      continue;
+    }
+
+    final centerP = _kCenterParagraphRe.firstMatch(trimmed);
+    if (centerP != null) {
+      final p = parseInlineBold(centerP.group(1)!);
+      blocks.add(
+        ParsedRichBlock(
+          kind: RichBlockKind.paragraph,
+          text: p.clean,
+          boldSpans: p.boldSpans,
+          centered: true,
+        ),
+      );
+      continue;
+    }
+
     var centered = false;
-    if (line.startsWith('[居中] ')) {
+    final centerDiv = _kCenterDivSingleRe.firstMatch(trimmed);
+    if (centerDiv != null) {
       centered = true;
-      line = line.substring(5);
+      line = centerDiv.group(1)!;
     }
 
     final leadingSpaces = line.length - line.trimLeft().length;
@@ -715,38 +766,45 @@ String serializeBlocksToMarkdown(List<RichBlockNode> blocks) {
     }
     if (b.kind == RichBlockKind.toggle) {
       final summary = (b.textCtrl?.text ?? '').replaceAll('\n', ' ').trim();
-      final body = b.toggleBodyCtrl?.text ?? b.toggleBody;
-      lines.add('<details><summary>$summary</summary>\n$body\n</details>');
+      final body = (b.toggleBodyCtrl?.text ?? b.toggleBody).trim();
+      lines.add('<details>\n<summary>$summary</summary>\n\n$body\n\n</details>');
       continue;
     }
 
     final clean = b.textCtrl?.text ?? '';
     final spans = b.textCtrl?.boldSpans ?? const <BoldSpanRange>[];
     final body = serializeInlineBold(clean, spans);
-    final centerPrefix = b.centered ? '[居中] ' : '';
     final indentPrefix = '  ' * b.indent.clamp(0, 3);
 
     switch (b.kind) {
       case RichBlockKind.heading:
-        final hashes = '#' * b.headingLevel.clamp(1, 3);
-        lines.add('$centerPrefix$hashes $body');
+        final lvl = b.headingLevel.clamp(1, 3);
+        if (b.centered) {
+          lines.add('<h$lvl align="center">$body</h$lvl>');
+        } else {
+          lines.add('${'#' * lvl} $body');
+        }
         break;
       case RichBlockKind.bullet:
-        lines.add('$centerPrefix$indentPrefix- $body');
+        final raw = '$indentPrefix- $body';
+        lines.add(b.centered ? '<div align="center">$raw</div>' : raw);
         break;
       case RichBlockKind.ordered:
         ordRun++;
-        lines.add('$centerPrefix$indentPrefix$ordRun. $body');
+        final raw = '$indentPrefix$ordRun. $body';
+        lines.add(b.centered ? '<div align="center">$raw</div>' : raw);
         break;
       case RichBlockKind.quote:
-        lines.add('$centerPrefix> $body');
+        final raw = '> $body';
+        lines.add(b.centered ? '<div align="center">$raw</div>' : raw);
         break;
       case RichBlockKind.todo:
         final mark = b.checked ? 'x' : ' ';
-        lines.add('$centerPrefix$indentPrefix- [$mark] $body');
+        final raw = '$indentPrefix- [$mark] $body';
+        lines.add(b.centered ? '<div align="center">$raw</div>' : raw);
         break;
       default:
-        lines.add('$centerPrefix$body');
+        lines.add(b.centered ? '<p align="center">$body</p>' : body);
         break;
     }
   }

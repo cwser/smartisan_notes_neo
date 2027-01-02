@@ -392,9 +392,33 @@ class _LongImageContent extends StatelessWidget {
   final SmartisanPalette palette;
 
   static final RegExp _imgRe = RegExp(r'^!\[([^\]]*)\]\(attachment://([a-fA-F0-9]{64})\)$');
-  static final RegExp _inlineTokenRe = RegExp(
-    r'\*\*([^*\n]+)\*\*|==([^=\n]+)==|`([^`\n]+)`|\$([^$\n]+)\$|\[\[([^\[\]\n]+)\]\]',
+  static final RegExp _centerHRe = RegExp(
+    r'''^<h([1-6])\s+align\s*=\s*["']center["']\s*>(.*)</h\1>$''',
+    caseSensitive: false,
   );
+  static final RegExp _centerPRe = RegExp(
+    r'''^<(p|div)\s+align\s*=\s*["']center["']\s*>(.*)</\1>$''',
+    caseSensitive: false,
+  );
+  static final RegExp _centerDivOpenRe = RegExp(
+    r'''^<div\s+align\s*=\s*["']center["']\s*>$''',
+    caseSensitive: false,
+  );
+  static final RegExp _alertOpenRe = RegExp(
+    r'^>\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*$',
+    caseSensitive: false,
+  );
+  static final RegExp _detailsOpenRe = RegExp(
+    r'^<details(?:\s+open)?\s*>(?:\s*<summary>(.*?)</summary>)?$',
+    caseSensitive: false,
+  );
+  static final RegExp _summaryLineRe = RegExp(r'^<summary>(.*?)</summary>$', caseSensitive: false);
+  static final RegExp _inlineTokenRe = RegExp(
+    r'\*\*([^*\n]+)\*\*|<mark>([^<\n]+)</mark>|`([^`\n]+)`|\$([^$\n]+)\$|\[\[([^\[\]\n]+)\]\]',
+    caseSensitive: false,
+  );
+
+  static final RegExp _shareSupRe = RegExp(r'\^([0-9n])');
 
   static String _prettyMath(String raw) {
     const sup = {'0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴', '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹', 'n': 'ⁿ'};
@@ -405,7 +429,7 @@ class _LongImageContent extends StatelessWidget {
         .replaceAll(r'\beta', 'β')
         .replaceAll(r'\sum', '∑')
         .replaceAll(r'\sqrt', '√')
-        .replaceAllMapped(RegExp(r'\^([0-9n])'), (m) => sup[m.group(1)!] ?? m.group(0)!);
+        .replaceAllMapped(_shareSupRe, (m) => sup[m.group(1)!] ?? m.group(0)!);
   }
 
   @override
@@ -552,6 +576,158 @@ class _LongImageContent extends StatelessWidget {
             ),
           ),
         );
+      } else if (_alertOpenRe.firstMatch(trimmed) case final alert?) {
+        final kind = alert.group(1)!.toUpperCase();
+        final alertLines = <String>[];
+        while (i + 1 < lines.length && lines[i + 1].trimLeft().startsWith('>')) {
+          i++;
+          final q = lines[i].trimLeft();
+          alertLines.add(q.length > 1 && q[1] == ' ' ? q.substring(2) : q.substring(1));
+        }
+        final label = switch (kind) {
+          'TIP' => '建议',
+          'IMPORTANT' => '重要',
+          'WARNING' => '注意',
+          'CAUTION' => '警告',
+          _ => '提示',
+        };
+        final accent = switch (kind) {
+          'TIP' => palette.isDark ? const Color(0xFF7CB983) : const Color(0xFF3A7B47),
+          'IMPORTANT' => palette.isDark ? const Color(0xFFB79CED) : const Color(0xFF6B4EA0),
+          'WARNING' => palette.isDark ? const Color(0xFFE0B46A) : const Color(0xFFAD6D1A),
+          'CAUTION' => palette.warningRed,
+          _ => palette.linkBlue,
+        };
+        children.add(
+          Container(
+            margin: const EdgeInsets.symmetric(vertical: 6),
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 9),
+            decoration: BoxDecoration(
+              color: accent.withValues(alpha: palette.isDark ? 0.12 : 0.065),
+              borderRadius: const BorderRadius.only(
+                topRight: Radius.circular(6),
+                bottomRight: Radius.circular(6),
+              ),
+              border: Border(left: BorderSide(color: accent, width: 3)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  label,
+                  style: TextStyle(color: accent, fontSize: 13, fontWeight: FontWeight.w700),
+                ),
+                if (alertLines.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  _styledText(
+                    alertLines.join('\n'),
+                    TextStyle(color: _ink, fontSize: 14.5, height: 1.65),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        );
+      } else if (_detailsOpenRe.firstMatch(trimmed) case final det?) {
+        var summary = (det.group(1) ?? '').trim();
+        final detLines = <String>[];
+        while (i + 1 < lines.length && lines[i + 1].trim().toLowerCase() != '</details>') {
+          i++;
+          final t = lines[i].trim();
+          if (summary.isEmpty) {
+            final sm = _summaryLineRe.firstMatch(t);
+            if (sm != null) {
+              summary = sm.group(1)!.trim();
+              continue;
+            }
+          }
+          detLines.add(lines[i]);
+        }
+        if (i + 1 < lines.length && lines[i + 1].trim().toLowerCase() == '</details>') {
+          i++;
+        }
+        children.add(
+          Container(
+            margin: const EdgeInsets.symmetric(vertical: 6),
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 9),
+            decoration: BoxDecoration(
+              color: _ink.withValues(alpha: palette.isDark ? 0.07 : 0.04),
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: palette.dividerDark, width: 0.6),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  '▸ ${summary.isEmpty ? '详情' : summary}',
+                  style: TextStyle(color: _title, fontSize: 14.5, fontWeight: FontWeight.w600),
+                ),
+                if (detLines.join('\n').trim().isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  _styledText(
+                    detLines.join('\n').trim(),
+                    TextStyle(color: _quote, fontSize: 14.2, height: 1.65),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        );
+      } else if (_centerHRe.firstMatch(trimmed) case final ch?) {
+        final lvl = int.parse(ch.group(1)!);
+        final fontSize = lvl == 1 ? 18.0 : (lvl == 2 ? 16.66 : 15.8);
+        children.add(
+          Padding(
+            padding: EdgeInsets.only(top: lvl == 1 ? 0 : 8, bottom: lvl == 1 ? 10 : 6),
+            child: _styledText(
+              ch.group(2)!.trim(),
+              TextStyle(color: _title, fontSize: fontSize, fontWeight: FontWeight.w700, height: 1.52),
+              align: TextAlign.center,
+            ),
+          ),
+        );
+      } else if (_centerPRe.firstMatch(trimmed) case final cp?) {
+        children.add(
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: _styledText(
+              cp.group(2)!.trim(),
+              TextStyle(color: _ink, fontSize: 15.5, height: 1.75),
+              align: TextAlign.center,
+            ),
+          ),
+        );
+      } else if (_centerDivOpenRe.hasMatch(trimmed)) {
+        final blockLines = <String>[];
+        while (i + 1 < lines.length && lines[i + 1].trim().toLowerCase() != '</div>') {
+          i++;
+          final t = lines[i].trim();
+          if (t.isNotEmpty) blockLines.add(t);
+        }
+        if (i + 1 < lines.length && lines[i + 1].trim().toLowerCase() == '</div>') {
+          i++;
+        }
+        for (final bl in blockLines) {
+          final isH1 = bl.startsWith('# ');
+          final isH2 = bl.startsWith('## ');
+          children.add(
+            Padding(
+              padding: EdgeInsets.symmetric(vertical: isH1 || isH2 ? 5 : 3),
+              child: _styledText(
+                isH1 ? bl.substring(2) : (isH2 ? bl.substring(3) : bl),
+                isH1 || isH2
+                    ? TextStyle(
+                        color: _title,
+                        fontSize: isH1 ? 18.0 : 16.66,
+                        fontWeight: FontWeight.w700,
+                        height: 1.52,
+                      )
+                    : TextStyle(color: _ink, fontSize: 15.5, height: 1.75),
+                align: TextAlign.center,
+              ),
+            ),
+          );
+        }
       } else if (line.startsWith('> ')) {
         children.add(
           Padding(
@@ -660,17 +836,6 @@ class _LongImageContent extends StatelessWidget {
                   ),
                 ),
               ],
-            ),
-          ),
-        );
-      } else if (line.startsWith('[居中] ')) {
-        children.add(
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 3),
-            child: _styledText(
-              line.substring(5),
-              TextStyle(color: _ink, fontSize: 15.5, height: 1.75),
-              align: TextAlign.center,
             ),
           ),
         );

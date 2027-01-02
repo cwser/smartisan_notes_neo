@@ -389,15 +389,16 @@ void main() {
       }
       expect(serialized, contains('1. 第一步'));
       expect(serialized, contains('```dart'));
-      expect(serialized, contains('<details><summary>更多细节</summary>'));
+      expect(serialized, contains('<details>\n<summary>更多细节</summary>'));
+      expect(serialized, contains('隐藏正文'));
     });
 
-    testWidgets('NoteMarkdownPreview 渲染代码高亮、数学公式与可点击 [[双链]]', (tester) async {
+    testWidgets('NoteMarkdownPreview 渲染代码高亮、GFM mark 高亮、数学公式与可点击 [[双链]]', (tester) async {
       String? tappedWiki;
       const md = '''
 # 示例标题
 
-这是一段含 ==重点高亮==、公式 \$E = mc^2\$ 和 [[目标便签]] 的正文。
+这是一段含 <mark>重点高亮</mark>、公式 \$E = mc^2\$ 和 [[目标便签]] 的正文。
 
 ```dart
 void main() => print('hi');
@@ -429,9 +430,11 @@ void main() => print('hi');
 
     testWidgets('SlashCommandBar、EditorFindBar、TOC 提取与冲突合并面板正常工作', (tester) async {
       SlashCommandKind? pickedSlash;
-      final headings = extractMarkdownHeadings('# 一级\n正文\n## 二级\n### 三级');
+      final headings = extractMarkdownHeadings('# 一级\n正文\n<h2 align="center">居中二级</h2>\n### 三级');
       expect(headings.length, 3);
       expect(headings[0].level, 1);
+      expect(headings[1].level, 2);
+      expect(headings[1].title, '居中二级');
       expect(headings[2].title, '三级');
 
       final core = _RichFakeCore();
@@ -1009,6 +1012,61 @@ void main() => print('hi');
       expect(parsed.nodes.first.indent, 0);
       expect(parsed.nodes[1].text, '孙节点');
       expect(parsed.nodes[1].indent, 1);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Markdown 工具栏居中按钮按 GFM 规范包裹标题/正文/列表且可无损切换', (tester) async {
+      final core = _RichFakeCore();
+      final note = await core.createNote(content: '# 标题行\n正文段落\n- 列表项');
+      core.settings['editor.format.${note.id}'] = EditorFormatMode.markdown.name;
+      final controller = AppController(core: core);
+      addTearDown(controller.dispose);
+
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: NoteEditorPage(
+            controller: controller,
+            noteId: note.id,
+            onOpenLinkedNote: (_) {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('编辑 Markdown'));
+      await tester.pumpAndSettle();
+
+      final field = tester.widget<TextField>(find.byType(TextField));
+      final mdCtrl = field.controller!;
+
+      // 1. Center heading -> <h1 align="center">标题行</h1>
+      mdCtrl.selection = const TextSelection.collapsed(offset: 3);
+      await tester.pump();
+      await tester.tap(find.text('居中'));
+      await tester.pumpAndSettle();
+      expect(mdCtrl.text.split('\n').first, '<h1 align="center">标题行</h1>');
+
+      // Toggle off -> back to # 标题行
+      await tester.tap(find.text('居中'));
+      await tester.pumpAndSettle();
+      expect(mdCtrl.text.split('\n').first, '# 标题行');
+
+      // 2. Center paragraph -> <p align="center">正文段落</p>
+      final pOffset = mdCtrl.text.indexOf('正文段落') + 2;
+      mdCtrl.selection = TextSelection.collapsed(offset: pOffset);
+      await tester.pump();
+      await tester.tap(find.text('居中'));
+      await tester.pumpAndSettle();
+      expect(mdCtrl.text.split('\n')[1], '<p align="center">正文段落</p>');
+
+      // 3. Center list item -> <div align="center">- 列表项</div>
+      final lOffset = mdCtrl.text.indexOf('列表项');
+      mdCtrl.selection = TextSelection.collapsed(offset: lOffset);
+      await tester.pump();
+      await tester.tap(find.text('居中'));
+      await tester.pumpAndSettle();
+      expect(mdCtrl.text.split('\n')[2], '<div align="center">- 列表项</div>');
       expect(tester.takeException(), isNull);
     });
   });

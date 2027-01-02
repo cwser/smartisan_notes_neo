@@ -900,19 +900,24 @@ class TocHeadingEntry {
   final int charOffset;
 }
 
+final RegExp _kTocHeadingRe = RegExp(r'^(#{1,3})\s+(.+)$');
+final RegExp _kTocCenterHeadingRe = RegExp(
+  r'''^<h([1-3])\s+align\s*=\s*["']center["']\s*>(.+)</h\1>$''',
+  caseSensitive: false,
+);
+
 List<TocHeadingEntry> extractMarkdownHeadings(String markdown) {
   final out = <TocHeadingEntry>[];
   final lines = markdown.split('\n');
   var inFence = false;
   var offset = 0;
-  final headingRe = RegExp(r'^(#{1,3})\s+(.+)$');
   for (var i = 0; i < lines.length; i++) {
     final line = lines[i];
     final trimmed = line.trim();
     if (trimmed.startsWith('```')) {
       inFence = !inFence;
     } else if (!inFence) {
-      final m = headingRe.firstMatch(trimmed);
+      final m = _kTocHeadingRe.firstMatch(trimmed);
       if (m != null) {
         out.add(
           TocHeadingEntry(
@@ -922,6 +927,18 @@ List<TocHeadingEntry> extractMarkdownHeadings(String markdown) {
             charOffset: offset,
           ),
         );
+      } else {
+        final cm = _kTocCenterHeadingRe.firstMatch(trimmed);
+        if (cm != null) {
+          out.add(
+            TocHeadingEntry(
+              level: int.parse(cm.group(1)!),
+              title: cm.group(2)!.trim(),
+              lineIndex: i,
+              charOffset: offset,
+            ),
+          );
+        }
       }
     }
     offset += line.length + 1;
