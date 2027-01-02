@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, anyhow};
-use chrono::{DateTime, Duration, Local, NaiveDate, TimeZone, Utc};
+use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, TimeZone, Utc};
 pub mod transfer;
 mod vault;
 use core_domain::{
@@ -385,13 +385,6 @@ impl NoteStore {
         touch_updated_at: bool,
         record_version: bool,
     ) -> Result<Note> {
-        let mut updated = note.clone();
-        updated.refresh_derived_fields();
-        if touch_updated_at {
-            updated.updated_at = Utc::now();
-        }
-        updated.rev += 1;
-
         let conn = self.lock_conn();
         let tx = conn.unchecked_transaction()?;
         let current = Self::read_note(&tx, &note.id)?.context("便签已被删除")?;
@@ -399,7 +392,45 @@ impl NoteStore {
             current.rev == note.rev && current.content_hash == note.content_hash,
             "便签已在其他位置更新，请重新打开"
         );
-        Self::save_note_tx(&tx, &updated, mark_dirty, record_version)?;
+
+        let metadata_only = current.content == note.content
+            && current.is_locked == note.is_locked
+            && current.deleted_at == note.deleted_at
+            && current.encrypted_payload == note.encrypted_payload;
+
+        let mut updated = note.clone();
+        if !metadata_only {
+            updated.refresh_derived_fields();
+        }
+        if touch_updated_at {
+            updated.updated_at = Utc::now();
+        }
+        updated.rev += 1;
+
+        if metadata_only {
+            let updated_str = updated.updated_at.to_rfc3339();
+            tx.prepare_cached(
+                "UPDATE notes SET folder_id = ?1, paper_style = ?2, is_pinned = ?3, is_starred = ?4, sort_order = ?5, rev = ?6, updated_at = ?7 WHERE id = ?8",
+            )?
+            .execute(params![
+                updated.folder_id,
+                updated.paper_style.as_str(),
+                updated.is_pinned as i64,
+                updated.is_starred as i64,
+                updated.sort_order,
+                updated.rev,
+                updated_str,
+                updated.id,
+            ])?;
+            if mark_dirty {
+                tx.prepare_cached(
+                    "INSERT OR REPLACE INTO sync_dirty (note_id, dirty_at) VALUES (?1, ?2)",
+                )?
+                .execute(params![updated.id, Utc::now().to_rfc3339()])?;
+            }
+        } else {
+            Self::save_note_tx(&tx, &updated, mark_dirty, record_version)?;
+        }
         tx.commit()?;
         Ok(updated)
     }
@@ -780,7 +811,7 @@ impl NoteStore {
 
     pub fn list_todos(&self) -> Result<Vec<TodoItem>> {
         let conn = self.lock_conn();
-        let mut stmt = conn.prepare(
+        let mut stmt = conn.prepare_cached(
             r#"
             SELECT id, title, content, updated_at
             FROM notes
@@ -892,7 +923,7 @@ impl NoteStore {
             Utc.from_utc_datetime(&start_day.and_hms_opt(0, 0, 0).unwrap()) - Duration::days(1);
         let query_end =
             Utc.from_utc_datetime(&next_month.and_hms_opt(0, 0, 0).unwrap()) + Duration::days(1);
-        let mut stmt = conn.prepare(
+        let mut stmt = conn.prepare_cached(
             r#"
             SELECT created_at, updated_at
             FROM notes
@@ -904,23 +935,37 @@ impl NoteStore {
             params![query_start.to_rfc3339(), query_end.to_rfc3339()],
             |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
         )?;
-        let mut counts = std::collections::BTreeMap::<String, i64>::new();
-        let month_prefix = format!("{year:04}-{month:02}-");
+        let mut day_counts = [0i64; 32];
         for row in rows {
             let (created_raw, updated_raw) = row?;
-            let created_day = parse_dt(&created_raw)
-                .with_timezone(&Local)
-                .format("%Y-%m-%d")
-                .to_string();
-            let updated_day = parse_dt(&updated_raw)
-                .with_timezone(&Local)
-                .format("%Y-%m-%d")
-                .to_string();
-            if updated_day.starts_with(&month_prefix) {
-                *counts.entry(updated_day.clone()).or_insert(0) += 1;
+            let c_local = parse_dt(&created_raw).with_timezone(&Local);
+            let u_local = parse_dt(&updated_raw).with_timezone(&Local);
+            let c_day = if c_local.year() == year && c_local.month() == month {
+                Some(c_local.day() as usize)
+            } else {
+                None
+            };
+            let u_day = if u_local.year() == year && u_local.month() == month {
+                Some(u_local.day() as usize)
+            } else {
+                None
+            };
+            if let Some(ud) = u_day
+                && ud < 32
+            {
+                day_counts[ud] += 1;
             }
-            if created_day != updated_day && created_day.starts_with(&month_prefix) {
-                *counts.entry(created_day).or_insert(0) += 1;
+            if let Some(cd) = c_day
+                && u_day != Some(cd)
+                && cd < 32
+            {
+                day_counts[cd] += 1;
+            }
+        }
+        let mut counts = std::collections::BTreeMap::<String, i64>::new();
+        for (day, &cnt) in day_counts.iter().enumerate().skip(1) {
+            if cnt > 0 {
+                counts.insert(format!("{year:04}-{month:02}-{day:02}"), cnt);
             }
         }
         Ok(counts)
@@ -937,43 +982,65 @@ impl NoteStore {
         if ids.is_empty() {
             return Ok(0);
         }
+        let conn = self.lock_conn();
+        let tx = conn.unchecked_transaction()?;
+        let now = Utc::now().to_rfc3339();
         let mut count = 0usize;
-        for id in ids {
-            let Some(mut note) = self.get_note(id)? else {
-                continue;
-            };
-            if soft_delete {
-                if note.deleted_at.is_none() {
-                    note.deleted_at = Some(Utc::now());
-                    self.update_note(&note, true)?;
+
+        if soft_delete {
+            let mut upd = tx.prepare_cached(
+                "UPDATE notes SET deleted_at = ?1, rev = rev + 1, updated_at = ?1 WHERE id = ?2 AND deleted_at IS NULL",
+            )?;
+            let mut del_fts = tx.prepare_cached("DELETE FROM notes_fts WHERE note_id = ?1")?;
+            let mut del_tags = tx.prepare_cached("DELETE FROM note_tags WHERE note_id = ?1")?;
+            let mut del_links =
+                tx.prepare_cached("DELETE FROM note_links WHERE source_note_id = ?1")?;
+            let mut del_emb = tx.prepare_cached("DELETE FROM embeddings WHERE note_id = ?1")?;
+            let mut mark = tx.prepare_cached(
+                "INSERT OR REPLACE INTO sync_dirty (note_id, dirty_at) VALUES (?1, ?2)",
+            )?;
+            for id in ids {
+                if upd.execute(params![now, id])? > 0 {
+                    del_fts.execute([id])?;
+                    del_tags.execute([id])?;
+                    del_links.execute([id])?;
+                    del_emb.execute([id])?;
+                    mark.execute(params![id, now])?;
                     count += 1;
                 }
-                continue;
             }
-            let mut changed = false;
-            if let Some(ref next_folder) = folder_id
-                && &note.folder_id != next_folder
-            {
-                note.folder_id = next_folder.clone();
-                changed = true;
-            }
-            if let Some(pin) = is_pinned
-                && note.is_pinned != pin
-            {
-                note.is_pinned = pin;
-                changed = true;
-            }
-            if let Some(star) = is_starred
-                && note.is_starred != star
-            {
-                note.is_starred = star;
-                changed = true;
-            }
-            if changed {
-                self.update_note_with_options(&note, true, false, false)?;
-                count += 1;
+        } else {
+            let mut get_meta = tx.prepare_cached(
+                "SELECT folder_id, is_pinned, is_starred FROM notes WHERE id = ?1",
+            )?;
+            let mut upd_meta = tx.prepare_cached(
+                "UPDATE notes SET folder_id = ?1, is_pinned = ?2, is_starred = ?3, rev = rev + 1 WHERE id = ?4",
+            )?;
+            let mut mark = tx.prepare_cached(
+                "INSERT OR REPLACE INTO sync_dirty (note_id, dirty_at) VALUES (?1, ?2)",
+            )?;
+            for id in ids {
+                let row: Option<(Option<String>, i64, i64)> = get_meta
+                    .query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                    .optional()?;
+                let Some((cur_folder, cur_pin, cur_star)) = row else {
+                    continue;
+                };
+                let next_folder = match &folder_id {
+                    Some(target) => target.clone(),
+                    None => cur_folder.clone(),
+                };
+                let next_pin = is_pinned.map(|b| b as i64).unwrap_or(cur_pin);
+                let next_star = is_starred.map(|b| b as i64).unwrap_or(cur_star);
+                if next_folder != cur_folder || next_pin != cur_pin || next_star != cur_star {
+                    upd_meta.execute(params![next_folder, next_pin, next_star, id])?;
+                    mark.execute(params![id, now])?;
+                    count += 1;
+                }
             }
         }
+
+        tx.commit()?;
         Ok(count)
     }
 
@@ -1045,50 +1112,241 @@ impl NoteStore {
         }
         let matcher = crate::search::Query::new(query)?;
         let conn = self.lock_conn();
-        let mut ranks = std::collections::HashMap::new();
-        if !matcher.tags_only
-            && let Some(fts_query) = tokenize_query(query)
-        {
-            let mut stmt=conn.prepare("SELECT note_id, -bm25(notes_fts,1.0,5.0,2.0,3.0,3.0) FROM notes_fts WHERE notes_fts MATCH ?1")?;
+
+        // Helper to hydrate full NoteSummary + snippet ONLY for the winning <= limit IDs.
+        let hydrate_summary = |conn: &Connection, id: &str| -> Result<Option<(NoteSummary, String)>> {
+            let mut stmt = conn.prepare_cached(
+                "SELECT id, folder_id, title, excerpt, paper_style, is_pinned, is_starred,
+                 is_locked, sort_order, word_count, has_images, first_image_hash,
+                 checklist_done, checklist_total, tags_json, created_at, updated_at, deleted_at, content
+                 FROM notes WHERE id = ?1",
+            )?;
+            let res = stmt
+                .query_row([id], |row| Ok((row_to_summary(row)?, row.get::<_, String>(18)?)))
+                .optional()?;
+            Ok(res)
+        };
+
+        // Fast path for #tag queries: filter inside SQLite C engine on tiny `note_tags` table.
+        if matcher.tags_only {
+            let use_instr = matcher.is_direct_utf8_substr();
+            let param = if use_instr {
+                matcher.raw_text.clone()
+            } else {
+                matcher.like_pattern()
+            };
+            let mut stmt = if use_instr {
+                conn.prepare_cached(
+                    "SELECT t.note_id, t.tag, n.updated_at
+                     FROM note_tags t
+                     JOIN notes n ON n.id = t.note_id
+                     WHERE instr(t.tag, ?1) > 0
+                       AND n.deleted_at IS NULL AND n.is_locked = 0
+                       AND (?2 IS NULL OR n.folder_id = ?2)
+                       AND (NOT ?3 OR n.is_starred = 1)",
+                )?
+            } else {
+                conn.prepare_cached(
+                    "SELECT t.note_id, t.tag, n.updated_at
+                     FROM note_tags t
+                     JOIN notes n ON n.id = t.note_id
+                     WHERE t.tag LIKE ?1 ESCAPE '\\'
+                       AND n.deleted_at IS NULL AND n.is_locked = 0
+                       AND (?2 IS NULL OR n.folder_id = ?2)
+                       AND (NOT ?3 OR n.is_starred = 1)",
+                )?
+            };
+            let mut rows = stmt.query(params![param, folder_id, starred_only])?;
+            let mut best: std::collections::HashMap<String, (f64, String, String)> =
+                std::collections::HashMap::new();
+            while let Some(row) = rows.next()? {
+                let tag = row.get_ref(1)?.as_str()?;
+                if let Some((score, snippet)) = matcher.score_tag(tag) {
+                    let id = row.get_ref(0)?.as_str()?;
+                    if let Some(existing) = best.get_mut(id) {
+                        if score > existing.0 {
+                            existing.0 = score;
+                            existing.1 = snippet;
+                        }
+                    } else {
+                        best.insert(
+                            id.to_string(),
+                            (score, snippet, row.get::<_, String>(2)?),
+                        );
+                    }
+                }
+            }
+            let mut ranked: Vec<(String, f64, String, String)> = best
+                .into_iter()
+                .map(|(id, (score, snip, upd))| (id, score, snip, upd))
+                .collect();
+            if ranked.len() > limit {
+                ranked.select_nth_unstable_by(limit, |a, b| {
+                    b.1.total_cmp(&a.1).then_with(|| b.3.cmp(&a.3))
+                });
+                ranked.truncate(limit);
+            }
+            ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| b.3.cmp(&a.3)));
+            let mut out = Vec::with_capacity(ranked.len());
+            for (id, score, snippet, _) in ranked {
+                if let Some((note, _)) = hydrate_summary(&conn, &id)? {
+                    out.push(SearchHit {
+                        note,
+                        score,
+                        snippet,
+                        match_kind: "tag".into(),
+                    });
+                }
+            }
+            return Ok(out);
+        }
+
+        // Lightweight candidate tuple: ZERO NoteSummary / JSON / timestamp / snippet allocation during scan!
+        struct Cand {
+            id: String,
+            score: f64,
+            updated_at: String,
+            kind: &'static str,
+            sel: u8,
+            span: (usize, usize),
+        }
+
+        let mut cands: Vec<Cand> = Vec::with_capacity(limit * 2);
+        // Single FTS5 lookup (no duplicate MATCH, no SQL temp B-tree sort).
+        let mut fts_ranks: std::collections::HashMap<String, f64> =
+            std::collections::HashMap::new();
+        if let Some(fts_query) = tokenize_query(query) {
+            let mut stmt = conn.prepare_cached(
+                "SELECT note_id, -bm25(notes_fts,1.0,5.0,2.0,3.0,3.0) FROM notes_fts WHERE notes_fts MATCH ?1",
+            )?;
             let mut rows = stmt.query([fts_query])?;
             while let Some(row) = rows.next()? {
-                ranks.insert(row.get::<_, String>(0)?, row.get::<_, f64>(1)?);
+                fts_ranks.insert(row.get::<_, String>(0)?, row.get::<_, f64>(1)?);
             }
         }
-        let mut stmt=conn.prepare(
-            "SELECT id, folder_id, title, excerpt, paper_style, is_pinned, is_starred,
-            is_locked, sort_order, word_count, has_images, first_image_hash,
-            checklist_done, checklist_total, tags_json, created_at, updated_at, deleted_at, content
-            FROM notes WHERE deleted_at IS NULL AND is_locked=0 AND (?1 IS NULL OR folder_id=?1) AND (NOT ?2 OR is_starred=1)"
+
+        // Single sequential pass over `notes`: scores title first (skipping content scan on title hit!),
+        // then SIMD exact body, multi-term, FTS/pinyin, dual-anchor SIMD near, and title-only typo
+        // with zero NoteSummary / snippet / String allocation for candidates below top-K floor!
+        let mut stmt = conn.prepare_cached(
+            "SELECT id, title, content, tags_json, updated_at
+             FROM notes
+             WHERE deleted_at IS NULL AND is_locked = 0
+               AND (?1 IS NULL OR folder_id = ?1)
+               AND (NOT ?2 OR is_starred = 1)",
         )?;
         let mut rows = stmt.query(params![folder_id, starred_only])?;
-        let mut out = Vec::new();
+        let need_near = matcher.has_near();
+        let need_typo = matcher.has_typo();
+        let need_terms = matcher.has_terms();
+        let mut high_tier_count = 0usize;
+        let mut floor_score = f64::NEG_INFINITY;
+        let mut floor_updated = String::new();
+        let mut floor_active = false;
         while let Some(row) = rows.next()? {
-            let rank = ranks.get(row.get_ref(0)?.as_str()?).copied();
-            if let Some((score, mut snippet, kind)) = matcher.score(
-                row.get_ref(2)?.as_str()?,
-                row.get_ref(18)?.as_str()?,
-                row.get_ref(14)?.as_str()?,
-                rank,
-            ) {
-                let note = row_to_summary(row)?;
+            let id_str = row.get_ref(0)?.as_str()?;
+            let title = row.get_ref(1)?.as_str()?;
+            let rank = fts_ranks.get(id_str).copied();
+
+            // Check title BEFORE touching `content` column at all!
+            let hit = matcher.score_exact(title, "", "").or_else(|| {
+                if floor_active && floor_score > 95.0 {
+                    return None;
+                }
+                let content = row.get_ref(2).ok()?.as_str().ok()?;
+                let tags = row.get_ref(3).ok()?.as_str().ok()?;
+                matcher
+                    .score_exact("", content, tags)
+                    .or_else(|| if need_terms { matcher.score_terms(title, content) } else { None })
+                    .or_else(|| rank.map(|r| (65. + r.min(8.), "fts_pinyin", 0u8, (0, 0))))
+                    .or_else(|| {
+                        if high_tier_count < limit && need_near {
+                            matcher.score_near(title, content)
+                        } else {
+                            None
+                        }
+                    })
+                    .or_else(|| {
+                        if high_tier_count < limit && need_typo {
+                            matcher.score_typo_title(title)
+                        } else {
+                            None
+                        }
+                    })
+            });
+
+            if let Some((score, kind, sel, span)) = hit {
+                if score >= 65.0 {
+                    high_tier_count += 1;
+                }
+                let upd_str = row.get_ref(4)?.as_str()?;
+                if floor_active
+                    && (score < floor_score
+                        || (score == floor_score && upd_str <= floor_updated.as_str()))
+                {
+                    continue;
+                }
+                cands.push(Cand {
+                    id: id_str.to_string(),
+                    score,
+                    updated_at: upd_str.to_string(),
+                    kind,
+                    sel,
+                    span,
+                });
+                if cands.len() >= limit * 4 {
+                    cands.select_nth_unstable_by(limit, |a, b| {
+                        b.score
+                            .total_cmp(&a.score)
+                            .then_with(|| b.updated_at.cmp(&a.updated_at))
+                    });
+                    cands.truncate(limit);
+                    cands.sort_by(|a, b| {
+                        b.score
+                            .total_cmp(&a.score)
+                            .then_with(|| b.updated_at.cmp(&a.updated_at))
+                    });
+                    if let Some(last) = cands.last() {
+                        floor_score = last.score;
+                        floor_updated.clear();
+                        floor_updated.push_str(&last.updated_at);
+                        floor_active = true;
+                    }
+                }
+            }
+        }
+
+        // O(N) partial selection to top-K, then sort only the <= limit winners!
+        if cands.len() > limit {
+            cands.select_nth_unstable_by(limit, |a, b| {
+                b.score
+                    .total_cmp(&a.score)
+                    .then_with(|| b.updated_at.cmp(&a.updated_at))
+            });
+            cands.truncate(limit);
+        }
+        cands.sort_by(|a, b| {
+            b.score
+                .total_cmp(&a.score)
+                .then_with(|| b.updated_at.cmp(&a.updated_at))
+        });
+
+        // Hydrate full NoteSummary + snippet ONLY for the <= limit winners!
+        let mut out = Vec::with_capacity(cands.len());
+        for c in cands {
+            if let Some((note, content)) = hydrate_summary(&conn, &c.id)? {
+                let mut snippet = matcher.build_snippet(&note.title, &content, c.sel, c.span);
                 if snippet.is_empty() {
                     snippet = note.excerpt.clone();
                 }
                 out.push(SearchHit {
                     note,
-                    score,
+                    score: c.score,
                     snippet,
-                    match_kind: kind.into(),
+                    match_kind: c.kind.into(),
                 });
             }
         }
-        out.sort_by(|a, b| {
-            b.score
-                .total_cmp(&a.score)
-                .then_with(|| b.note.updated_at.cmp(&a.note.updated_at))
-        });
-        out.truncate(limit);
         Ok(out)
     }
 
@@ -1119,7 +1377,7 @@ impl NoteStore {
 
     pub fn get_backlinks(&self, note_title: &str) -> Result<Vec<NoteSummary>> {
         let conn = self.lock_conn();
-        let mut stmt = conn.prepare(
+        let mut stmt = conn.prepare_cached(
             r#"
             SELECT n.id, n.folder_id, n.title, n.excerpt, n.paper_style, n.is_pinned, n.is_starred,
                    n.is_locked, n.sort_order, n.word_count, n.has_images, n.first_image_hash,
@@ -1362,27 +1620,18 @@ impl NoteStore {
 
     pub fn count_stats(&self) -> Result<(i64, i64, i64, i64)> {
         let conn = self.lock_conn();
-        let all: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM notes WHERE deleted_at IS NULL",
-            [],
-            |r| r.get(0),
+        let mut stmt = conn.prepare_cached(
+            r#"
+            SELECT
+                COALESCE(SUM(CASE WHEN deleted_at IS NULL THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN deleted_at IS NULL AND is_starred = 1 THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN deleted_at IS NULL AND is_locked = 1 THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN deleted_at IS NOT NULL THEN 1 ELSE 0 END), 0)
+            FROM notes
+            "#,
         )?;
-        let starred: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM notes WHERE deleted_at IS NULL AND is_starred = 1",
-            [],
-            |r| r.get(0),
-        )?;
-        let locked: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM notes WHERE deleted_at IS NULL AND is_locked = 1",
-            [],
-            |r| r.get(0),
-        )?;
-        let trash: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM notes WHERE deleted_at IS NOT NULL",
-            [],
-            |r| r.get(0),
-        )?;
-        Ok((all, starred, locked, trash))
+        let res = stmt.query_row([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+        Ok(res)
     }
 }
 

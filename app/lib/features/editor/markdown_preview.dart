@@ -58,10 +58,28 @@ class _GfmCenterBlockSyntax extends md.BlockSyntax {
       body = lines.join('\n').trim();
     }
 
-    final mdSource = headingLevel != null ? '${'#' * int.parse(headingLevel)} $body' : body;
-    final el = md.Element.text('gfm_center', mdSource);
-    if (headingLevel != null) el.attributes['heading'] = headingLevel;
-    return el;
+    if (headingLevel != null) {
+      // Single/inline centered heading: parsed directly in the parent MarkdownBody
+      // with ZERO nested MarkdownBody widget trees!
+      final el = md.Element('h$headingLevel', [md.UnparsedContent(body)]);
+      el.attributes['align'] = 'center';
+      return el;
+    }
+
+    // Single-line centered paragraph without block-level markdown prefixes:
+    // parsed directly inline in the parent MarkdownBody (zero nested tree).
+    final isSimpleInline = !body.contains('\n') &&
+        !body.startsWith('#') &&
+        !body.startsWith('-') &&
+        !body.startsWith('*') &&
+        !body.startsWith('>') &&
+        !body.startsWith('```') &&
+        !body.startsWith('|');
+    if (isSimpleInline) {
+      return md.Element('gfm_center_p', [md.UnparsedContent(body)]);
+    }
+
+    return md.Element.text('gfm_center', body);
   }
 }
 
@@ -165,22 +183,34 @@ class _GfmAlertSyntax extends md.BlockSyntax {
   }
 }
 
+class _GfmCenterInlineBuilder extends MarkdownElementBuilder {
+  _GfmCenterInlineBuilder();
+
+  @override
+  bool isBlockElement() => true;
+
+  @override
+  Widget wrapBlockWidget(BuildContext context, md.Element element, Widget child) {
+    return SizedBox(width: double.infinity, child: Center(child: child));
+  }
+}
+
 class _GfmCenterBuilder extends MarkdownElementBuilder {
   _GfmCenterBuilder({
     required this.palette,
     required this.scale,
     required this.attachment,
     required this.onTapWikiLink,
-    required this.live,
     required this.depth,
+    required this.baseStyleSheet,
   });
 
   final SmartisanPalette palette;
   final double scale;
   final String? Function(String) attachment;
   final ValueChanged<String>? onTapWikiLink;
-  final bool live;
   final int depth;
+  final MarkdownStyleSheet baseStyleSheet;
 
   @override
   bool isBlockElement() => true;
@@ -200,6 +230,7 @@ class _GfmCenterBuilder extends MarkdownElementBuilder {
         live: true,
         centered: true,
         depth: depth + 1,
+        sharedStyleSheet: baseStyleSheet,
       ),
     );
   }
@@ -212,6 +243,7 @@ class _GfmDetailsBuilder extends MarkdownElementBuilder {
     required this.attachment,
     required this.onTapWikiLink,
     required this.depth,
+    required this.baseStyleSheet,
   });
 
   final SmartisanPalette palette;
@@ -219,6 +251,7 @@ class _GfmDetailsBuilder extends MarkdownElementBuilder {
   final String? Function(String) attachment;
   final ValueChanged<String>? onTapWikiLink;
   final int depth;
+  final MarkdownStyleSheet baseStyleSheet;
 
   @override
   bool isBlockElement() => true;
@@ -234,6 +267,7 @@ class _GfmDetailsBuilder extends MarkdownElementBuilder {
       attachment: attachment,
       onTapWikiLink: onTapWikiLink,
       depth: depth + 1,
+      baseStyleSheet: baseStyleSheet,
     );
   }
 }
@@ -248,6 +282,7 @@ class _GfmDetailsCard extends StatefulWidget {
     required this.attachment,
     required this.onTapWikiLink,
     required this.depth,
+    required this.baseStyleSheet,
   });
 
   final String summary;
@@ -258,6 +293,7 @@ class _GfmDetailsCard extends StatefulWidget {
   final String? Function(String) attachment;
   final ValueChanged<String>? onTapWikiLink;
   final int depth;
+  final MarkdownStyleSheet baseStyleSheet;
 
   @override
   State<_GfmDetailsCard> createState() => _GfmDetailsCardState();
@@ -324,6 +360,7 @@ class _GfmDetailsCardState extends State<_GfmDetailsCard> {
                       onTapWikiLink: widget.onTapWikiLink,
                       live: true,
                       depth: widget.depth,
+                      sharedStyleSheet: widget.baseStyleSheet,
                     ),
                   )
                 : const SizedBox.shrink(),
@@ -341,6 +378,7 @@ class _GfmAlertBuilder extends MarkdownElementBuilder {
     required this.attachment,
     required this.onTapWikiLink,
     required this.depth,
+    required this.baseStyleSheet,
   });
 
   final SmartisanPalette palette;
@@ -348,9 +386,28 @@ class _GfmAlertBuilder extends MarkdownElementBuilder {
   final String? Function(String) attachment;
   final ValueChanged<String>? onTapWikiLink;
   final int depth;
+  final MarkdownStyleSheet baseStyleSheet;
 
   @override
   bool isBlockElement() => true;
+
+  static bool _isPlainTextAlertBody(String s) {
+    for (var i = 0; i < s.length; i++) {
+      final c = s.codeUnitAt(i);
+      if (c == 0x2A || // *
+          c == 0x5F || // _
+          c == 0x60 || // `
+          c == 0x5B || // [
+          c == 0x3C || // <
+          c == 0x24 || // $
+          c == 0x7E || // ~
+          c == 0x23 || // #
+          c == 0x3E) { // >
+        return false;
+      }
+    }
+    return true;
+  }
 
   @override
   Widget? visitElementAfterWithContext(
@@ -425,15 +482,22 @@ class _GfmAlertBuilder extends MarkdownElementBuilder {
           ),
           if (body.isNotEmpty) ...[
             const SizedBox(height: 5),
-            NoteMarkdownPreview(
-              source: body,
-              palette: p,
-              scale: scale,
-              attachment: attachment,
-              onTapWikiLink: onTapWikiLink,
-              live: true,
-              depth: depth + 1,
-            ),
+            if (_isPlainTextAlertBody(body))
+              Text(
+                body,
+                style: TextStyle(color: p.bodyText, fontSize: 16 * scale, height: 1.65),
+              )
+            else
+              NoteMarkdownPreview(
+                source: body,
+                palette: p,
+                scale: scale,
+                attachment: attachment,
+                onTapWikiLink: onTapWikiLink,
+                live: true,
+                depth: depth + 1,
+                sharedStyleSheet: baseStyleSheet,
+              ),
           ],
         ],
       ),
@@ -442,16 +506,20 @@ class _GfmAlertBuilder extends MarkdownElementBuilder {
 }
 
 class _HeadingRuleBuilder extends MarkdownElementBuilder {
-  _HeadingRuleBuilder(this.p, {required this.centered});
+  _HeadingRuleBuilder(this.p, {required this.centered, this.drawRule = true});
 
   final SmartisanPalette p;
   final bool centered;
+  final bool drawRule;
 
   @override
   bool isBlockElement() => true;
 
   @override
   Widget wrapBlockWidget(BuildContext context, md.Element element, Widget child) {
+    final isCentered = centered || element.attributes['align'] == 'center';
+    final content = isCentered ? Center(child: child) : child;
+    if (!drawRule) return SizedBox(width: double.infinity, child: content);
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.only(bottom: 5),
@@ -463,7 +531,7 @@ class _HeadingRuleBuilder extends MarkdownElementBuilder {
           ),
         ),
       ),
-      child: centered ? Center(child: child) : child,
+      child: content,
     );
   }
 }
@@ -714,51 +782,131 @@ class _CodeBlockBuilder extends MarkdownElementBuilder {
   final SmartisanPalette p;
   final double scale;
 
-  static final _tokenRe = RegExp(
-    r'(//[^\n]*|#[^\n]*|/\*[\s\S]*?\*/|'
-    r'"(?:\\.|[^"\\])*"|'
-    r"'(?:\\.|[^'\\])*'|"
-    r'\b(?:fn|let|mut|pub|struct|enum|impl|async|await|return|if|else|for|while|match|class|final|const|void|import|from|def|try|catch|throw|new|switch|case|break|continue|true|false|null|None|Some|Ok|Err|SELECT|FROM|WHERE|INSERT|UPDATE|DELETE|CREATE|TABLE)\b|'
-    r'\b\d+(?:\.\d+)?\b)',
-  );
+  static const Set<String> _kKeywords = {
+    'fn', 'let', 'mut', 'pub', 'struct', 'enum', 'impl', 'async', 'await', 'return',
+    'if', 'else', 'for', 'while', 'match', 'class', 'final', 'const', 'void', 'import',
+    'from', 'def', 'try', 'catch', 'throw', 'new', 'switch', 'case', 'break', 'continue',
+    'true', 'false', 'null', 'None', 'Some', 'Ok', 'Err',
+    'SELECT', 'FROM', 'WHERE', 'INSERT', 'UPDATE', 'DELETE', 'CREATE', 'TABLE',
+  };
 
+  @pragma('vm:prefer-inline')
+  static bool _isIdentStart(int c) =>
+      (c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A) || c == 0x5F;
+
+  @pragma('vm:prefer-inline')
+  static bool _isIdentPart(int c) => _isIdentStart(c) || (c >= 0x30 && c <= 0x39);
+
+  /// Single-pass O(N) hand-written lexer (zero RegExp backtracking).
   List<TextSpan> _highlight(String code, TextStyle base) {
-    final kwColor = p.isDark ? const Color(0xFFE0A56B) : const Color(0xFF9C4B1A);
-    final strColor = p.isDark ? const Color(0xFF9CC984) : const Color(0xFF3E7232);
-    final commentColor = p.timeText;
-    final numColor = p.isDark ? const Color(0xFF8AB4E8) : const Color(0xFF2F5E9E);
+    final kwStyle = base.copyWith(
+      color: p.isDark ? const Color(0xFFE0A56B) : const Color(0xFF9C4B1A),
+      fontWeight: FontWeight.w600,
+    );
+    final strStyle = base.copyWith(
+      color: p.isDark ? const Color(0xFF9CC984) : const Color(0xFF3E7232),
+    );
+    final commentStyle = base.copyWith(color: p.timeText, fontStyle: FontStyle.italic);
+    final numStyle = base.copyWith(
+      color: p.isDark ? const Color(0xFF8AB4E8) : const Color(0xFF2F5E9E),
+    );
+
     final out = <TextSpan>[];
-    var pos = 0;
-    for (final m in _tokenRe.allMatches(code)) {
-      if (m.start > pos) {
-        out.add(TextSpan(text: code.substring(pos, m.start), style: base));
+    final len = code.length;
+    var i = 0;
+    var plainStart = 0;
+
+    void flushPlain(int end) {
+      if (end > plainStart) {
+        out.add(TextSpan(text: code.substring(plainStart, end), style: base));
       }
-      final tok = m.group(0)!;
-      Color color = base.color ?? p.bodyText;
-      FontStyle? fontStyle;
-      FontWeight? fontWeight;
-      if (tok.startsWith('//') || tok.startsWith('#') || tok.startsWith('/*')) {
-        color = commentColor;
-        fontStyle = FontStyle.italic;
-      } else if (tok.startsWith('"') || tok.startsWith("'")) {
-        color = strColor;
-      } else if (tok.isNotEmpty && tok.codeUnitAt(0) >= 0x30 && tok.codeUnitAt(0) <= 0x39) {
-        color = numColor;
-      } else {
-        color = kwColor;
-        fontWeight = FontWeight.w600;
+    }
+
+    while (i < len) {
+      final c = code.codeUnitAt(i);
+      // Line comment: // or #
+      if ((c == 0x2F && i + 1 < len && code.codeUnitAt(i + 1) == 0x2F) || c == 0x23) {
+        flushPlain(i);
+        var j = code.indexOf('\n', i);
+        if (j < 0) j = len;
+        out.add(TextSpan(text: code.substring(i, j), style: commentStyle));
+        i = j;
+        plainStart = i;
+        continue;
       }
-      out.add(
-        TextSpan(
-          text: tok,
-          style: base.copyWith(color: color, fontStyle: fontStyle, fontWeight: fontWeight),
-        ),
-      );
-      pos = m.end;
+      // Block comment: /* ... */
+      if (c == 0x2F && i + 1 < len && code.codeUnitAt(i + 1) == 0x2A) {
+        flushPlain(i);
+        var j = code.indexOf('*/', i + 2);
+        j = j < 0 ? len : j + 2;
+        out.add(TextSpan(text: code.substring(i, j), style: commentStyle));
+        i = j;
+        plainStart = i;
+        continue;
+      }
+      // String literal: "..." or '...'
+      if (c == 0x22 || c == 0x27) {
+        flushPlain(i);
+        var j = i + 1;
+        while (j < len) {
+          final ch = code.codeUnitAt(j);
+          if (ch == 0x5C) {
+            j += 2;
+            continue;
+          }
+          if (ch == c) {
+            j++;
+            break;
+          }
+          if (ch == 0x0A) break;
+          j++;
+        }
+        out.add(TextSpan(text: code.substring(i, j), style: strStyle));
+        i = j;
+        plainStart = i;
+        continue;
+      }
+      // Number literal
+      if (c >= 0x30 && c <= 0x39 && (i == 0 || !_isIdentPart(code.codeUnitAt(i - 1)))) {
+        flushPlain(i);
+        var j = i + 1;
+        while (j < len && code.codeUnitAt(j) >= 0x30 && code.codeUnitAt(j) <= 0x39) {
+          j++;
+        }
+        if (j + 1 < len &&
+            code.codeUnitAt(j) == 0x2E &&
+            code.codeUnitAt(j + 1) >= 0x30 &&
+            code.codeUnitAt(j + 1) <= 0x39) {
+          j += 2;
+          while (j < len && code.codeUnitAt(j) >= 0x30 && code.codeUnitAt(j) <= 0x39) {
+            j++;
+          }
+        }
+        out.add(TextSpan(text: code.substring(i, j), style: numStyle));
+        i = j;
+        plainStart = i;
+        continue;
+      }
+      // Identifier / keyword
+      if (_isIdentStart(c)) {
+        var j = i + 1;
+        while (j < len && _isIdentPart(code.codeUnitAt(j))) {
+          j++;
+        }
+        if (j - i <= 8) {
+          final word = code.substring(i, j);
+          if (_kKeywords.contains(word)) {
+            flushPlain(i);
+            out.add(TextSpan(text: word, style: kwStyle));
+            plainStart = j;
+          }
+        }
+        i = j;
+        continue;
+      }
+      i++;
     }
-    if (pos < code.length) {
-      out.add(TextSpan(text: code.substring(pos), style: base));
-    }
+    flushPlain(len);
     return out;
   }
 
@@ -865,6 +1013,7 @@ class NoteMarkdownPreview extends StatelessWidget {
     this.live = false,
     this.centered = false,
     this.depth = 0,
+    this.sharedStyleSheet,
   });
   final String source;
   final SmartisanPalette palette;
@@ -875,7 +1024,21 @@ class NoteMarkdownPreview extends StatelessWidget {
   final bool live;
   final bool centered;
   final int depth;
+  final MarkdownStyleSheet? sharedStyleSheet;
   static final _hash = RegExp(r'^[a-f0-9]{64}$');
+  static final _kCenterInlineBuilder = _GfmCenterInlineBuilder();
+  static const List<md.BlockSyntax> _kTopBlockSyntaxes = [
+    _GfmCenterBlockSyntax(),
+    _GfmDetailsSyntax(),
+    _GfmAlertSyntax(),
+    _BlockMathSyntax(),
+  ];
+  static const List<md.BlockSyntax> _kLeafBlockSyntaxes = [_BlockMathSyntax()];
+  static final List<md.InlineSyntax> _kInlineSyntaxes = [
+    _InlineMathSyntax(),
+    _GfmMarkSyntax(),
+    _WikiLinkSyntax(),
+  ];
 
   // Match the touched run, including when emphasis markers interrupt a sentence.
   int _offset(BuildContext context, TapUpDetails tap) {
@@ -921,25 +1084,70 @@ class NoteMarkdownPreview extends StatelessWidget {
     final tint = p.bodyText.withValues(alpha: .065);
     final align = centered ? WrapAlignment.center : WrapAlignment.start;
     final allowNestedBlocks = depth < 2;
+    final baseStyleSheet =
+        sharedStyleSheet ??
+        MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
+          p: body,
+          h1: heading(25),
+          h2: heading(21),
+          h3: heading(19),
+          h4: heading(17),
+          h5: heading(16),
+          h6: heading(15),
+          blockSpacing: 11,
+          listBullet: body,
+          listIndent: 23 * scale,
+          strong: TextStyle(color: p.listTitle, fontWeight: FontWeight.bold),
+          a: TextStyle(color: p.linkBlue, decoration: TextDecoration.underline),
+          blockquote: body.copyWith(color: p.quoteText),
+          blockquoteDecoration: BoxDecoration(
+            color: tint,
+            border: Border(left: BorderSide(width: 3, color: p.cursorColor)),
+          ),
+          code: TextStyle(
+            fontFamily: 'monospace',
+            fontSize: 14 * scale,
+            color: p.bodyText,
+            height: 1.55,
+          ),
+          codeblockDecoration: BoxDecoration(color: tint, borderRadius: BorderRadius.circular(7)),
+          tableHead: heading(15),
+          tableBody: body.copyWith(fontSize: 15 * scale),
+          tableBorder: TableBorder.all(color: p.bodyText.withValues(alpha: .24)),
+          tableCellsPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+          horizontalRuleDecoration: BoxDecoration(
+            border: Border(top: BorderSide(color: p.dividerDark)),
+          ),
+        );
+    final effectiveStyleSheet = centered
+        ? baseStyleSheet.copyWith(
+            textAlign: align,
+            h1Align: align,
+            h2Align: align,
+            h3Align: align,
+            h4Align: align,
+            h5Align: align,
+            h6Align: align,
+            unorderedListAlign: align,
+            orderedListAlign: align,
+            blockquoteAlign: align,
+          )
+        : baseStyleSheet;
     final rendered = MarkdownBody(
       data: source,
       softLineBreak: true,
       fitContent: false,
-      blockSyntaxes: [
-        if (allowNestedBlocks) const _GfmCenterBlockSyntax(),
-        if (allowNestedBlocks) const _GfmDetailsSyntax(),
-        if (allowNestedBlocks) const _GfmAlertSyntax(),
-        const _BlockMathSyntax(),
-      ],
-      inlineSyntaxes: [_InlineMathSyntax(), _GfmMarkSyntax(), _WikiLinkSyntax()],
+      blockSyntaxes: allowNestedBlocks ? _kTopBlockSyntaxes : _kLeafBlockSyntaxes,
+      inlineSyntaxes: _kInlineSyntaxes,
       builders: {
+        'gfm_center_p': _kCenterInlineBuilder,
         'gfm_center': _GfmCenterBuilder(
           palette: p,
           scale: scale,
           attachment: attachment,
           onTapWikiLink: onTapWikiLink,
-          live: live,
           depth: depth,
+          baseStyleSheet: baseStyleSheet,
         ),
         'gfm_details': _GfmDetailsBuilder(
           palette: p,
@@ -947,6 +1155,7 @@ class NoteMarkdownPreview extends StatelessWidget {
           attachment: attachment,
           onTapWikiLink: onTapWikiLink,
           depth: depth,
+          baseStyleSheet: baseStyleSheet,
         ),
         'gfm_alert': _GfmAlertBuilder(
           palette: p,
@@ -954,9 +1163,14 @@ class NoteMarkdownPreview extends StatelessWidget {
           attachment: attachment,
           onTapWikiLink: onTapWikiLink,
           depth: depth,
+          baseStyleSheet: baseStyleSheet,
         ),
         'h1': _HeadingRuleBuilder(p, centered: centered),
         'h2': _HeadingRuleBuilder(p, centered: centered),
+        'h3': _HeadingRuleBuilder(p, centered: centered, drawRule: false),
+        'h4': _HeadingRuleBuilder(p, centered: centered, drawRule: false),
+        'h5': _HeadingRuleBuilder(p, centered: centered, drawRule: false),
+        'h6': _HeadingRuleBuilder(p, centered: centered, drawRule: false),
         'mathblock': _MathBlockBuilder(p, scale),
         'mathinline': _MathInlineBuilder(p, scale),
         'mark': _MarkBuilder(p),
@@ -999,49 +1213,7 @@ class NoteMarkdownPreview extends StatelessWidget {
         color: p.cursorColor,
         size: 18 * scale,
       ),
-      styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
-        textAlign: align,
-        h1Align: align,
-        h2Align: align,
-        h3Align: align,
-        h4Align: align,
-        h5Align: align,
-        h6Align: align,
-        unorderedListAlign: align,
-        orderedListAlign: align,
-        blockquoteAlign: align,
-        p: body,
-        h1: heading(25),
-        h2: heading(21),
-        h3: heading(19),
-        h4: heading(17),
-        h5: heading(16),
-        h6: heading(15),
-        blockSpacing: 11,
-        listBullet: body,
-        listIndent: 23 * scale,
-        strong: TextStyle(color: p.listTitle, fontWeight: FontWeight.bold),
-        a: TextStyle(color: p.linkBlue, decoration: TextDecoration.underline),
-        blockquote: body.copyWith(color: p.quoteText),
-        blockquoteDecoration: BoxDecoration(
-          color: tint,
-          border: Border(left: BorderSide(width: 3, color: p.cursorColor)),
-        ),
-        code: TextStyle(
-          fontFamily: 'monospace',
-          fontSize: 14 * scale,
-          color: p.bodyText,
-          height: 1.55,
-        ),
-        codeblockDecoration: BoxDecoration(color: tint, borderRadius: BorderRadius.circular(7)),
-        tableHead: heading(15),
-        tableBody: body.copyWith(fontSize: 15 * scale),
-        tableBorder: TableBorder.all(color: p.bodyText.withValues(alpha: .24)),
-        tableCellsPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-        horizontalRuleDecoration: BoxDecoration(
-          border: Border(top: BorderSide(color: p.dividerDark)),
-        ),
-      ),
+      styleSheet: effectiveStyleSheet,
     );
     if (live) return rendered;
     return SelectionArea(

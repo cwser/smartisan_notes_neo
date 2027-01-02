@@ -59,7 +59,7 @@ fn gfm_html_tag_regex() -> &'static Regex {
 
 pub fn extract_markdown_meta(content: &str) -> ParsedMarkdownMeta {
     let mut title = String::new();
-    let mut excerpt_parts = Vec::new();
+    let mut excerpt_parts = Vec::with_capacity(3);
     let mut checklist_done = 0i64;
     let mut checklist_total = 0i64;
     let mut tags = BTreeSet::new();
@@ -82,38 +82,55 @@ pub fn extract_markdown_meta(content: &str) -> ParsedMarkdownMeta {
                 checklist_total += 1;
             }
 
-            for cap in tag_regex().captures_iter(raw_line) {
-                if let Some(m) = cap.get(1) {
-                    tags.insert(m.as_str().to_string());
-                }
-            }
-            for cap in wiki_link_regex().captures_iter(raw_line) {
-                if let Some(m) = cap.get(1) {
-                    let link = m.as_str().split('|').next().unwrap_or("").trim();
-                    if !link.is_empty() {
-                        wiki_links.insert(link.to_string());
+            let bytes = raw_line.as_bytes();
+            if bytes.contains(&b'#') {
+                for cap in tag_regex().captures_iter(raw_line) {
+                    if let Some(m) = cap.get(1) {
+                        tags.insert(m.as_str().to_string());
                     }
                 }
             }
-            for cap in attachment_regex().captures_iter(raw_line) {
-                if let Some(m) = cap.get(1) {
-                    let h = m.as_str().to_lowercase();
-                    if seen_attachments.insert(h.clone()) {
-                        attachments.push(h);
+            if raw_line.contains("[[") {
+                for cap in wiki_link_regex().captures_iter(raw_line) {
+                    if let Some(m) = cap.get(1) {
+                        let link = m.as_str().split('|').next().unwrap_or("").trim();
+                        if !link.is_empty() {
+                            wiki_links.insert(link.to_string());
+                        }
+                    }
+                }
+            }
+            if raw_line.contains("attachment://") {
+                for cap in attachment_regex().captures_iter(raw_line) {
+                    if let Some(m) = cap.get(1) {
+                        let h = m.as_str().to_ascii_lowercase();
+                        if seen_attachments.insert(h.clone()) {
+                            attachments.push(h);
+                        }
                     }
                 }
             }
         }
 
-        // Skip pure image lines or bare structural HTML wrapper lines for title/excerpt
+        // Only parse title/excerpt lines until we have title + 3 excerpt lines.
+        if !title.is_empty() && excerpt_parts.len() >= 3 {
+            continue;
+        }
         if trimmed.is_empty() || trimmed.starts_with("![") {
             continue;
         }
-        let without_html = gfm_html_tag_regex().replace_all(trimmed, "");
-        let cleaned = md_strip_regex()
-            .replace_all(without_html.trim(), "")
-            .trim()
-            .to_string();
+        let cleaned = if trimmed.as_bytes().contains(&b'<') {
+            let without_html = gfm_html_tag_regex().replace_all(trimmed, "");
+            md_strip_regex()
+                .replace_all(without_html.trim(), "")
+                .trim()
+                .to_string()
+        } else {
+            md_strip_regex()
+                .replace_all(trimmed, "")
+                .trim()
+                .to_string()
+        };
         if cleaned.is_empty() {
             continue;
         }
@@ -133,8 +150,7 @@ pub fn extract_markdown_meta(content: &str) -> ParsedMarkdownMeta {
     }
 
     let excerpt = truncate_chars(&excerpt_parts.join(" "), 140);
-    let plain_for_count = gfm_html_tag_regex().replace_all(content, " ");
-    let (word_count, char_count) = count_cjk_and_words(&plain_for_count);
+    let (word_count, char_count) = count_cjk_and_words_skipping_gfm_tags(content);
 
     ParsedMarkdownMeta {
         title,
@@ -147,6 +163,108 @@ pub fn extract_markdown_meta(content: &str) -> ParsedMarkdownMeta {
         wiki_links: wiki_links.into_iter().collect(),
         attachment_hashes: attachments,
     }
+}
+
+/// Zero-allocation single-pass CJK + Latin word/char counter that skips GFM HTML tags inline.
+fn count_cjk_and_words_skipping_gfm_tags(text: &str) -> (i64, i64) {
+    let bytes = text.as_bytes();
+    if !bytes.contains(&b'<') {
+        return count_cjk_and_words(text);
+    }
+    let mut words = 0i64;
+    let mut chars = 0i64;
+    let mut in_latin = false;
+    let mut i = 0usize;
+    let len = bytes.len();
+
+    while i < len {
+        if bytes[i] == b'<' {
+            if let Some(tag_end) = match_gfm_html_tag_len(&bytes[i..]) {
+                in_latin = false;
+                i += tag_end;
+                continue;
+            }
+        }
+        let b = bytes[i];
+        if b < 0x80 {
+            if !b.is_ascii_whitespace() {
+                chars += 1;
+            }
+            if b.is_ascii_alphanumeric() {
+                if !in_latin {
+                    words += 1;
+                    in_latin = true;
+                }
+            } else {
+                in_latin = false;
+            }
+            i += 1;
+        } else {
+            let ch = text[i..].chars().next().unwrap();
+            let ch_len = ch.len_utf8();
+            if !ch.is_whitespace() {
+                chars += 1;
+            }
+            if is_cjk(ch) {
+                in_latin = false;
+                words += 1;
+            } else if ch.is_alphanumeric() {
+                if !in_latin {
+                    words += 1;
+                    in_latin = true;
+                }
+            } else {
+                in_latin = false;
+            }
+            i += ch_len;
+        }
+    }
+    (words, chars)
+}
+
+#[inline]
+fn match_gfm_html_tag_len(slice: &[u8]) -> Option<usize> {
+    if slice.len() < 3 || slice[0] != b'<' {
+        return None;
+    }
+    let mut pos = 1usize;
+    if slice[pos] == b'/' {
+        pos += 1;
+    }
+    let name_start = pos;
+    while pos < slice.len() && slice[pos].is_ascii_alphanumeric() {
+        pos += 1;
+    }
+    let name = &slice[name_start..pos];
+    let is_gfm_tag = match name.len() {
+        1 => name[0].eq_ignore_ascii_case(&b'p'),
+        2 => name[0].eq_ignore_ascii_case(&b'h') && (b'1'..=b'6').contains(&name[1]),
+        3 => name.eq_ignore_ascii_case(b"div"),
+        4 => name.eq_ignore_ascii_case(b"mark"),
+        7 => name.eq_ignore_ascii_case(b"details") || name.eq_ignore_ascii_case(b"summary"),
+        _ => false,
+    };
+    if !is_gfm_tag || pos >= slice.len() {
+        return None;
+    }
+    if slice[pos] == b'>' {
+        return Some(pos + 1);
+    }
+    if !slice[pos].is_ascii_whitespace() {
+        return None;
+    }
+    // Scan until '>' without crossing newline
+    while pos < slice.len() {
+        let b = slice[pos];
+        if b == b'>' {
+            return Some(pos + 1);
+        }
+        if b == b'\n' || b == b'<' {
+            return None;
+        }
+        pos += 1;
+    }
+    None
 }
 
 fn truncate_chars(s: &str, max_chars: usize) -> String {

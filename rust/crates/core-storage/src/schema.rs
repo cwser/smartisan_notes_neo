@@ -57,6 +57,8 @@ pub fn run_migrations(conn: &Connection) -> Result<()> {
         CREATE INDEX IF NOT EXISTS idx_notes_sort ON notes(is_pinned DESC, sort_order DESC, updated_at DESC);
         CREATE INDEX IF NOT EXISTS idx_notes_updated ON notes(updated_at DESC);
         CREATE INDEX IF NOT EXISTS idx_notes_deleted ON notes(deleted_at);
+        CREATE INDEX IF NOT EXISTS idx_notes_created ON notes(created_at DESC) WHERE deleted_at IS NULL;
+        CREATE INDEX IF NOT EXISTS idx_notes_stats ON notes(deleted_at, is_starred, is_locked);
 
         CREATE TABLE IF NOT EXISTS note_tags (
             note_id TEXT NOT NULL,
@@ -73,6 +75,7 @@ pub fn run_migrations(conn: &Connection) -> Result<()> {
             FOREIGN KEY (source_note_id) REFERENCES notes(id) ON DELETE CASCADE
         );
         CREATE INDEX IF NOT EXISTS idx_note_links_target ON note_links(target_title);
+        CREATE INDEX IF NOT EXISTS idx_note_links_target_lower ON note_links(LOWER(target_title));
 
         CREATE TABLE IF NOT EXISTS note_versions (
             id TEXT PRIMARY KEY,

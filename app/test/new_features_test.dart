@@ -1069,5 +1069,16 @@ void main() => print('hi');
       expect(mdCtrl.text.split('\n')[2], '<div align="center">- 列表项</div>');
       expect(tester.takeException(), isNull);
     });
+
+    test('countVisibleNoteChars 零分配单遍扫描与 GFM/清单/Emoji 字数统计完全精确', () {
+      final hash = 'a' * 64;
+      final md =
+          '<h1 align="center">标题</h1>\n<p align="center">你好 <mark>世界</mark> 🚀</p>\n![图](attachment://$hash)';
+      expect(countVisibleNoteChars(md, stripMarkdownTags: true), 7); // 标题你好世界🚀
+      expect(
+        countVisibleNoteChars('# 清单\n- [ ] 买菜\n  - [x] 拿快递', stripStructuredPrefixes: true),
+        7, // 清单买菜拿快递
+      );
+    });
   });
 }

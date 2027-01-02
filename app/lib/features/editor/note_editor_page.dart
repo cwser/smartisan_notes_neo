@@ -59,6 +59,172 @@ class NoteEditorBarState {
   final bool isTrash;
 }
 
+/// Single-pass zero-allocation visible character counter for editor word count.
+int countVisibleNoteChars(
+  String text, {
+  bool stripStructuredPrefixes = false,
+  bool stripMarkdownTags = false,
+}) {
+  final len = text.length;
+  var count = 0;
+  var i = 0;
+  var atLineStart = true;
+
+  while (i < len) {
+    final c = text.codeUnitAt(i);
+    if (c == 0x0A || c == 0x0D) {
+      atLineStart = true;
+      i++;
+      continue;
+    }
+
+    if (stripStructuredPrefixes && atLineStart) {
+      var j = i;
+      while (j < len && (text.codeUnitAt(j) == 0x20 || text.codeUnitAt(j) == 0x09)) {
+        j++;
+      }
+      if (j < len) {
+        final first = text.codeUnitAt(j);
+        if (first == 0x2D && j + 1 < len && text.codeUnitAt(j + 1) == 0x20) {
+          if (j + 5 < len &&
+              text.codeUnitAt(j + 2) == 0x5B &&
+              text.codeUnitAt(j + 4) == 0x5D &&
+              text.codeUnitAt(j + 5) == 0x20 &&
+              (text.codeUnitAt(j + 3) == 0x20 ||
+                  text.codeUnitAt(j + 3) == 0x78 ||
+                  text.codeUnitAt(j + 3) == 0x58)) {
+            i = j + 6;
+            atLineStart = false;
+            continue;
+          }
+          i = j + 2;
+          atLineStart = false;
+          continue;
+        } else if ((first == 0x2A || first == 0x2B) &&
+            j + 1 < len &&
+            text.codeUnitAt(j + 1) == 0x20) {
+          i = j + 2;
+          atLineStart = false;
+          continue;
+        } else if (first == 0x23) {
+          var h = j;
+          while (h < len && h - j < 6 && text.codeUnitAt(h) == 0x23) {
+            h++;
+          }
+          if (h < len && text.codeUnitAt(h) == 0x20) {
+            i = h + 1;
+            atLineStart = false;
+            continue;
+          }
+        }
+      }
+      atLineStart = false;
+    }
+
+    if ((stripStructuredPrefixes || stripMarkdownTags) &&
+        c == 0x21 &&
+        i + 1 < len &&
+        text.codeUnitAt(i + 1) == 0x5B) {
+      final skipped = _matchAttachmentTokenEnd(text, i);
+      if (skipped > i) {
+        i = skipped;
+        atLineStart = false;
+        continue;
+      }
+    }
+
+    if (stripMarkdownTags && c == 0x3C) {
+      final skipped = _matchGfmHtmlTagEnd(text, i);
+      if (skipped > i) {
+        i = skipped;
+        atLineStart = false;
+        continue;
+      }
+    }
+
+    atLineStart = false;
+    if (c <= 0x20 || c == 0x00A0 || c == 0x3000) {
+      i++;
+      continue;
+    }
+    if (c >= 0xD800 && c <= 0xDBFF && i + 1 < len) {
+      final next = text.codeUnitAt(i + 1);
+      if (next >= 0xDC00 && next <= 0xDFFF) {
+        count++;
+        i += 2;
+        continue;
+      }
+    }
+    count++;
+    i++;
+  }
+  return count;
+}
+
+int _matchAttachmentTokenEnd(String text, int start) {
+  final closeBracket = text.indexOf('](attachment://', start + 2);
+  if (closeBracket < 0) return start;
+  final hashStart = closeBracket + 15;
+  if (hashStart + 64 >= text.length) return start;
+  if (text.codeUnitAt(hashStart + 64) != 0x29) return start;
+  for (var k = 0; k < 64; k++) {
+    final h = text.codeUnitAt(hashStart + k);
+    final isHex =
+        (h >= 0x30 && h <= 0x39) || (h >= 0x61 && h <= 0x66) || (h >= 0x41 && h <= 0x46);
+    if (!isHex) return start;
+  }
+  return hashStart + 65;
+}
+
+int _matchGfmHtmlTagEnd(String text, int start) {
+  final len = text.length;
+  if (start + 2 >= len) return start;
+  var p = start + 1;
+  if (text.codeUnitAt(p) == 0x2F) p++;
+  final nameStart = p;
+  while (p < len) {
+    final ch = text.codeUnitAt(p);
+    final alnum = (ch >= 0x41 && ch <= 0x5A) ||
+        (ch >= 0x61 && ch <= 0x7A) ||
+        (ch >= 0x30 && ch <= 0x39);
+    if (!alnum) break;
+    p++;
+  }
+  final nameLen = p - nameStart;
+  bool validTag = false;
+  if (nameLen == 1) {
+    final c0 = text.codeUnitAt(nameStart) | 0x20;
+    validTag = c0 == 0x70;
+  } else if (nameLen == 2) {
+    final c0 = text.codeUnitAt(nameStart) | 0x20;
+    final c1 = text.codeUnitAt(nameStart + 1);
+    validTag = c0 == 0x68 && c1 >= 0x31 && c1 <= 0x36;
+  } else if (nameLen == 3) {
+    validTag = (text.codeUnitAt(nameStart) | 0x20) == 0x64 &&
+        (text.codeUnitAt(nameStart + 1) | 0x20) == 0x69 &&
+        (text.codeUnitAt(nameStart + 2) | 0x20) == 0x76;
+  } else if (nameLen == 4) {
+    validTag = (text.codeUnitAt(nameStart) | 0x20) == 0x6D &&
+        (text.codeUnitAt(nameStart + 1) | 0x20) == 0x61 &&
+        (text.codeUnitAt(nameStart + 2) | 0x20) == 0x72 &&
+        (text.codeUnitAt(nameStart + 3) | 0x20) == 0x6B;
+  } else if (nameLen == 7) {
+    final sub = text.substring(nameStart, p).toLowerCase();
+    validTag = sub == 'details' || sub == 'summary';
+  }
+  if (!validTag || p >= len) return start;
+  final afterName = text.codeUnitAt(p);
+  if (afterName == 0x3E) return p + 1;
+  if (afterName != 0x20 && afterName != 0x09) return start;
+  while (p < len) {
+    final ch = text.codeUnitAt(p);
+    if (ch == 0x3E) return p + 1;
+    if (ch == 0x0A || ch == 0x3C) return start;
+    p++;
+  }
+  return start;
+}
+
 class NoteEditorHandle {
   final ValueNotifier<NoteEditorBarState> barState = ValueNotifier(const NoteEditorBarState());
 
@@ -4842,35 +5008,24 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     );
   }
 
-  static final _whitespace = RegExp(r'\s+');
-
-  static final _structuredPrefixRe = RegExp(
-    r'^(?:\s*(?:- \[[ xX]\] |- |\* |\+ )|#{1,6}\s+)',
-    multiLine: true,
-  );
-  static final _attachmentTokenRe = RegExp(r'!\[[^\]]*\]\(attachment://[a-fA-F0-9]{64}\)');
-  static final _gfmHtmlTagRe = RegExp(
-    r'</?(?:p|div|h[1-6]|mark|details|summary)(?:\s+[^>]*)?>',
-    caseSensitive: false,
-  );
-
   int _computeWordCount() {
     if (_formatMode == EditorFormatMode.richText) {
       var total = 0;
       for (final b in _blocks) {
-        if (b.textCtrl != null) {
-          total += b.textCtrl!.text.replaceAll(_whitespace, '').characters.length;
+        final ctrl = b.textCtrl;
+        if (ctrl != null) {
+          total += countVisibleNoteChars(ctrl.text);
         }
       }
       return total;
     }
-    var raw = _mdCtrl?.text ?? '';
-    if (_formatMode == EditorFormatMode.checklist || _formatMode == EditorFormatMode.outline) {
-      raw = raw.replaceAll(_attachmentTokenRe, '').replaceAll(_structuredPrefixRe, '');
-    } else if (_formatMode == EditorFormatMode.markdown) {
-      raw = raw.replaceAll(_attachmentTokenRe, '').replaceAll(_gfmHtmlTagRe, '');
-    }
-    return raw.replaceAll(_whitespace, '').characters.length;
+    final raw = _mdCtrl?.text ?? '';
+    return countVisibleNoteChars(
+      raw,
+      stripStructuredPrefixes:
+          _formatMode == EditorFormatMode.checklist || _formatMode == EditorFormatMode.outline,
+      stripMarkdownTags: _formatMode == EditorFormatMode.markdown,
+    );
   }
 
   void _startImageDrag(RichBlockNode block, Offset pointer) {
