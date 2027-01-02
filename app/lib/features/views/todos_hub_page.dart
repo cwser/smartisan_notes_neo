@@ -27,6 +27,7 @@ enum _TodoFilter { pending, all, completed }
 
 class _TodosHubPageState extends State<TodosHubPage> {
   List<TodoItemModel> _items = const [];
+  final Set<String> _toggling = {};
   bool _loading = true;
   _TodoFilter _filter = _TodoFilter.pending;
 
@@ -50,6 +51,8 @@ class _TodosHubPageState extends State<TodosHubPage> {
   }
 
   Future<void> _toggle(TodoItemModel item) async {
+    final key = '${item.noteId}:${item.lineIndex}';
+    if (!_toggling.add(key)) return;
     HapticFeedback.selectionClick();
     try {
       await widget.controller.core.toggleTodoItem(item.noteId, item.lineIndex, !item.checked);
@@ -57,6 +60,8 @@ class _TodosHubPageState extends State<TodosHubPage> {
       await Future.wait([_load(), widget.controller.refreshAll()]);
     } catch (_) {
       if (mounted) showSmartisanToast(context, '更新待办状态失败，请重试');
+    } finally {
+      _toggling.remove(key);
     }
   }
 
@@ -78,6 +83,7 @@ class _TodosHubPageState extends State<TodosHubPage> {
     for (final item in visible) {
       grouped.putIfAbsent(item.noteId, () => []).add(item);
     }
+    final groupEntries = grouped.entries.toList(growable: false);
 
     Widget filterPill(_TodoFilter value, String label, int count) {
       final selected = _filter == value;
@@ -182,11 +188,12 @@ class _TodosHubPageState extends State<TodosHubPage> {
                         ],
                       ),
                     )
-                  : ListView(
+                  : ListView.builder(
                       padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
-                      children: [
-                        for (final entry in grouped.entries)
-                          Container(
+                      itemCount: groupEntries.length,
+                      itemBuilder: (ctx, groupIdx) {
+                        final entry = groupEntries[groupIdx];
+                        return Container(
                             margin: const EdgeInsets.only(bottom: 10),
                             decoration: BoxDecoration(
                               color: isDark ? const Color(0xFF222022) : const Color(0xFFFFFCF6),
@@ -290,8 +297,8 @@ class _TodosHubPageState extends State<TodosHubPage> {
                                   ),
                               ],
                             ),
-                          ),
-                      ],
+                          );
+                      },
                     ),
             ),
           ],

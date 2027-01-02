@@ -423,13 +423,14 @@ List<BoldSpanRange> toggleBoldRange(
   return normalizeBoldSpans([...norm, BoldSpanRange(start, end)], textLen);
 }
 
+final RegExp _kInlineBoldRe = RegExp(r'\*\*([^*\n]+)\*\*');
+
 ({String clean, List<BoldSpanRange> boldSpans}) parseInlineBold(String raw) {
-  final re = RegExp(r'\*\*([^*\n]+)\*\*');
   final buf = StringBuffer();
   final spans = <BoldSpanRange>[];
   var cursor = 0;
 
-  for (final m in re.allMatches(raw)) {
+  for (final m in _kInlineBoldRe.allMatches(raw)) {
     if (m.start > cursor) {
       buf.write(raw.substring(cursor, m.start));
     }

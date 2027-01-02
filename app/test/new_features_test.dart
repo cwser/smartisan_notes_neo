@@ -967,5 +967,49 @@ void main() => print('hi');
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('大纲删除父节点自动提升子节点层级且不破坏根缩进，智能视图新建便签自动切回全部', (tester) async {
+      final core = _RichFakeCore();
+      final controller = AppController(core: core);
+      addTearDown(controller.dispose);
+      await controller.selectScope(ActiveScopeKind.images);
+      await controller.createNewNote(initialContent: '');
+      expect(controller.scopeKind, ActiveScopeKind.all);
+
+      String latest = '# 结构\n\n- 父节点\n  - 子节点 A\n    - 孙节点\n- 兄弟节点';
+      final ctrl = OutlineEditorController();
+      addTearDown(ctrl.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: SmartisanOutlineEditor(
+                markdown: latest,
+                palette: SmartisanPalette.resolve(isDark: false),
+                fontScale: 1.0,
+                readOnly: false,
+                controller: ctrl,
+                onChanged: (v) => latest = v,
+                onStructuralChanged: (v) => latest = v,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      // Focus root parent node ("父节点") and delete it.
+      await tester.tap(find.text('父节点'));
+      await tester.pumpAndSettle();
+      ctrl.deleteNode();
+      await tester.pumpAndSettle();
+
+      // Child promoted to root (indent 0), grandchild promoted to indent 1 — no orphan indent!
+      final parsed = parseMarkdownOutline(latest);
+      expect(parsed.nodes.first.text, '子节点 A');
+      expect(parsed.nodes.first.indent, 0);
+      expect(parsed.nodes[1].text, '孙节点');
+      expect(parsed.nodes[1].indent, 1);
+      expect(tester.takeException(), isNull);
+    });
   });
 }

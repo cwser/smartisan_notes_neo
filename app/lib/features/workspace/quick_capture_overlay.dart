@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -161,30 +162,58 @@ class _QuickCaptureDialogState extends State<_QuickCaptureDialog> {
                   child: Row(
                     children: [
                       if (folders.isNotEmpty)
-                        DropdownButtonHideUnderline(
-                          child: DropdownButton<String?>(
-                            value: _folderId,
-                            isDense: true,
-                            dropdownColor:
-                                p.isDark ? const Color(0xFF2B292B) : const Color(0xFFFFFCF6),
-                            style: TextStyle(fontSize: 12.5, color: p.quoteText),
-                            items: [
-                              DropdownMenuItem<String?>(
-                                value: null,
-                                child: Text(context.tr('全部便签')),
+                        Flexible(
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () async {
+                              final picked = await showSmartisanMenuDialog<String>(
+                                context: context,
+                                isDark: p.isDark,
+                                title: '保存到文件夹',
+                                options: [
+                                  const SmartisanMenuOption(label: '全部便签', value: ''),
+                                  for (final f in folders)
+                                    SmartisanMenuOption(label: f.name, value: f.id),
+                                ],
+                              );
+                              if (picked != null && mounted) {
+                                setState(() => _folderId = picked.isEmpty ? null : picked);
+                              }
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              decoration: BoxDecoration(
+                                color: p.isDark ? const Color(0xFF1F1D1F) : const Color(0xFFF6EFE2),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(color: p.dividerDark, width: .7),
                               ),
-                              for (final f in folders)
-                                DropdownMenuItem<String?>(
-                                  value: f.id,
-                                  child: Text(f.name),
-                                ),
-                            ],
-                            onChanged: (v) => setState(() => _folderId = v),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.folder_outlined, size: 14, color: p.quoteText),
+                                  const SizedBox(width: 5),
+                                  Flexible(
+                                    child: Text(
+                                      folders
+                                              .where((f) => f.id == _folderId)
+                                              .firstOrNull
+                                              ?.name ??
+                                          context.tr('全部便签'),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(fontSize: 12.5, color: p.quoteText),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 3),
+                                  Icon(Icons.keyboard_arrow_down_rounded, size: 15, color: p.timeText),
+                                ],
+                              ),
+                            ),
                           ),
                         ),
                       const Spacer(),
                       Text(
-                        '⌘↵',
+                        defaultTargetPlatform == TargetPlatform.macOS ? '⌘↵' : 'Ctrl+↵',
                         style: TextStyle(
                           fontSize: 11.5,
                           color: p.timeText,

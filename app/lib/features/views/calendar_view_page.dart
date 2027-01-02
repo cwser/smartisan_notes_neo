@@ -24,12 +24,16 @@ class CalendarViewPage extends StatefulWidget {
 }
 
 class _CalendarViewPageState extends State<CalendarViewPage> {
+  static final _ymdFormat = DateFormat('yyyy-MM-dd');
+
   late DateTime _month;
   late DateTime _selectedDay;
   Map<String, int> _dayCounts = const {};
   List<NoteSummaryModel> _dayNotes = const [];
   bool _loadingMonth = true;
   bool _loadingDay = true;
+  int _monthGen = 0;
+  int _dayGen = 0;
 
   @override
   void initState() {
@@ -41,24 +45,26 @@ class _CalendarViewPageState extends State<CalendarViewPage> {
     _loadDay(_selectedDay);
   }
 
-  String _ymd(DateTime dt) => DateFormat('yyyy-MM-dd').format(dt);
+  String _ymd(DateTime dt) => _ymdFormat.format(dt);
 
   Future<void> _loadMonth() async {
+    final gen = ++_monthGen;
     setState(() => _loadingMonth = true);
     try {
       final counts = await widget.controller.core.listNoteDates(_month.year, _month.month);
-      if (mounted) {
+      if (mounted && gen == _monthGen) {
         setState(() {
           _dayCounts = counts;
           _loadingMonth = false;
         });
       }
     } catch (_) {
-      if (mounted) setState(() => _loadingMonth = false);
+      if (mounted && gen == _monthGen) setState(() => _loadingMonth = false);
     }
   }
 
   Future<void> _loadDay(DateTime day) async {
+    final gen = ++_dayGen;
     setState(() {
       _selectedDay = day;
       _loadingDay = true;
@@ -68,14 +74,14 @@ class _CalendarViewPageState extends State<CalendarViewPage> {
         dateYmd: _ymd(day),
         sortBy: 'updated_desc',
       );
-      if (mounted) {
+      if (mounted && gen == _dayGen) {
         setState(() {
           _dayNotes = list;
           _loadingDay = false;
         });
       }
     } catch (_) {
-      if (mounted) setState(() => _loadingDay = false);
+      if (mounted && gen == _dayGen) setState(() => _loadingDay = false);
     }
   }
 
@@ -124,17 +130,30 @@ class _CalendarViewPageState extends State<CalendarViewPage> {
                 tooltip: context.tr('返回'),
                 onTap: () => Navigator.pop(context),
               ),
-              trailing: TextButton(
-                onPressed: () {
+              trailing: SmartisanTitleBarIconButton(
+                isDark: isDark,
+                tooltip: context.tr('回到今天'),
+                icon: Text(
+                  context.tr('今天'),
+                  style: TextStyle(
+                    color: p.titleBarText,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                    shadows: [
+                      Shadow(
+                        color: p.titleBarShadow.withValues(alpha: 0.8),
+                        offset: const Offset(0, -0.5),
+                        blurRadius: 0.5,
+                      ),
+                    ],
+                  ),
+                ),
+                onTap: () {
                   final today = DateTime(now.year, now.month, now.day);
                   setState(() => _month = DateTime(now.year, now.month));
                   _loadMonth();
                   _loadDay(today);
                 },
-                child: Text(
-                  context.tr('今天'),
-                  style: TextStyle(color: p.titleBarText, fontSize: 14),
-                ),
               ),
             ),
             Expanded(

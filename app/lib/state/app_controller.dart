@@ -570,9 +570,14 @@ class AppController {
     bool deferEmptyDraft = false,
   }) async {
     if (searchQuery.isNotEmpty) updateSearchQuery('');
-    if (scopeKind == ActiveScopeKind.locked || scopeKind == ActiveScopeKind.trash) {
+    if (scopeKind == ActiveScopeKind.locked ||
+        scopeKind == ActiveScopeKind.trash ||
+        scopeKind == ActiveScopeKind.images ||
+        scopeKind == ActiveScopeKind.todos ||
+        scopeKind == ActiveScopeKind.tag) {
       scopeKind = ActiveScopeKind.all;
       activeFolderId = null;
+      activeTag = null;
     }
     final folderId = scopeKind == ActiveScopeKind.folder ? activeFolderId : null;
     var note = await _core.createNote(folderId: folderId, content: initialContent);

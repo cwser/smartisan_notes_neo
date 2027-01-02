@@ -24,6 +24,13 @@ Future<T?> showChatPanel<T>(
   isScrollControlled: true,
   constraints: const BoxConstraints(maxWidth: 620),
   backgroundColor: settings ? p.settingsBg : p.paperBg,
+  barrierColor: Colors.black.withValues(alpha: p.isDark ? 0.56 : 0.34),
+  sheetAnimationStyle: const AnimationStyle(
+    duration: SmartisanMotion.bottomSheet,
+    reverseDuration: SmartisanMotion.bottomSheet,
+    curve: SmartisanMotion.decelerateExpo,
+    reverseCurve: SmartisanMotion.decelerateQuint,
+  ),
   clipBehavior: Clip.antiAlias,
   shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
   builder: (ctx) => SafeArea(

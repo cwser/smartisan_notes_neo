@@ -1395,18 +1395,40 @@ class _AiDialoguePageState extends State<AiDialoguePage> {
                   children: [
                     for (final f in _attachments)
                       Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: InputChip(
-                          backgroundColor: p.paperBg,
-                          side: BorderSide(color: p.dividerDark),
-                          labelStyle: TextStyle(color: ink),
-                          deleteIconColor: ink,
-                          avatar: f.icon(26),
-                          label: ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 140),
-                            child: Text(f.name, overflow: TextOverflow.ellipsis),
+                        padding: const EdgeInsets.only(right: 6, top: 6, bottom: 6),
+                        child: Container(
+                          padding: const EdgeInsets.fromLTRB(6, 4, 6, 4),
+                          decoration: BoxDecoration(
+                            color: p.paperBg,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: p.dividerDark, width: .7),
                           ),
-                          onDeleted: active ? () => setState(() => _attachments.remove(f)) : null,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              f.icon(24),
+                              const SizedBox(width: 6),
+                              ConstrainedBox(
+                                constraints: const BoxConstraints(maxWidth: 132),
+                                child: Text(
+                                  f.name,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(color: ink, fontSize: 13),
+                                ),
+                              ),
+                              if (active) ...[
+                                const SizedBox(width: 4),
+                                GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap: () => setState(() => _attachments.remove(f)),
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(2),
+                                    child: Icon(Icons.close_rounded, size: 15, color: p.quoteText),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
                         ),
                       ),
                   ],

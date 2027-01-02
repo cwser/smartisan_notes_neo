@@ -452,11 +452,26 @@ class _SmartisanOutlineEditorState extends State<SmartisanOutlineEditor> {
     HapticFeedback.selectionClick();
     final node = _nodes[idx];
     if (_zoomedNodeId == node.id) _zoomedNodeId = null;
+    final subtreeEnd = _subtreeEnd(idx);
     final prevId = idx > 0 ? _nodes[idx - 1].id : (_nodes.length > 1 ? _nodes[1].id : null);
     setState(() {
+      // Promote any direct subtree one level so deleting a parent (even collapsed)
+      // never leaves orphaned or invalid-indent descendants.
+      for (var i = idx + 1; i < subtreeEnd; i++) {
+        _nodes[i].indent = (_nodes[i].indent - 1).clamp(0, 6);
+      }
       _nodes.removeAt(idx);
       _ctrls.remove(node.id)?.dispose();
       _focuses.remove(node.id)?.dispose();
+      if (_nodes.isNotEmpty) {
+        _nodes[0].indent = 0;
+        for (var i = 1; i < _nodes.length; i++) {
+          final maxIndent = (_nodes[i - 1].indent + 1).clamp(0, 6);
+          if (_nodes[i].indent > maxIndent) {
+            _nodes[i].indent = maxIndent;
+          }
+        }
+      }
       if (_focusedId == node.id) _focusedId = prevId;
     });
     _emit(structural: true);

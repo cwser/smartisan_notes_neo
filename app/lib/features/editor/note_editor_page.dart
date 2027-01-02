@@ -1263,9 +1263,24 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     }
   }
 
+  static final RegExp _kAttachmentHashRe = RegExp(r'attachment://([a-fA-F0-9]{64})');
+  static final RegExp _kHashTagStripRe = RegExp(r'(?:^|\s)#[\u4e00-\u9fffA-Za-z0-9_/\-]+');
+  static final RegExp _kSlashTriggerRe = RegExp(r'(?:^|\s)/([^\s/]{0,20})$');
+
+  List<String> _liveAttachmentHashes(NoteDetailModel note) {
+    final text = _mdCtrl?.text ?? note.content;
+    final seen = <String>{};
+    final out = <String>[];
+    for (final m in _kAttachmentHashRe.allMatches(text)) {
+      final hash = m.group(1)!;
+      if (seen.add(hash)) out.add(hash);
+    }
+    return out;
+  }
+
   Future<void> _loadAttachments(NoteDetailModel note, String content) async {
     final hashes = note.isLocked
-        ? RegExp(r'attachment://([a-fA-F0-9]{64})').allMatches(content).map((m) => m[1]!).toSet()
+        ? _kAttachmentHashRe.allMatches(content).map((m) => m[1]!).toSet()
         : note.attachmentHashes;
     final paths = await Future.wait(hashes.map(_core.getAttachmentPath));
     for (final path in paths.nonNulls) {
@@ -1344,6 +1359,9 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     _unlockedForSession = false;
     _undoStack.clear();
     _redoStack.clear();
+    _findOpen = false;
+    _findMatches = const [];
+    _activeFindIndex = 0;
     _syncHandleBarState();
     if (!initial) setState(() {});
 
@@ -1617,9 +1635,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
   }
 
   Future<void> _loadBacklinks(String title, int generation) async {
-    final cleaned = title
-        .replaceAll(RegExp(r'(?:^|\s)#[\u4e00-\u9fffA-Za-z0-9_/\-]+'), '')
-        .trim();
+    final cleaned = title.replaceAll(_kHashTagStripRe, '').trim();
     final query = cleaned.isNotEmpty ? cleaned : title.trim();
     if (query.isEmpty) return;
     try {
@@ -1654,7 +1670,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     }
     String? nextSlash;
     if (nextWiki == null) {
-      final slashMatch = RegExp(r'(?:^|\s)/([^\s/]{0,20})$').firstMatch(linePrefix);
+      final slashMatch = _kSlashTriggerRe.firstMatch(linePrefix);
       if (slashMatch != null) {
         nextSlash = slashMatch.group(1) ?? '';
       }
@@ -1718,6 +1734,21 @@ class _NoteEditorPageState extends State<NoteEditorPage>
         _internalMutating = false;
       }
       _markDirtyAndSnapshot(forceSnapshot: true);
+      setState(() {});
+    } else if (_formatMode == EditorFormatMode.checklist ||
+        _formatMode == EditorFormatMode.outline) {
+      final current = _currentMarkdown();
+      final prefix = _formatMode == EditorFormatMode.checklist ? '- [ ] ' : '- ';
+      final lines = current.split('\n');
+      var insertAt = lines.length;
+      while (insertAt > 0 &&
+          (lines[insertAt - 1].trim().isEmpty ||
+              _kAttachmentHashRe.hasMatch(lines[insertAt - 1]))) {
+        insertAt--;
+      }
+      lines.insert(insertAt, '$prefix$snippet');
+      final next = lines.join('\n');
+      _onStructuredModeChanged(next, forceSnapshot: true);
       setState(() {});
     } else if (_mdCtrl != null) {
       final ctrl = _mdCtrl!;
@@ -2618,10 +2649,13 @@ class _NoteEditorPageState extends State<NoteEditorPage>
     final picker = widget.imagePicker ?? ImagePicker();
     final format = _formatMode;
     final rich = format == EditorFormatMode.richText;
+    final structured = format == EditorFormatMode.checklist || format == EditorFormatMode.outline;
     final anchor = rich ? _blocks.where((b) => b.id == _activeBlockId).firstOrNull : null;
     final target = rich ? anchor?.textCtrl : _mdCtrl;
     final selection = target?.selection;
-    final pos = selection != null && selection.isValid ? selection.end : target?.text.length ?? 0;
+    final pos = structured
+        ? (target?.text.length ?? 0)
+        : (selection != null && selection.isValid ? selection.end : target?.text.length ?? 0);
     final original = draft.content;
     bool active() =>
         mounted &&
@@ -2832,8 +2866,15 @@ class _NoteEditorPageState extends State<NoteEditorPage>
       final text = match.group(0)!;
       return text.startsWith('\n') && text.endsWith('\n') ? '\n' : '';
     });
-    ctrl.text = next;
-    _onMdContentChanged(next);
+    if (_formatMode == EditorFormatMode.checklist || _formatMode == EditorFormatMode.outline) {
+      _onStructuredModeChanged(next, forceSnapshot: true);
+      if (mounted) setState(() {});
+    } else {
+      ctrl.text = next;
+      _prevMdText = next;
+      _markDirtyAndSnapshot(forceSnapshot: true);
+      if (mounted) setState(() {});
+    }
     unawaited(_flushSave());
   }
 
@@ -4458,7 +4499,8 @@ class _NoteEditorPageState extends State<NoteEditorPage>
                                                   }
                                                 },
                                               ),
-                                              if (note.attachmentHashes.isNotEmpty)
+                                              if (_liveAttachmentHashes(note) case final liveHashes
+                                                  when liveHashes.isNotEmpty)
                                                 Padding(
                                                   padding: const EdgeInsets.fromLTRB(
                                                     2 + SmartisanMetrics.detailPaddingLeft,
@@ -4468,7 +4510,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
                                                   ),
                                                   child: Column(
                                                     children: [
-                                                      for (final hash in note.attachmentHashes)
+                                                      for (final hash in liveHashes)
                                                         _SmartisanSimpleImageCard(
                                                           path: _core.cachedAttachmentPath(hash),
                                                           imageSize:
@@ -4504,7 +4546,8 @@ class _NoteEditorPageState extends State<NoteEditorPage>
                                                   }
                                                 },
                                               ),
-                                              if (note.attachmentHashes.isNotEmpty)
+                                              if (_liveAttachmentHashes(note) case final liveHashes
+                                                  when liveHashes.isNotEmpty)
                                                 Padding(
                                                   padding: const EdgeInsets.fromLTRB(
                                                     2 + SmartisanMetrics.detailPaddingLeft,
@@ -4514,7 +4557,7 @@ class _NoteEditorPageState extends State<NoteEditorPage>
                                                   ),
                                                   child: Column(
                                                     children: [
-                                                      for (final hash in note.attachmentHashes)
+                                                      for (final hash in liveHashes)
                                                         _SmartisanSimpleImageCard(
                                                           path: _core.cachedAttachmentPath(hash),
                                                           imageSize:

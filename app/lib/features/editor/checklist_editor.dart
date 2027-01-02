@@ -33,6 +33,8 @@ class ParsedChecklistDoc {
 }
 
 final RegExp _kAttachmentLineRe = RegExp(r'^!\[[^\]]*\]\(attachment://[a-fA-F0-9]{64}\)$');
+final RegExp _kChecklistHeadingPrefixRe = RegExp(r'^#{1,3}\s+');
+final RegExp _kChecklistBulletPrefixRe = RegExp(r'^[-*+]\s+');
 
 ParsedChecklistDoc parseMarkdownChecklist(String markdown) {
   if (markdown.trim().isEmpty) {
@@ -101,12 +103,12 @@ ParsedChecklistDoc parseMarkdownChecklist(String markdown) {
 
   String cleanHeader(List<String> raw) {
     final joined = raw.join('\n').trimRight();
-    return joined.replaceFirst(RegExp(r'^#{1,3}\s+'), '');
+    return joined.replaceFirst(_kChecklistHeadingPrefixRe, '');
   }
 
   // If no explicit checklist lines existed yet, keep line 1 as title and remaining lines as tasks.
   if (items.isEmpty && headerLines.length > 1) {
-    final first = headerLines.first.replaceFirst(RegExp(r'^#{1,3}\s+'), '');
+    final first = headerLines.first.replaceFirst(_kChecklistHeadingPrefixRe, '');
     final rest = headerLines.skip(1).where((l) => l.trim().isNotEmpty).toList();
     if (rest.isNotEmpty) {
       return ParsedChecklistDoc(
@@ -115,7 +117,7 @@ ParsedChecklistDoc parseMarkdownChecklist(String markdown) {
           for (final l in rest)
             ChecklistEntry(
               id: 'c_${seq++}',
-              text: l.trim().replaceFirst(RegExp(r'^[-*+]\s+'), ''),
+              text: l.trim().replaceFirst(_kChecklistBulletPrefixRe, ''),
             ),
         ],
         attachments: attachments,
